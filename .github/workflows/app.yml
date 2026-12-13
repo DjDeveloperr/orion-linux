@@ -15,6 +15,9 @@ jobs:
     container: ubuntu:26.04
     env:
       DEBIAN_FRONTEND: noninteractive
+      # Without a UTF-8 locale CMake fails to extract the Go toolchain archive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
 
     steps:
     - name: Install dependencies
