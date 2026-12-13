@@ -1,5 +1,36 @@
 # orion-linux development
 
+## Quick start (recommended): system WebKitGTK
+
+The fastest way to a working browser. Uses your distro's WebKitGTK instead of
+compiling WebKit from source (minutes instead of hours).
+
+Requires a recent distro: GTK >= 4.18 and libadwaita >= 1.7
+(e.g. Ubuntu 25.04+, Fedora 42+). Tested on Ubuntu 26.04 (arm64) with WebKitGTK 2.52.
+
+```
+sudo apt install -y git g++ make cmake ninja-build pkg-config python3 python3-gi golang zip gettext \
+  libgtk-4-dev libadwaita-1-dev libsecret-1-dev libsoup-3.0-dev libfontconfig-dev \
+  libbz2-dev libwebp-dev libglib2.0-dev libcurl4-openssl-dev libssl-dev libwebkitgtk-6.0-dev
+
+git clone https://github.com/DoublOne-Studios/orion-linux.git
+cd orion-linux
+git config submodule.third_party/WebKit.update none
+git submodule update --init --recursive
+
+cmake --preset linux-system-webkit-release
+cmake --build --preset linux-system-webkit-release
+./build/linux-system-webkit-release/app/oriongtk
+```
+
+### Developing on macOS
+Orion for Linux does not build natively on macOS. Run Ubuntu 26.04 (arm64) in a
+VM (e.g. UTM: Virtualize > Linux, 8 GB RAM, 4 cores, 100 GB disk), then follow
+the quick start inside the VM.
+
+Note: in a VM, do not set `WEBKIT_DISABLE_DMABUF_RENDERER=1`; with WebKitGTK 2.52
+it crashes on startup.
+
 ## Build setup with WebKit (native)
 Install more dependencies:
 ```

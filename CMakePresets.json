@@ -14,8 +14,8 @@
             "binaryDir": "${sourceDir}/build/${presetName}",
             "installDir": "${sourceDir}/install/${presetName}",
             "cacheVariables": {
-              "comment": "When adding new variables here, also check if they need to be added to flatpak.cmake.",
-              "ORION_COMMON_USE_GLIB": "ON"
+                "comment": "When adding new variables here, also check if they need to be added to flatpak.cmake.",
+                "ORION_COMMON_USE_GLIB": "ON"
             },
             "vendor": {
                 "microsoft.com/VisualStudioSettings/CMake/1.0": {
@@ -131,6 +131,28 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "ENABLE_WEBKIT": "1"
             }
+        },
+        {
+            "name": "linux-system-webkit-debug",
+            "inherits": [
+                "main"
+            ],
+            "displayName": "System WebKitGTK Debug",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "ORION_SYSTEM_WEBKIT": "ON"
+            }
+        },
+        {
+            "name": "linux-system-webkit-release",
+            "inherits": [
+                "main"
+            ],
+            "displayName": "System WebKitGTK Release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "ORION_SYSTEM_WEBKIT": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -218,6 +240,22 @@
             "inherits": [
                 "flatpak-webkit-release"
             ]
+        },
+        {
+            "inherits": [
+                "main"
+            ],
+            "name": "linux-system-webkit-debug",
+            "configurePreset": "linux-system-webkit-debug",
+            "displayName": "System WebKitGTK Debug"
+        },
+        {
+            "inherits": [
+                "main"
+            ],
+            "name": "linux-system-webkit-release",
+            "configurePreset": "linux-system-webkit-release",
+            "displayName": "System WebKitGTK Release"
         }
     ]
 }

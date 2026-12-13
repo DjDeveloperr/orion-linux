@@ -14,7 +14,7 @@ ENDIF()
 
 
 add_submodule(zlib third_party/zlib -DZLIB_BUILD_TESTING=0 -DZLIB_BUILD_SHARED=0)
-find_package(ZLIB CONFIG REQUIRED)
+find_package(ZLIB CONFIG REQUIRED COMPONENTS static)
 set(_zlib_tgt "")
 if(TARGET ZLIB::ZLIBSTATIC)
   set(_zlib_tgt ZLIB::ZLIBSTATIC)
@@ -76,6 +76,7 @@ add_submodule(reflectcpp third_party/reflectcpp
     -DREFLECTCPP_JSON=ON
     -DREFLECTCPP_UBJSON=OFF
     -DREFLECTCPP_XML=ON
+    -DREFLECTCPP_USE_VCPKG=OFF
 )
 find_package(reflectcpp CONFIG REQUIRED)
 
