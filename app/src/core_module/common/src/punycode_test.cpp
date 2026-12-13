@@ -65,6 +65,12 @@ test()
     SUCCEED();
 }
 
+Error
+run_punycode_tests()
+{
+    return test();
+}
+
 void
 punycode_test()
 {

@@ -1,0 +1,42 @@
+---
+name: App
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  build-and-test:
+    # System WebKitGTK build needs GTK >= 4.18 and libadwaita >= 1.7,
+    # which ubuntu-latest does not ship yet.
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+    - name: Install dependencies
+      run: |
+        apt-get update
+        apt-get install -y git ca-certificates g++ make cmake ninja-build pkg-config \
+          python3 python3-gi golang zip gettext util-linux \
+          libgtk-4-dev libadwaita-1-dev libsecret-1-dev libsoup-3.0-dev libfontconfig-dev \
+          libbz2-dev libwebp-dev libglib2.0-dev libcurl4-openssl-dev libssl-dev libwebkitgtk-6.0-dev
+
+    - name: Skip WebKit submodule
+      run: git config --global submodule.third_party/WebKit.update none
+
+    - uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Configure
+      run: cmake --preset linux-system-webkit-release
+
+    - name: Build
+      run: cmake --build --preset linux-system-webkit-release
+
+    - name: Test
+      run: ctest --test-dir build/linux-system-webkit-release --output-on-failure

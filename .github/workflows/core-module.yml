@@ -55,3 +55,9 @@ jobs:
 
     - name: Build (Release)
       run: cmake --build --preset ${{ matrix.preset }}-release
+
+    - name: Test (Debug)
+      run: ctest --test-dir build/${{ matrix.preset }} -C Debug --output-on-failure
+
+    - name: Test (Release)
+      run: ctest --test-dir build/${{ matrix.preset }} -C Release --output-on-failure
