@@ -14,6 +14,8 @@ IF (WIN32)
   add_subdirectory(cmake/windows_deps)
 ENDIF()
 
+enable_testing()
+
 add_subdirectory(common)
 add_subdirectory(sync)
 

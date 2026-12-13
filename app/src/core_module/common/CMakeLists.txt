@@ -204,3 +204,13 @@ install(DIRECTORY common/
 
 install(EXPORT orion_commonConfig NAMESPACE orion_common:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/orion_common)
 install(TARGETS orion_common)
+
+# Unit tests (run with ctest)
+option(ORION_BUILD_TESTS "Build orion_common unit tests" ON)
+if(ORION_BUILD_TESTS)
+    enable_testing()
+    add_executable(orion_common_tests tests/common_tests.cpp)
+    set_property(TARGET orion_common_tests PROPERTY CXX_STANDARD 20)
+    target_link_libraries(orion_common_tests PRIVATE orion_common)
+    add_test(NAME orion_common_tests COMMAND orion_common_tests)
+endif()

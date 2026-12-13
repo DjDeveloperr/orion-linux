@@ -164,6 +164,16 @@ test_totp()
     SUCCEED();
 }
 
+Error
+run_crypto_tests()
+{
+    VERIFY(test_sha1());
+    VERIFY(test_sha256());
+    VERIFY(test_md5_str());
+    VERIFY(test_totp());
+    SUCCEED();
+}
+
 void
 crypto_test()
 {
