@@ -756,12 +756,10 @@ on_history_search_entry_changed(GtkEditable* editable, gpointer user_data)
 }
 
 static void
-on_passwords_search_entry_changed(GtkEditable* editable, gpointer user_data)
+on_passwords_search_entry_changed(GtkEditable*, gpointer user_data)
 {
     BookmarksDialog* self = BOOKMARKS_DIALOG(user_data);
 
-    const char* text = gtk_editable_get_text(editable);
-    orion::log_verbose("on_passwords_search_entry_changed: text: %s", text);
     passwords_column_view_map(GTK_WIDGET(self->passwords_column_view), self);
 }
 

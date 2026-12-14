@@ -176,8 +176,6 @@ get_password_items_impl(const char* app_id, const SecretSchema* schema, std::vec
 
     defer([str] { secret_password_free(str); });
 
-    log_verbose("get_password_items_impl: dump:\n%s", str);
-
     if (!str || strlen(str) == 0) {
         // no stored items yet
         SUCCEED();
@@ -348,19 +346,7 @@ log_password_items(const char* app_id)
     dispatch(on_disk_thread(), [appid]{
         std::vector<PasswordItemDto> items;
         VERIFY_LOG(get_password_items(appid.c_str(), &items));
-        for (const auto& item : items) {
-            log_verbose(
-                "PasswordItemDto{id=%lld, profile_id=%lld, url='%s', username='%s', password='%s'"
-                ", verification_key='%s', verification_code='%s'}",
-                item.id.value,
-                item.profile_id.value,
-                item.url.c_str(),
-                item.username.c_str(),
-                item.password.c_str(),
-                item.verification_key.c_str(),
-                item.verification_code.c_str()
-            );
-        }
+        log_verbose("Stored password item count: %zu", items.size());
     });
 }
 

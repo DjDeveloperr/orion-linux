@@ -248,15 +248,6 @@ CurlHttpClient::extract_cookies_from_handle(CURL* handle)
                 .http_only = false, // libcurl does not provide httpOnly info in the cookie list
                 .expires = std::stoll(parts[4]),
             };
-            orion::log_debug(
-                "cookie: %s=%s; domain=%s; path=%s; secure=%d; http_only=%d",
-                cookie_dto.name.c_str(),
-                cookie_dto.value.c_str(),
-                cookie_dto.domain.c_str(),
-                cookie_dto.path.c_str(),
-                cookie_dto.secure,
-                cookie_dto.http_only
-            );
             if (m_session_cookie_names.find('&' + cookie_dto.name + '&') != std::string::npos) {
                 cookie_dtos.emplace_back(std::move(cookie_dto));
             }

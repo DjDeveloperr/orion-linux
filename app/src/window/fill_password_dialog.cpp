@@ -172,12 +172,10 @@ reload_items(FillPasswordDialog* dialog)
 }
 
 static void
-on_search_entry_changed(GtkEditable* editable, gpointer user_data)
+on_search_entry_changed(GtkEditable*, gpointer user_data)
 {
     FillPasswordDialog* dialog = APP_FILL_PASSWORD_DIALOG(user_data);
 
-    const char* text = gtk_editable_get_text(editable);
-    orion::log_verbose("on_search_entry_changed: text: %s", text);
     reload_items(dialog);
 }
 

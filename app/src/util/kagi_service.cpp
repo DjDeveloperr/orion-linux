@@ -288,16 +288,6 @@ KagiServiceImpl::soup_session_send_and_read_cb(GObject* object, GAsyncResult* re
     for (GSList* l = cookies; l != NULL; l = l->next) {
         SoupCookie* cookie = reinterpret_cast<SoupCookie*>(l->data);
 
-        orion::log_debug(
-            "cookie: %s=%s; domain=%s; path=%s; secure=%d; http_only=%d",
-            soup_cookie_get_name(cookie),
-            soup_cookie_get_value(cookie),
-            soup_cookie_get_domain(cookie),
-            soup_cookie_get_path(cookie),
-            soup_cookie_get_secure(cookie),
-            soup_cookie_get_http_only(cookie)
-        );
-
         if (soup_cookie_get_name(cookie) == KagiServiceImpl::session_cookie_name()) {
             kagi_session = soup_cookie_get_value(cookie);
             has_kagi_session_cookie = true;
@@ -306,15 +296,14 @@ KagiServiceImpl::soup_session_send_and_read_cb(GObject* object, GAsyncResult* re
     }
 
     orion::log_debug(
-        "soup_session_send_and_read_cb: response length=%zu status_code=%d cookies=%p kagi_session=%s",
+        "soup_session_send_and_read_cb: response length=%zu status_code=%d session_cookie_found=%d",
         g_bytes_get_size(body),
         status_code,
-        cookies,
-        kagi_session.c_str()
+        has_kagi_session_cookie
     );
 
     if (has_kagi_session_cookie) {
-        orion::log_debug("kagi_session found in cookies: %s", kagi_session.c_str());
+        orion::log_debug("kagi_session cookie found in response");
         // Store kagi_session token to webkit cookies asynchronously
         self->store_kagi_session_cookie_async(kagi_session);
     } else {
@@ -467,19 +456,6 @@ on_cookie_manager_get_cookies_finish(GObject* source, GAsyncResult* result, gpoi
     // Enumerate the resulting list
     for (GList* l = cookies_list; l != NULL; l = l->next) {
         SoupCookie* cookie = reinterpret_cast<SoupCookie*>(l->data);
-        gint64 expires = g_date_time_to_unix(soup_cookie_get_expires(cookie));
-
-        orion::log_verbose(
-            "cookie: %s=%s; domain=%s; path=%s; secure=%d; http_only=%d; expires=%lld",
-            soup_cookie_get_name(cookie),
-            soup_cookie_get_value(cookie),
-            soup_cookie_get_domain(cookie),
-            soup_cookie_get_path(cookie),
-            soup_cookie_get_secure(cookie),
-            soup_cookie_get_http_only(cookie),
-            expires
-        );
-
         if (g_strcmp0(soup_cookie_get_name(cookie), data->kagi_service->session_cookie_name().c_str()) == 0) {
             // We found the session cookie
             has_session = true;
