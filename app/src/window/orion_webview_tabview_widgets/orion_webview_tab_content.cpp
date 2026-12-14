@@ -1797,8 +1797,6 @@ js_quote_jsc(const char* text)
     char* escaped = jsc_value_to_json(v, 0);
     defer([escaped]{ g_free(escaped); });
 
-    orion::log_debug("js_quote_jsc: original='%s' escaped=%s", text, escaped);
-
     return std::string(escaped);
 }
 
@@ -1823,8 +1821,7 @@ fill_username_password_finish(GObject* source_object, GAsyncResult* res, gpointe
     }
 
     if (jsc_value_is_string(value)) {
-        std::string result_str = orion::jsc::value_to_string(value);
-        orion::log_debug("fill_username_password_finish: javascript result: %s", result_str.c_str());
+        orion::log_debug("fill_username_password_finish: javascript returned a string");
     } else if (jsc_value_is_undefined(value)) {
         orion::log_debug("fill_username_password_finish: javascript result is undefined");
     } else if (jsc_value_is_number(value)) {
@@ -2134,10 +2131,7 @@ on_open_fill_password_dialog(GSimpleAction* action, GVariant* param, gpointer us
         AutofillCbData* data = static_cast<AutofillCbData*>(user_data);
         defer([data]{ delete data; });
 
-        orion::log_debug("FillPasswordDialogResultCb: username=%s password=%s",
-            username.c_str(),
-            password.c_str()
-        );
+        orion::log_debug("FillPasswordDialogResultCb: credentials submitted for autofill");
         
         OrionWebviewTabContent* content = main_window_get_orion_webview_tab_content_by_tab_id(data->win, data->tab_id);
         if (!content) {
@@ -3404,20 +3398,13 @@ register_web_inspector_handler(OrionWebviewTabContent* tab_content)
 }
 
 static void
-on_form_submit_message(WebKitUserContentManager* mgr, JSCValue* message, gpointer user_data)
+on_form_submit_message(WebKitUserContentManager*, JSCValue*, gpointer user_data)
 {
     OrionWebviewTabContent* tab_content = ORION_WEBVIEW_TAB_CONTENT(user_data);
 
     // extract username and password from message
-    JSCValue* username_prop = jsc_value_object_get_property(message, "username");
-    JSCValue* password_prop = jsc_value_object_get_property(message, "password");
-
-    std::string username = orion::jsc::value_to_string(username_prop);
-    std::string password = orion::jsc::value_to_string(password_prop);
-
-    orion::log_debug("on_form_submit_message: form submitted: tab_id=%lld username=%s password=%s",
-        tab_content->id, username.c_str(), password.c_str()
-    );
+    orion::log_debug("on_form_submit_message: login form submitted in tab_id=%lld",
+        tab_content->id);
 
     tab_content->is_login_pending = TRUE;
 
@@ -3560,9 +3547,8 @@ on_webview_load_changed(WebKitWebView* self, WebKitLoadEvent event, gpointer use
         std::string new_url = std::string(webkit_web_view_get_uri(self));
         if (content->is_login_pending && content->login_url != new_url) {
             // URL changed, login probably succeeded
-            orion::log_debug("on_webview_load_changed: load committed, login succeeded, new url: %s",
-                new_url.c_str()
-            );
+            orion::log_debug("on_webview_load_changed: login navigation completed in tab_id=%lld",
+                tab_id.value);
             content->is_login_pending = FALSE;
             // TODO: ask user whether to save password
         }

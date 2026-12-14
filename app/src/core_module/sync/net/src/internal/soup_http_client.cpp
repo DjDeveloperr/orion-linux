@@ -336,15 +336,6 @@ SoupHttpClient::extract_cookies_from_soup_message(SoupMessage* msg)
             .expires = g_date_time_to_unix(soup_cookie_get_expires(cookie)),
         };
 
-        orion::log_debug(
-            "cookie: %s=%s; domain=%s; path=%s; secure=%d; http_only=%d",
-            cookie_dto.name.c_str(),
-            cookie_dto.value.c_str(),
-            cookie_dto.domain.c_str(),
-            cookie_dto.path.c_str(),
-            cookie_dto.secure,
-            cookie_dto.http_only
-        );
         if (m_session_cookie_names.find('&' + cookie_dto.name + '&') != std::string::npos) {
             cookie_dtos.emplace_back(std::move(cookie_dto));
         }

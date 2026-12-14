@@ -103,8 +103,6 @@ on_log_in_button_clicked(GtkButton* button, gpointer user_data)
     const gchar* username = gtk_editable_get_text(GTK_EDITABLE(self->username_entry));
     const gchar* password = gtk_editable_get_text(GTK_EDITABLE(self->password_entry));
 
-    //orion::log_debug("auth_dialog: username: \"%s\", passwd: \"%s\"", username, password);
-
     gboolean remember_me = gtk_check_button_get_active(self->remember_checkbox);
     if (remember_me)
     {

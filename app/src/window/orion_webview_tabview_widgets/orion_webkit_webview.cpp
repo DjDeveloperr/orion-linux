@@ -228,13 +228,11 @@ orion_webkit_webview_on_print_failed(WebKitPrintOperation* self, GError* error, 
 
 
 static void
-orion_webkit_webview_authenticated(WebKitAuthenticationRequest* self, WebKitCredential* credential, gpointer user_data){
+orion_webkit_webview_authenticated(WebKitAuthenticationRequest* self, WebKitCredential*, gpointer){
     orion::log_debug("Handling authentificated signal");
     const gchar* realm = webkit_authentication_request_get_realm(self);
     const gchar* host = webkit_authentication_request_get_host(self);
-    const gchar* user = webkit_credential_get_username(credential);
-
-    orion::log_debug("Auth OK - for realm: \"%s\", host: \"%s\", username: \"%s\"", realm, host, user);
+    orion::log_debug("Auth OK - for realm: \"%s\", host: \"%s\"", realm, host);
 }
 
 static void
@@ -549,8 +547,8 @@ on_scrape_username_password_finish(GObject* source, GAsyncResult* res, gpointer 
                 // Possible credentials found on the current webpage
                 orion::Uri uri = orion::Uri::parse_strict(webkit_web_view_get_uri(webview));
                 std::string url = uri.scheme() + "://" + uri.authority();
-                orion::log_verbose("on_scrape_username_password_finish: scraped url=%s username=%s password=%s",
-                    url.c_str(), username.c_str(), password.c_str());
+                orion::log_verbose("on_scrape_username_password_finish: credentials found for %s",
+                    url.c_str());
 
                 // Check if we already have this site with this password saved
                 orion::GetPasswordItemIdsQuery query{
