@@ -10,8 +10,8 @@ fi
 
 echo
 
-flatpak -y --noninteractive --user uninstall --delete-data com.kagi.Orion
+flatpak -y --noninteractive --user uninstall --delete-data com.doublone.Orion
 echo
 flatpak -y --noninteractive --user install $LOCATION
 echo
-flatpak --user run com.kagi.Orion
+flatpak --user run com.doublone.Orion

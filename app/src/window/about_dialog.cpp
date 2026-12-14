@@ -47,19 +47,8 @@ about_dialog_class_init(AboutDialogClass* klass)
 AdwDialog*
 about_dialog_new_adw()
 {
-    // TODO: adapt fields according to requirements
-
     const char* developers[] = {
-        "Developer 1",
-        "Developer 2",
-        "Developer 3",
-        NULL,
-    };
-
-    const char* funders[] = {
-        "Funder 1",
-        "Funder 2",
-        "Funder 3",
+        "DoublOne Studios",
         NULL,
     };
 
@@ -76,19 +65,14 @@ about_dialog_new_adw()
         "application-name", "Orion",
         "application-icon", "orion-logo",
         "version", version.c_str(),
-        "website", "https://kagi.com/orion/",
+        "website", "https://github.com/DoublOne-Studios/orion-linux",
         "comments", _("A fast, private browser."),
-        "copyright", "© 2025-2026 Kagi",
-        "issue-url", "https://github.com/kagisearch/orion-linux/issues/new",
-        "support-url", "https://orionfeedback.org/",
-        "license-type", GTK_LICENSE_CUSTOM,
-        "license", "", // TODO: fill actual license text here
-        //"release-notes", release_notes.c_str(),
-        "debug-info", _("Debug info example: Lorem Ipsum is simply dummy text of the printing and typesetting industry. Lorem Ipsum has been the industry's standard dummy text ever since the 1500s, when an unknown printer took a galley of type and scrambled it to make a type specimen book. It has survived not only five centuries, but also the leap into electronic typesetting, remaining essentially unchanged. It was popularised in the 1960s with the release of Letraset sheets containing Lorem Ipsum passages, and more recently with desktop publishing software like Aldus PageMaker including versions of Lorem Ipsum."),
+        "copyright", "© Kagi (upstream); DoublOne Studios (Linux release)",
+        "issue-url", "https://github.com/DoublOne-Studios/orion-linux/issues/new",
+        "support-url", "https://github.com/DoublOne-Studios/orion-linux/issues",
+        "license-type", GTK_LICENSE_APACHE_2_0,
         "developers", developers,
         NULL);
-
-    adw_about_dialog_add_acknowledgement_section(ADW_ABOUT_DIALOG(dialog), _("Funded by"), funders);
 
     return ADW_DIALOG(dialog);
 }

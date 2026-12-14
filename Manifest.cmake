@@ -1,6 +1,6 @@
 # flatpak reverse domain
-set(DEVELOPER_ID "com.kagi")
-set(DEVELOPER_NAME "Kagi")
+set(DEVELOPER_ID "com.doublone")
+set(DEVELOPER_NAME "DoublOne Studios")
 
 set(APPLICATION_ID_SUFFIX "Orion")
 set(NATIVE_APPLICATION_ID_SUFFIX "native")
@@ -13,15 +13,15 @@ set(APPLICATION_NAME "Orion Beta")
 
 # Note: When the version string is in the form "0.1.0-dev", GNOME Software will only show "0.1.0" and the description
 # of Release Notes will be displayed as empty.
-set(APPLICATION_VERSION "0.4.3")
+set(APPLICATION_VERSION "0.6.0")
 
 # Note: Set this to FALSE when building stable release versions
 set(APPLICATION_IS_BETA TRUE)
 
-set(APPLICATION_SUMMARY "Orion Web Browser by Kagi")
+set(APPLICATION_SUMMARY "Orion Web Browser by DoublOne Studios")
 
-set(APPLICATION_HOMEPAGE "https://kagi.com/orion/")
-set(APPLICATION_BUGTRACKER "https://orionfeedback.org/")
+set(APPLICATION_HOMEPAGE "https://github.com/DoublOne-Studios/orion-linux")
+set(APPLICATION_BUGTRACKER "https://github.com/DoublOne-Studios/orion-linux/issues")
 
 set(APPICATION_SCREENSHOTS
     "https://storage.googleapis.com/prod-kagi-lab-kagi-cms/Orion_StartPage_system.png"
