@@ -121,6 +121,8 @@ static std::vector<ActionCallback> action_callbacks
 	ACTION(delete_current_profile),
     ACTION(set_current_profile_as_default),
 	ACTION(new_tab),
+	ACTION(command_bar_new_tab),
+	ACTION(command_bar),
     ACTION(new_private_tab),
 	ACTION(new_window),
 	ACTION(new_focus_window),
@@ -304,6 +306,8 @@ static std::vector<ActionCallback> action_callbacks
 
     // Tabs
     STATELESS_INT64_ACTION(bookmark_tab),
+    STATELESS_INT64_ACTION(add_tab_to_favorites),
+    STATELESS_STRING_ACTION(remove_from_favorites),
     STATELESS_INT64_ACTION(bookmark_tab_tree),
     STATELESS_INT64_ACTION(duplicate_tab),
     STATELESS_INT64_ACTION(pin_tab),

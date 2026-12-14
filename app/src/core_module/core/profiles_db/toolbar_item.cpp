@@ -51,21 +51,18 @@ ProfilesDb::get_default_toolbar_items(GetDefaultToolbarItemsQuery query, std::ve
                 ToolbarItemType::overflow_menu,
             };
         } else {
+            // 0.6 design: navigation, the address bar and a few actions; page tools are in the overflow
+            // menu (see get_default_overflow_menu_items). New Tab is on the tab bar and tab groups are in
+            // the sidebar. Changing this list also needs the one-time toolbar reset in main_window.cpp
+            // (settings::appearance::toolbar_declutter_migrated), since profiles store their items.
             types = {
                 ToolbarItemType::sidebar,
-                ToolbarItemType::tab_groups,
                 ToolbarItemType::back_forward,
                 ToolbarItemType::flexible_space,
-                ToolbarItemType::privacy,
-                ToolbarItemType::page_tweaks,
-                ToolbarItemType::website_settings,
                 ToolbarItemType::address_and_search,
                 ToolbarItemType::bookmark,
-                ToolbarItemType::new_tab,
                 ToolbarItemType::flexible_space,
                 ToolbarItemType::downloads,
-                ToolbarItemType::share,
-                ToolbarItemType::tab_overview,
                 ToolbarItemType::overflow_menu,
             };
         }
@@ -108,6 +105,11 @@ ProfilesDb::get_default_overflow_menu_items(bool is_compact_tab_layout, std::vec
         };
     } else {
         types = {
+            ToolbarItemType::privacy,
+            ToolbarItemType::page_tweaks,
+            ToolbarItemType::website_settings,
+            ToolbarItemType::share,
+            ToolbarItemType::tab_overview,
             ToolbarItemType::summarize_page,
             ToolbarItemType::programmable_button,
         };

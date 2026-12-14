@@ -1,4 +1,5 @@
 #include <core/profiles_db/profiles_db.h>
+#include <core/default_favorites.h>
 #include <format>
 
 namespace orion {
@@ -195,10 +196,22 @@ ProfilesDb::create_profile(
     folder_query.name = "Bookmarks Bar";
     // leave seq_num empty, it will be set to the end of the folder list
     folder_query.parent_folder_id = BookmarkFolderId(0); // root level
-    create_bookmark_folder_internal(folder_query, true, BookmarkFolderType::bookmarks_bar, nullptr, bookmark_folders_change);
+    BookmarkFolderId bookmarks_bar_id(0);
+    create_bookmark_folder_internal(folder_query, true, BookmarkFolderType::bookmarks_bar, &bookmarks_bar_id, bookmark_folders_change);
 
     folder_query.name = "Favorites";
     create_bookmark_folder_internal(folder_query, true, BookmarkFolderType::favorites, nullptr, bookmark_folders_change);
+
+    if (!query.is_test && bookmarks_bar_id != BookmarkFolderId(0)) {
+        for (const DefaultFavorite& fav : default_favorites) {
+            CreateBookmarkQuery bm_query{};
+            bm_query.profile_id = ProfileId(id);
+            bm_query.name = fav.title;
+            bm_query.address = fav.url;
+            bm_query.parent_folder_id = bookmarks_bar_id;
+            create_bookmark(bm_query, nullptr, nullptr);
+        }
+    }
 
     //create a window that will hold pinned tabs shared between unsaved windows
     {

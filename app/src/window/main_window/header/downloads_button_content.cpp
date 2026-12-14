@@ -273,7 +273,7 @@ downloads_button_content_init(DownloadsButtonContent* self)
 
     GtkWidget* image = gtk_image_new();
     self->image = GTK_IMAGE(image);
-    gtk_image_set_from_icon_name(self->image, "arrow-pointing-at-line-down");
+    gtk_image_set_from_icon_name(self->image, "ph-download-simple-symbolic");
     gtk_widget_set_parent(image, GTK_WIDGET(self));
 
     self->progress_cone = orion_gizmo_new(nullptr, nullptr, [content = self](GtkWidget* widget, GtkSnapshot* snapshot){

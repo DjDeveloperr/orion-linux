@@ -13,7 +13,8 @@ template $Sidebar: Box {
   margin-end: 6;
   margin-bottom: 6;
 
-  Box {
+  // Classic layouts: window controls, Hide Sidebar button and sidebar page menu
+  Box sidebar_top_box {
     WindowControls window_controls_start {
       name: "window-controls";
       halign:end;
@@ -45,7 +46,63 @@ template $Sidebar: Box {
       }
     }
   }
+  // Sidebar layout (Tab Layout "vertical"): window controls, sidebar toggle and Back/Forward on top,
+  // then the address bar and the favourite tiles. The header bar's address bar and Back/Forward
+  // buttons are moved into address_host and nav_host (see header_bar_set_sidebar_hosts).
+  Box sidebar_layout_header {
+    orientation: vertical;
+    visible: false;
+    spacing: 8;
+    margin-bottom: 4;
+
+    WindowHandle {
+      Box {
+        spacing: 2;
+
+        WindowControls {
+          side: start;
+          valign: center;
+        }
+
+        Button sidebar_layout_toggle_button {
+          icon-name: "ph-sidebar-symbolic";
+          tooltip-text: _("Hide Sidebar");
+          valign: center;
+          styles ["orion-chrome-icon-button"]
+          clicked => $on_sidebar_button_clicked();
+        }
+
+        Box {
+          hexpand: true;
+        }
+
+        Box nav_host {
+          valign: center;
+          styles ["orion-nav-host"]
+        }
+      }
+    }
+
+    Box address_host {
+      margin-start: 4;
+      margin-end: 4;
+      styles ["orion-address-host"]
+    }
+
+    // 4x2 grid of favourite tiles, filled by sidebar_layout_sections.cpp
+    Grid favorites_grid {
+      visible: false;
+      column-homogeneous: true;
+      column-spacing: 6;
+      row-spacing: 6;
+      margin-start: 4;
+      margin-end: 4;
+      margin-top: 2;
+    }
+  }
+
   Stack page_stack {
+    vexpand: true;
     StackPage {
       name: "windows";
       child: Box {
@@ -66,11 +123,11 @@ template $Sidebar: Box {
         orientation: vertical;
         hexpand: false;
 
-        Separator {
+        Separator tabs_top_separator {
           margin-top: 8;
         }
 
-        Box {
+        Box tab_groups_row {
           margin-top: 8;
 
           Box {
@@ -121,7 +178,7 @@ template $Sidebar: Box {
           }
         }
 
-        Separator {
+        Separator tab_groups_separator {
           margin-top: 3;
         }
 
@@ -130,7 +187,7 @@ template $Sidebar: Box {
           orientation: vertical;
           margin-end: 4;
 
-          Box {
+          Box tabs_label_row {
             styles ["hover-container"]
             Label tabs_label{
               styles ["dim-label"]
@@ -159,6 +216,17 @@ template $Sidebar: Box {
           //   homogeneous: false;
           //   orientation: vertical;
 
+            // Sidebar layout: "Pinned" section label (shown while there are pinned tabs)
+            Label pinned_section_label {
+              visible: false;
+              halign: start;
+              margin-start: 8;
+              margin-top: 6;
+              margin-bottom: 4;
+              label: _("Pinned");
+              styles ["orion-section-label"]
+            }
+
             //TODO: hide if no pinned tabs
             // for pinned tabs, we want grid view instead of list view because we want horizontal
             // flow of items that can wrap to multiple rows if needed
@@ -172,7 +240,8 @@ template $Sidebar: Box {
               max-columns: 6;
 
               styles [
-                "navigation-sidebar"
+                "navigation-sidebar",
+                "orion-pinned-grid"
               ]
               factory: BuilderListItemFactory {
                 template ListItem {
@@ -191,8 +260,10 @@ template $Sidebar: Box {
                       actions: move;
                     }
                     hexpand:false;
-                    spacing: 0;
-                    orientation: vertical;
+                    // Horizontal so the sidebar layout can show the title next to the icon; in the classic
+                    // icon grid the title is hidden and the item is just the icon.
+                    spacing: 10;
+                    orientation: horizontal;
                     margin-start: 0; // fixes alignment issue of icon image
                     Overlay {
                       Image {
@@ -209,6 +280,17 @@ template $Sidebar: Box {
                         valign: end;
                         clicked => $on_sidebar_tab_audio_button_clicked();
                       }
+                    }
+                    // Sidebar layout only (pinned tabs are listed as rows); visibility is set when the
+                    // row is created, see on_pinned_tab_title_notify_root
+                    Label {
+                      visible: false;
+                      hexpand: true;
+                      xalign: 0;
+                      ellipsize: end;
+                      styles ["orion-pinned-title"]
+                      // the title is bound to the tab container's tab-title in the callback, like the tab list
+                      notify::root => $on_pinned_tab_title_notify_root();
                     }
                     GestureClick {
                       button: 3; // corresponds to GDK_BUTTON_SECONDARY
@@ -276,6 +358,61 @@ template $Sidebar: Box {
               };
             }
           //}
+
+          // Sidebar layout: "Today" divider above the tab list
+          Box today_divider {
+            visible: false;
+            spacing: 10;
+            margin-start: 6;
+            margin-end: 6;
+            margin-top: 8;
+            margin-bottom: 4;
+
+            Separator {
+              hexpand: true;
+              valign: center;
+              styles ["orion-divider"]
+            }
+            Label {
+              label: _("Today");
+              styles ["orion-section-label"]
+            }
+            Separator {
+              hexpand: true;
+              valign: center;
+              styles ["orion-divider"]
+            }
+          }
+
+          // Sidebar layout: "+ New tab    Ctrl+T" row below Today; opens the
+          // command bar in new-tab mode like Ctrl+T (as on Windows)
+          Button sidebar_inline_new_tab_button {
+            visible: false;
+            action-name: "win.command-bar-new-tab";
+            margin-start: 2;
+            margin-end: 2;
+            margin-bottom: 2;
+            styles ["orion-sidebar-row"]
+
+            Box {
+              spacing: 10;
+
+              Image {
+                icon-name: "ph-plus-symbolic";
+                pixel-size: 14;
+                width-request: 19;
+              }
+              Label {
+                label: _("New Tab");
+                hexpand: true;
+                xalign: 0;
+              }
+              Label {
+                label: "Ctrl+T";
+                styles ["orion-shortcut-label"]
+              }
+            }
+          }
 
           ScrolledWindow {
             vexpand:true;
@@ -379,9 +516,10 @@ template $Sidebar: Box {
                         styles ["small-padding", "hover-only", "show-on-hover"]
                         vexpand: false;
                         valign: center;
+                        tooltip-text: _("Close Tab");
                         Image {
-                          icon-name: "cross-large-symbolic";
-                          pixel-size: 10;
+                          icon-name: "ph-x-symbolic";
+                          pixel-size: 12;
                         }
                         clicked => $on_close_page_button_clicked();
                       }
@@ -612,6 +750,41 @@ template $Sidebar: Box {
       };
     }
   }
+
+  // Sidebar layout footer: Downloads (start), space dots (centre), Settings (end)
+  Box sidebar_layout_footer {
+    visible: false;
+    margin-top: 4;
+
+    Button {
+      icon-name: "ph-download-simple-symbolic";
+      tooltip-text: _("Downloads");
+      action-name: "win.show-downloads";
+      valign: center;
+      styles ["orion-chrome-icon-button"]
+    }
+
+    // Scrolls sideways (scrollbar hidden) when there are many spaces
+    ScrolledWindow {
+      hexpand: true;
+      hscrollbar-policy: external;
+      vscrollbar-policy: never;
+      propagate-natural-width: true;
+
+      Box space_dots_box {
+        halign: center;
+        spacing: 2;
+      }
+    }
+
+    Button {
+      icon-name: "ph-gear-symbolic";
+      tooltip-text: _("Settings");
+      action-name: "win.settings";
+      valign: center;
+      styles ["orion-chrome-icon-button"]
+    }
+  }
 }
 
 menu sidebar_menu {
@@ -701,17 +874,17 @@ menu window_menu {
 
   section {
     submenu {
-      label: _("3 Tabs"); // TODO: this should be the number of tabs in the window
+          label: _("Tabs");
 
       section {
         item {
           label: _("Copy Tab Links");
         }
         item {
-          label: _("Bookmark 3 Tabs"); // TODO: this should be the number of tabs in the window
+          label: _("Bookmark Tabs");
         }
         item {
-          label: _("Suspend 3 Tabs"); // TODO: this should be the number of tabs in the window
+          label: _("Suspend Tabs");
         }
       }
 

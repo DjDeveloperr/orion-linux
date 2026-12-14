@@ -2,6 +2,8 @@
 
 #include "util/tab_context_menu.h"
 #include "util/ref_util.h"
+#include "util/design_util.h"
+#include "util/favorites_util.h"
 #include "util/menu_util.h"
 #include "util/text_util.h"
 
@@ -171,9 +173,9 @@ append_move_tab_submenu(MainWindow* win, TabId tab_id, GMenu* menu, TabType tab_
     }
 }
 
-void
-fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTabPage* page,
-    GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, Cb<Error> done_cb)
+static void
+fill_tab_context_menu_with_favorite_state(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTabPage* page,
+    GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, bool is_favorite, Cb<Error> done_cb)
 {
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
     TabId tab_id = orion_webview_tab_container_get_id(container);
@@ -192,7 +194,7 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
     WeakRefWrapper menu_weak(menu);
 
     global_core_api->get_setting(profile_id, orion::settings::tabs::show_nested_vertical_tabs,
-        [tab_id,done_cb,win_weak,container_weak,is_pinned,menu_weak,tab_uri,other_tab_ids_reply,type,window_id]
+        [tab_id,done_cb,win_weak,container_weak,is_pinned,menu_weak,tab_uri,other_tab_ids_reply,type,window_id,is_favorite]
         (GetSettingReply<bool> reply){
 
         if (handle_error(WRAP_ERROR(reply.err), done_cb)) return;
@@ -200,7 +202,7 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
 
         global_core_api->get_descendant_tab_ids(tab_id,
             [tab_id,done_cb,win_weak,container_weak,is_pinned,menu_weak,tab_uri,other_tab_ids_reply,type,
-             show_nested_vertical_tabs,window_id]
+             show_nested_vertical_tabs,window_id,is_favorite]
             (GetDescendantTabIdsReply reply){
 
             if (handle_error(WRAP_ERROR(reply.err), done_cb)) return;
@@ -209,7 +211,7 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
 
             global_core_api->get_windows({window_id},
                 [tab_id,done_cb,win_weak,container_weak,is_pinned,menu_weak,tab_uri,other_tab_ids_reply,type,
-                 show_nested_vertical_tabs,window_id,descendant_tab_ids]
+                 show_nested_vertical_tabs,window_id,descendant_tab_ids,is_favorite]
                 (GetWindowsReply reply){
 
                 if (handle_error(WRAP_ERROR(reply.err), done_cb)) return;
@@ -265,6 +267,13 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
                     defer([section]{ g_object_unref(section); });
 
                     menu_append_action_with_int64_target(section, _("Bookmark Tab"), "win.bookmark-tab", tab_id.value);
+                    if (is_favorite) {
+                        menu_append_action_with_string_target(section, _("Remove from Favorites"),
+                            "win.remove-from-favorites", tab_uri.c_str());
+                    } else if (orion::design::is_web_url(tab_uri) && !window.is_private) {
+                        menu_append_action_with_int64_target(section, _("Add to Favorites"),
+                            "win.add-tab-to-favorites", tab_id.value);
+                    }
                     menu_append_action_with_int64_target(section, _("Duplicate Tab"), "win.duplicate-tab", tab_id.value);
                     std::string uri = orion_webview_tab_container_get_uri(container).uri();
                     menu_append_action_with_string_target(section, _("Copy Link"), "win.clipboard-copy", uri.c_str());
@@ -371,6 +380,37 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
             });
         });
     });
+}
+
+// Favourites (Bookmarks Bar sites) decide between "Add to Favorites" and "Remove from Favorites"
+void
+fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTabPage* page,
+    GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, Cb<Error> done_cb)
+{
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
+    std::string tab_uri = orion_webview_tab_container_get_uri(container).uri();
+
+    WeakRefWrapper win_weak(win);
+    WeakRefWrapper tab_view_weak(tab_view);
+    WeakRefWrapper page_weak(page);
+    WeakRefWrapper menu_weak(menu);
+
+    favorites::load(main_window_get_current_profile_id(win),
+        [win_weak, tab_view_weak, page_weak, menu_weak, other_tab_ids_reply, type, done_cb, tab_uri]
+        (BookmarkFolderId, std::vector<BookmarkDto> bookmarks) {
+            auto win_strong = win_weak.lock();
+            auto tab_view_strong = tab_view_weak.lock();
+            auto page_strong = page_weak.lock();
+            auto menu_strong = menu_weak.lock();
+            if (!win_strong || !tab_view_strong || !page_strong || !menu_strong) {
+                if (done_cb) done_cb(Error::ok());
+                return;
+            }
+            bool is_favorite = !favorites::covering(bookmarks, tab_uri).empty();
+            fill_tab_context_menu_with_favorite_state(
+                G_MENU(menu_strong.get()), MAIN_WINDOW(win_strong.get()), ADW_TAB_VIEW(tab_view_strong.get()),
+                ADW_TAB_PAGE(page_strong.get()), other_tab_ids_reply, type, is_favorite, done_cb);
+        });
 }
 
 } // namespace orion::gtk

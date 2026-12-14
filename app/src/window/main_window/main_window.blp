@@ -95,7 +95,8 @@ template $MainWindow: Adw.ApplicationWindow {
               hexpand: true;
               orientation: vertical;
 
-              styles ["gray-background"]
+              // orion-page-frame: rounded, inset page frame in the sidebar layout (themes.css)
+              styles ["gray-background", "orion-page-frame"]
 
               Overlay {
                 Box page_tabview_box {
@@ -132,6 +133,11 @@ template $MainWindow: Adw.ApplicationWindow {
         margin-end: 24;
         margin-top: 24;
         margin-bottom: 24;
+      }
+
+      [overlay]
+      $CommandBar command_bar {
+        visible: false;
       }
       get-child-position => $tab_switcher_overlay_get_child_position();
     };

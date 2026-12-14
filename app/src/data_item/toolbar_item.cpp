@@ -48,7 +48,7 @@ toolbar_item_get_toolbar_item_details(ToolbarItem* item)
             return {
                 .translated_name = _("Summarize Page"),
                 .action = "win.summarize-page",
-                .icon_name = "format-text-direction-ltr-symbolic",
+                .icon_name = "ph-sparkle-symbolic",
             };
         case orion::ToolbarItemType::programmable_button:
             return {
@@ -64,19 +64,19 @@ toolbar_item_get_toolbar_item_details(ToolbarItem* item)
             return {
                 .translated_name = _("Privacy"),
                 .action = "win.show-privacy",
-                .icon_name = "shield-half-symbolic",
+                .icon_name = "ph-shield-symbolic",
             };
         case orion::ToolbarItemType::page_tweaks:
             return {
                 .translated_name = _("Page Tweaks"),
                 .action = "win.show-page-tweaks",
-                .icon_name = "brush-symbolic",
+                .icon_name = "ph-paint-brush-symbolic",
             };
         case orion::ToolbarItemType::website_settings:
             return {
                 .translated_name = _("Website Settings"),
                 .action = "win.settings-for-current-page",
-                .icon_name = "cogged-wheel-symbolic",
+                .icon_name = "ph-sliders-horizontal-symbolic",
             };
         case orion::ToolbarItemType::flexible_space:
             return {
@@ -105,43 +105,43 @@ toolbar_item_get_toolbar_item_details(ToolbarItem* item)
             return {
                 .translated_name = _("Home"),
                 .action = "win.home",
-                .icon_name = "go-home-symbolic",
+                .icon_name = "ph-house-symbolic",
             };
         case orion::ToolbarItemType::start_page:
             return {
                 .translated_name = _("Start Page"),
                 .action = "win.open-start-page",
-                .icon_name = "compass-symbolic",
+                .icon_name = "ph-compass-symbolic",
             };
         case orion::ToolbarItemType::notes:
             return {
                 .translated_name = _("Notes"),
                 .action = "win.notes", // TODO: implement this action
-                .icon_name = "notepad-symbolic",
+                .icon_name = "ph-note-pencil-symbolic",
             };
         case orion::ToolbarItemType::downloads:
             return {
                 .translated_name = _("Downloads"),
                 .action = "win.show-downloads",
-                .icon_name = "arrow-pointing-at-line-down",
+                .icon_name = "ph-download-simple-symbolic",
             };
         case orion::ToolbarItemType::share:
             return {
                 .translated_name = _("Share"),
                 .action = "win.share", // TODO: implement this action
-                .icon_name = "share-symbolic",
+                .icon_name = "ph-export-symbolic",
             };
         case orion::ToolbarItemType::new_tab:
             return {
                 .translated_name = _("New Tab"),
                 .action = "win.new-tab",
-                .icon_name = "plus-large-symbolic",
+                .icon_name = "ph-plus-symbolic",
             };
         case orion::ToolbarItemType::history:
             return {
                 .translated_name = _("History"),
                 .action = "win.show-history",
-                .icon_name = "clock-alt-symbolic",
+                .icon_name = "ph-clock-counter-clockwise-symbolic",
             };
         case orion::ToolbarItemType::sidebar:
             return {
@@ -158,49 +158,49 @@ toolbar_item_get_toolbar_item_details(ToolbarItem* item)
             return {
                 .translated_name = _("Print"),
                 .action = "win.print",
-                .icon_name = "printer2-symbolic",
+                .icon_name = "ph-printer-symbolic",
             };
         case orion::ToolbarItemType::web_inspector:
             return {
                 .translated_name = _("Web Inspector"),
                 .action = "win.toggle-web-inspector",
-                .icon_name = "info-outline-symbolic",
+                .icon_name = "ph-info-symbolic",
             };
         case orion::ToolbarItemType::overflow_menu:
             return {
                 .translated_name = _("Overflow Menu"),
                 .can_be_in_overflow_menu = false,
-                .icon_name = "more-small-symbolic",
+                .icon_name = "ph-dots-three-symbolic",
             };
         case orion::ToolbarItemType::extensions:
             return{
                 .translated_name = _("Extensions"),
                 .action = "win.manage-extensions",
-                .icon_name = "puzzle-piece-symbolic",
+                .icon_name = "ph-puzzle-piece-symbolic",
             };
         case orion::ToolbarItemType::toggle_reader:
             return {
                 .translated_name = _("Show Reader"),
                 .action = "win.toggle-reader",
-                .icon_name = "open-book-symbolic",
+                .icon_name = "ph-book-open-text-symbolic",
             };
         case orion::ToolbarItemType::tab_overview:
             return {
                 .translated_name = _("Tab Overview"),
                 .action = "win.show-tab-overview",
-                .icon_name = "grid-symbolic",
+                .icon_name = "ph-squares-four-symbolic",
             };
         case orion::ToolbarItemType::focus_mode:
             return {
                 .translated_name = _("Focus Mode"),
                 .action = "win.toggle-focus-mode",
-                .icon_name = "cd-symbolic",
+                .icon_name = "ph-corners-out-symbolic",
             };
         case orion::ToolbarItemType::bookmark:
             return {
                 .translated_name = _("Bookmark"),
                 .action = "win.add-bookmark",
-                .icon_name = "star-outline-thin-symbolic",
+                .icon_name = "ph-star-symbolic",
             };
         case orion::ToolbarItemType::kagi_privacy_pass:
             return {
@@ -212,13 +212,13 @@ toolbar_item_get_toolbar_item_details(ToolbarItem* item)
             return {
                 .translated_name = _("New Window"),
                 .action = "win.new-window",
-                .icon_name = "window-symbolic",
+                .icon_name = "ph-app-window-symbolic",
             };
         case orion::ToolbarItemType::new_private_window:
             return {
                 .translated_name = _("New Private Window"),
                 .action = "win.new-private-window",
-                .icon_name = "hand-openyay-symbolic",
+                .icon_name = "ph-detective-symbolic",
             };
         case orion::ToolbarItemType::tab_groups:
             return {

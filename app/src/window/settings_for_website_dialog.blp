@@ -2,7 +2,8 @@ using Gtk 4.0;
 using Adw 1;
 
 template $SettingsForWebsitePopover: Adw.Dialog {
-  height-request: 800;
+  // Preferred size: AdwDialog shrinks it to fit a smaller window (a size request would be clipped)
+  content-height: 800;
   name: "settings-for-website-popover";
   title: _("Website Settings");
 

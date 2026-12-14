@@ -43,3 +43,19 @@ void sidebar_set_mini_toolbar_enabled(Sidebar* self, bool enabled);
 void sidebar_deactivate_other_page_toggles(Sidebar* self, const char* action_name);
 orion::settings::SidebarPage sidebar_page_name_to_page_type(std::string page_name);
 std::string sidebar_page_type_to_toggle_action(orion::settings::SidebarPage page);
+// Sidebar layout (TabLayout::vertical, the 0.6 design): address bar, favourites, Pinned/Today sections
+// and a Downloads / tab groups / Settings footer instead of the classic sidebar chrome.
+void sidebar_set_sidebar_layout(Sidebar* self, gboolean enabled);
+gboolean sidebar_get_sidebar_layout(Sidebar* self);
+// Hosts for the header bar's address bar and Back/Forward buttons (see header_bar_set_sidebar_hosts)
+GtkBox* sidebar_get_address_host(Sidebar* self);
+GtkBox* sidebar_get_nav_host(Sidebar* self);
+
+// Widgets filled by sidebar_layout_sections.cpp
+struct SidebarLayoutWidgets {
+    GtkGrid* favorites_grid;
+    GtkBox* space_dots_box;
+    GtkLabel* pinned_section_label;
+    GtkGridView* pinned_tabs_grid_view;
+};
+SidebarLayoutWidgets sidebar_get_layout_widgets(Sidebar* self);

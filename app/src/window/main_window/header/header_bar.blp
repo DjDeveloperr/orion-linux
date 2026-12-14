@@ -61,7 +61,7 @@ template $HeaderBar : Box {
 
                 Button sidebar_button {
                   name: "show-sidebar";
-                  icon-name: "dock-left-symbolic";
+                  icon-name: "ph-sidebar-symbolic";
                   tooltip-text: _("Show Sidebar");
                   clicked => $on_sidebar_button_clicked();
                   valign: center;
@@ -87,7 +87,7 @@ template $HeaderBar : Box {
                     margin-start: 2;
                     valign: center;
                     styles ["toolbar-button"]
-                    icon-name: "left-symbolic";
+                    icon-name: "ph-arrow-left-symbolic";
                     GestureClick {
                       propagation-phase: capture;
                       button:3; //GDK_BUTTON_SECONDARY
@@ -102,7 +102,7 @@ template $HeaderBar : Box {
                     margin-start: 2;
                     valign: center;
                     styles ["toolbar-button"]
-                    icon-name: "right-symbolic";
+                    icon-name: "ph-arrow-right-symbolic";
                     GestureClick {
                       propagation-phase: capture;
                       button:3; //GDK_BUTTON_SECONDARY
@@ -130,7 +130,7 @@ template $HeaderBar : Box {
                 valign: center;
 
                 Button privacy_button {
-                  icon-name: "shield-half-symbolic";
+                  icon-name: "ph-shield-symbolic";
                   tooltip-text: _("Privacy");
                   styles ["toolbar-button"]
                 }
@@ -148,7 +148,7 @@ template $HeaderBar : Box {
 
                 Button page_tweaks_button {
                   tooltip-text: _("Page Tweaks");
-                  icon-name: "brush-symbolic";
+                  icon-name: "ph-paint-brush-symbolic";
                   styles ["toolbar-button"]
                 }
 
@@ -165,7 +165,7 @@ template $HeaderBar : Box {
 
                 Button website_settings_button {
                   tooltip-text: _("Website Settings");
-                  icon-name: "cogged-wheel-symbolic";
+                  icon-name: "ph-sliders-horizontal-symbolic";
                   action-name: "win.settings-for-current-page";
                   styles ["toolbar-button"]
                 }
@@ -176,6 +176,18 @@ template $HeaderBar : Box {
                 }
               }
             } // end of start-widget
+
+            // Sidebar layout: the page title takes the address bar's place while the address bar is
+            // hosted in the sidebar (see header_bar_set_sidebar_hosts). max-width-chars keeps the natural
+            // width small so a long title ellipsizes instead of making the toolbar scroll.
+            Label page_title_label {
+              visible: false;
+              hexpand: true;
+              xalign: 0;
+              ellipsize: end;
+              max-width-chars: 1;
+              styles ["orion-page-title"]
+            }
 
             // Address widget and related buttons.
             // Do not use center_box name to avoid confusion with GtkCenterBox widget.
@@ -225,26 +237,26 @@ template $HeaderBar : Box {
                 }
                 Button popup_blocked_button {
                   tooltip-text: _("Blocked Popups");
-                  icon-name: "multitasking-symbolic";
+                  icon-name: "ph-browsers-symbolic";
                   visible: false;
                   clicked => $on_popup_blocked_button_clicked();
                 }
                 MenuButton {
                   popover: $ReaderModeSettingsPopover {};
                   visible: bind template.root as <$MainWindow>.tab-view as <$OrionWebviewTabView>.reader-mode-enabled;
-                  icon-name: "font-size";
+                  icon-name: "ph-text-aa-symbolic";
                   always-show-arrow: false;
                   styles ["menu-button-bland-background"]
                 }
                 Button tab_audio_button {
-                  icon-name: "speaker-3-symbolic";
+                  icon-name: "ph-speaker-high-symbolic";
                   visible: bind template.root as <$MainWindow>.tab-view as <$OrionWebviewTabView>.any-tab-playing-audio;
                   styles ["bland-background"]
                   clicked => $on_tab_audio_button_clicked();
                 }
                 Button reload_page_button {
                   tooltip-text: _("Reload Page");
-                  icon-name: "arrow-circular-top-right-symbolic";
+                  icon-name: "ph-arrow-clockwise-symbolic";
                 }
               }
 
@@ -267,13 +279,13 @@ template $HeaderBar : Box {
                     visible: false; // TODO: does not work properly yet
                     styles ["hidden-button", "opaque-background"]
                     tooltip-text: _("Enable Focus Mode");
-                    icon-name: "circle-anchor-center-symbolic";
+                    icon-name: "ph-crosshair-simple-symbolic";
                   }
 
                   Button reader_mode_button {
                     styles ["hidden-button", "opaque-background"]
                     tooltip-text: _("Show Reader Mode");
-                    icon-name: "open-book-slash-symbolic";
+                    icon-name: "ph-book-symbolic";
                     // visible: bind template.root as <$MainWindow>.tab-view as <$OrionWebviewTabView>.is-readerable as <bool>;
                     // sensitive: bind reader_mode_button.visible;
                     action-name: "win.toggle-reader";
@@ -284,7 +296,7 @@ template $HeaderBar : Box {
                     visible: false; // TODO: does not work properly yet
                     styles ["hidden-button", "opaque-background"]
                     tooltip-text: _("Show RSS Feeds");
-                    icon-name: "application-rss+xml-symbolic";
+                    icon-name: "ph-rss-symbolic";
                   }
                 }
 
@@ -301,6 +313,15 @@ template $HeaderBar : Box {
               }
             } // end of center-widget
 
+            Button manage_bookmarks_button {
+              visible: false;
+              valign: center;
+              icon-name: "bookmark-filled-symbolic";
+              tooltip-text: _("Manage Bookmarks");
+              action-name: "win.show-bookmarks";
+              styles ["orion-chrome-icon-button"]
+            }
+
             Box end_box { // the original HeaderBarEnd
               hexpand: true;
 
@@ -311,7 +332,7 @@ template $HeaderBar : Box {
 
                 Button add_page_to_button {
                   tooltip-text: _("Add This Page to…");
-                  icon-name: "star-outline-thin-symbolic"; // or: star-large-symbolic (when current page is bookmarked)
+                  icon-name: "ph-star-symbolic"; // or: ph-star-fill-symbolic (when current page is bookmarked)
                   styles ["toolbar-button"]
                 }
 
@@ -352,7 +373,7 @@ template $HeaderBar : Box {
                   PopoverMenu new_tab_button_popover_menu {}
                   name: "new-tab";
                   tooltip-text: _("New Tab");
-                  icon-name: "plus-large-symbolic";
+                  icon-name: "ph-plus-symbolic";
                   action-name: "win.new-tab";
                   styles ["toolbar-button"]
                 }
@@ -402,7 +423,7 @@ template $HeaderBar : Box {
 
                 Button share_button {
                   tooltip-text: _("Share");
-                  icon-name: "share-symbolic";
+                  icon-name: "ph-export-symbolic";
                   margin-start: 2;
                   styles ["toolbar-button"]
                 }
@@ -420,7 +441,7 @@ template $HeaderBar : Box {
 
                 Button tab_overview_button {
                   tooltip-text: _("Tab Overview");
-                  icon-name: "grid-symbolic";
+                  icon-name: "ph-squares-four-symbolic";
                   margin-start: 2;
                   action-name: "overview.open";
                   styles ["toolbar-button"]
@@ -440,7 +461,7 @@ template $HeaderBar : Box {
                 MenuButton overflow_menu_button {
                   name: "overflow-menu-button";
                   tooltip-text: _("More Tools…");
-                  icon-name: "more-small-symbolic"; // TODO: use bigger icon if possible
+                  icon-name: "ph-dots-three-symbolic"; // TODO: use bigger icon if possible
                   margin-start: 2;
                   // Menu model is set programmatically in the C code
                   styles ["toolbar-button"]
@@ -457,11 +478,21 @@ template $HeaderBar : Box {
 
         // Static box with Main Menu button and window controls (minimize, maximize, close)
         Box static_box {
+          // Settings, always in view (0.6 design). Hidden while the sidebar layout shows its own Settings button.
+          Button settings_button {
+            name: "header-settings-button";
+            icon-name: "ph-gear-symbolic";
+            tooltip-text: _("Settings");
+            action-name: "win.settings";
+            valign: center;
+            styles ["toolbar-button"]
+          }
+
           // Main Menu button
           MenuButton menu_button {
             name: "header-menu-button";
             // 'menu-model' is defined programmatically in the C code
-            icon-name: "open-menu-symbolic";
+            icon-name: "ph-list-symbolic";
             primary: true;
             valign: center;
             styles ["toolbar-button"]
@@ -571,7 +602,7 @@ template $HeaderBar : Box {
             Button history_button {
               name: "show-history";
               tooltip-text: _("Show History");
-              icon-name: "clock-alt-symbolic";
+              icon-name: "ph-clock-counter-clockwise-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -588,7 +619,7 @@ template $HeaderBar : Box {
 
             Button focus_mode_button {
               tooltip-text: _("Focus Mode");
-              icon-name: "cd-symbolic";
+              icon-name: "ph-corners-out-symbolic";
               clicked => $on_focus_mode_clicked();
               styles ["toolbar-button"]
             }
@@ -607,7 +638,7 @@ template $HeaderBar : Box {
             Button home_button {
               tooltip-text: _("Home");
               action-name: "win.home";
-              icon-name: "go-home-symbolic";
+              icon-name: "ph-house-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -625,7 +656,7 @@ template $HeaderBar : Box {
             Button summarize_page_button {
               tooltip-text: _("Summarize Page");
               action-name: "win.summarize-page";
-              icon-name: "format-text-direction-ltr-symbolic";
+              icon-name: "ph-sparkle-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -643,7 +674,7 @@ template $HeaderBar : Box {
             Button start_page_button {
               tooltip-text: _("Start Page");
               action-name: "win.open-start-page";
-              icon-name: "compass-symbolic";
+              icon-name: "ph-compass-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -661,7 +692,7 @@ template $HeaderBar : Box {
             Button notes_button {
               tooltip-text: _("Notes");
               action-name: "win.notes"; // not implemented yet
-              icon-name: "notepad-symbolic";
+              icon-name: "ph-note-pencil-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -679,7 +710,7 @@ template $HeaderBar : Box {
             Button new_window_button {
               tooltip-text: _("New Window");
               action-name: "win.new-window";
-              icon-name: "window-symbolic";
+              icon-name: "ph-app-window-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -697,7 +728,7 @@ template $HeaderBar : Box {
             Button new_private_window_button {
               tooltip-text: _("New Private Window");
               action-name: "win.new-private-window";
-              icon-name: "hand-openyay-symbolic";
+              icon-name: "ph-detective-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -720,13 +751,13 @@ template $HeaderBar : Box {
               Button zoom_out_button {
                 tooltip-text: _("Zoom Out");
                 action-name: "win.zoom-out";
-                icon-name: "loupe-minus-large-symbolic";
+                icon-name: "ph-magnifying-glass-minus-symbolic";
                 styles ["toolbar-button"]
               }
               Button zoom_in_button {
                 tooltip-text: _("Zoom In");
                 action-name: "win.zoom-in";
-                icon-name: "loupe-plus-large-symbolic";
+                icon-name: "ph-magnifying-glass-plus-symbolic";
                 styles ["toolbar-button"]
               }
             }
@@ -745,7 +776,7 @@ template $HeaderBar : Box {
             Button print_button {
               tooltip-text: _("Print");
               action-name: "win.print";
-              icon-name: "printer2-symbolic";
+              icon-name: "ph-printer-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -763,7 +794,7 @@ template $HeaderBar : Box {
             Button web_inspector_button {
               tooltip-text: _("Web Inspector");
               action-name: "win.toggle-web-inspector";
-              icon-name: "info-outline-symbolic";
+              icon-name: "ph-info-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -781,7 +812,7 @@ template $HeaderBar : Box {
             Button manage_extensions_button {
               tooltip-text: _("Manage Extensions");
               action-name: "win.manage-extensions";
-              icon-name: "puzzle-piece-symbolic";
+              icon-name: "ph-puzzle-piece-symbolic";
               styles ["toolbar-button"]
             }
 
@@ -799,7 +830,7 @@ template $HeaderBar : Box {
             Button show_reader_mode_button {
               tooltip-text: _("Reader Mode");
               action-name: "win.toggle-reader";
-              icon-name: "open-book-symbolic";
+              icon-name: "ph-book-open-text-symbolic";
               styles ["toolbar-button"]
             }
 

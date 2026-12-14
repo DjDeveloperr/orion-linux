@@ -1256,7 +1256,16 @@ window_key_pressed(GtkEventController* controller, guint keyval, guint keycode, 
     std::pair<guint, GdkModifierType> key = {gdk_keyval_to_lower(keyval), GdkModifierType(gtk_accelerator_get_default_mod_mask() & state)};
     if(accel_map->contains(key))
     {
-        gtk_widget_activate_action(gtk_event_controller_get_widget(controller), accel_map->at(key).c_str(), NULL);
+        GtkWidget* widget = gtk_event_controller_get_widget(controller);
+        const std::string& action = accel_map->at(key);
+        if(MAIN_IS_WINDOW(widget) && main_window_is_command_bar_open(MAIN_WINDOW(widget)))
+        {
+            if(action != "win.command-bar-new-tab" && action != "win.command-bar")
+            {
+                return FALSE;
+            }
+        }
+        gtk_widget_activate_action(widget, action.c_str(), NULL);
         return TRUE;
     }
     return FALSE;

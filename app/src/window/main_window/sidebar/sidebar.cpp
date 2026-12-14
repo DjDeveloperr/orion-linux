@@ -33,6 +33,7 @@
 #include "data_item/window_item.h"
 #include "window/columnview/orion_window_selection_model.h"
 #include "reading_list_toggle_group.h"
+#include "sidebar_layout_sections.h"
 
 namespace { // always wrap CppWrapper struct into anonymous namespace to avoid nasty ODR violations
 
@@ -90,6 +91,25 @@ struct _Sidebar {
     GtkSelectionModel* pinned_tabs_selection;
     GtkSelectionModel* unpinned_tabs_selection;
     gboolean show_favicons_inside_tabs;
+
+    // Classic chrome, hidden in the sidebar layout
+    GtkBox* sidebar_top_box;
+    GtkSeparator* tabs_top_separator;
+    GtkBox* tab_groups_row;
+    GtkSeparator* tab_groups_separator;
+    GtkBox* tabs_label_row;
+
+    // Sidebar layout (see sidebar_set_sidebar_layout)
+    gboolean sidebar_layout;
+    GtkBox* sidebar_layout_header;
+    GtkBox* nav_host;
+    GtkBox* address_host;
+    GtkGrid* favorites_grid;
+    GtkLabel* pinned_section_label;
+    GtkBox* today_divider;
+    GtkButton* sidebar_inline_new_tab_button;
+    GtkBox* sidebar_layout_footer;
+    GtkBox* space_dots_box;
 
     CppWrapper cpp_wrapper;
 };
@@ -243,6 +263,86 @@ void
 sidebar_setup_tabs_lists(Sidebar* self, OrionWebviewTabView* tab_view)
 {
     sidebar_tabs_list_view_setup_tabs_lists(self, tab_view);
+    sidebar_layout_sections_on_tab_view_changed(self, tab_view);
+}
+
+void
+sidebar_set_sidebar_layout(Sidebar* self, gboolean enabled)
+{
+    g_return_if_fail(APP_IS_SIDEBAR(self));
+
+    self->sidebar_layout = enabled;
+
+    GtkWidget* classic_only[] = {
+        GTK_WIDGET(self->sidebar_top_box),
+        GTK_WIDGET(self->tabs_top_separator),
+        GTK_WIDGET(self->tab_groups_row),
+        GTK_WIDGET(self->tab_groups_separator),
+        GTK_WIDGET(self->tabs_label_row),
+        GTK_WIDGET(self->new_tab_button),
+    };
+    for (GtkWidget* widget : classic_only) {
+        gtk_widget_set_visible(widget, !enabled);
+    }
+
+    GtkWidget* sidebar_layout_only[] = {
+        GTK_WIDGET(self->sidebar_layout_header),
+        GTK_WIDGET(self->today_divider),
+        GTK_WIDGET(self->sidebar_inline_new_tab_button),
+        GTK_WIDGET(self->sidebar_layout_footer),
+    };
+    for (GtkWidget* widget : sidebar_layout_only) {
+        gtk_widget_set_visible(widget, enabled);
+    }
+
+    // Pinned tabs: titled rows in the sidebar layout, a 6-column icon grid otherwise. Change the bound
+    // that does not conflict first (min must not exceed max).
+    if (enabled) {
+        gtk_grid_view_set_min_columns(self->pinned_tabs_grid_view, 1);
+        gtk_grid_view_set_max_columns(self->pinned_tabs_grid_view, 1);
+    } else {
+        gtk_grid_view_set_max_columns(self->pinned_tabs_grid_view, 6);
+        gtk_grid_view_set_min_columns(self->pinned_tabs_grid_view, 6);
+    }
+
+    if (enabled) {
+        sidebar_layout_sections_attach(self);
+    } else {
+        sidebar_layout_sections_detach(self);
+    }
+    sidebar_layout_sections_rebuild_pinned_rows(self);
+    // Today leaves out tabs shown by favourite tiles, in this layout only
+    sidebar_tabs_list_view_refilter(self);
+}
+
+gboolean
+sidebar_get_sidebar_layout(Sidebar* self)
+{
+    g_return_val_if_fail(APP_IS_SIDEBAR(self), FALSE);
+    return self->sidebar_layout;
+}
+
+GtkBox*
+sidebar_get_address_host(Sidebar* self)
+{
+    return self->address_host;
+}
+
+GtkBox*
+sidebar_get_nav_host(Sidebar* self)
+{
+    return self->nav_host;
+}
+
+SidebarLayoutWidgets
+sidebar_get_layout_widgets(Sidebar* self)
+{
+    return SidebarLayoutWidgets{
+        .favorites_grid = self->favorites_grid,
+        .space_dots_box = self->space_dots_box,
+        .pinned_section_label = self->pinned_section_label,
+        .pinned_tabs_grid_view = self->pinned_tabs_grid_view,
+    };
 }
 
 void
@@ -651,6 +751,7 @@ sidebar_unrealize(Sidebar* self, gpointer user_data)
     global_core_api->single_setting_change().clear_observer(&self->cpp_wrapper.show_favicons_inside_tabs_observer);
     global_core_api->single_setting_change().clear_observer(&self->cpp_wrapper.sidebar_page_observer);
     global_core_api->single_setting_change().clear_observer(&self->cpp_wrapper.tab_layout_observer);
+    sidebar_layout_sections_detach(self);
 }
 
 static void
@@ -914,6 +1015,21 @@ sidebar_class_init(SidebarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_button);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_menu_button);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_label);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_top_box);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, tabs_top_separator);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, tab_groups_row);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, tab_groups_separator);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, tabs_label_row);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_layout_header);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, nav_host);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, address_host);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, favorites_grid);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, pinned_section_label);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, today_divider);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_inline_new_tab_button);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_layout_footer);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, space_dots_box);
+    gtk_widget_class_bind_template_callback(widget_class, on_pinned_tab_title_notify_root);
 
     gtk_widget_class_bind_template_callback(widget_class, on_sidebar_bookmarks_column_view_activate);
     gtk_widget_class_bind_template_callback(widget_class, on_tabs_list_view_row_secondary_pressed);

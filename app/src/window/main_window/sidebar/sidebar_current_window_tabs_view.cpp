@@ -15,6 +15,7 @@
 #include "util/text_util.h"
 #include "util/custom_uri_util.h"
 #include "window/columnview/orion_tab_selection_model.h"
+#include "window/main_window/sidebar/sidebar_layout_sections.h"
 #include "window/columnview/orion_filter_selection_model.h"
 
 #include <common/src/defer.h>
@@ -44,6 +45,18 @@ create_pinned_selection(Sidebar* sidebar, OrionWebviewTabView* orion_webview_tab
     return pinned_selection;
 }
 
+// The tabs list ("Today" in the sidebar layout): unpinned tabs, except those a favourite tile shows
+static gboolean
+is_page_listed_filter_func(gpointer item, gpointer user_data)
+{
+    AdwTabPage* page = ADW_TAB_PAGE(item);
+    Sidebar* sidebar = APP_SIDEBAR(user_data);
+    if (adw_tab_page_get_pinned(page)) return FALSE;
+    return !(sidebar_get_sidebar_layout(sidebar) && sidebar_layout_sections_page_is_favorite(page));
+}
+
+static constexpr const char* k_tabs_list_filter_key = "orion-tabs-list-filter";
+
 // Caller of this function takes ownership of the returned selection model and is responsible for freeing it
 static OrionFilterSelectionModel*
 create_unpinned_selection(Sidebar* sidebar, OrionWebviewTabView* orion_webview_tab_view)
@@ -51,12 +64,22 @@ create_unpinned_selection(Sidebar* sidebar, OrionWebviewTabView* orion_webview_t
     AdwTabView* tab_view = orion_webview_tab_view_get_actual_view(orion_webview_tab_view);
     GtkSelectionModel* all_pages_model = adw_tab_view_get_pages(tab_view);
 
-    GtkCustomFilter* unpinned_filter = gtk_custom_filter_new(is_page_pinned_filter_func, GINT_TO_POINTER(FALSE), NULL);
+    GtkCustomFilter* unpinned_filter = gtk_custom_filter_new(is_page_listed_filter_func, sidebar, NULL);
     defer([unpinned_filter]{ g_object_unref(unpinned_filter); });
+    g_object_set_data_full(G_OBJECT(sidebar), k_tabs_list_filter_key, g_object_ref(unpinned_filter), g_object_unref);
     OrionFilterSelectionModel* unpinned_selection = orion_filter_selection_model_new(all_pages_model);
     orion_filter_selection_model_set_filter(unpinned_selection, GTK_FILTER(unpinned_filter));
 
     return unpinned_selection;
+}
+
+void
+sidebar_tabs_list_view_refilter(Sidebar* self)
+{
+    GtkFilter* filter = GTK_FILTER(g_object_get_data(G_OBJECT(self), k_tabs_list_filter_key));
+    if (filter) {
+        gtk_filter_changed(filter, GTK_FILTER_CHANGE_DIFFERENT);
+    }
 }
 
 void

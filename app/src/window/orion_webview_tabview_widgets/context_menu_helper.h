@@ -24,8 +24,6 @@ private:
     std::vector<WebKitContextMenuItem*> image_items;
     std::vector<WebKitContextMenuItem*> link_items;
     
-    std::vector<WebKitContextMenuItem*> media_items;
-    std::vector<WebKitContextMenuItem*> scrollbar_items;
     std::vector<WebKitContextMenuItem*> selection_items;
     
     std::vector<WebKitContextMenuItem*> always_items;
