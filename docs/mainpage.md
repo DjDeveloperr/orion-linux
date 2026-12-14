@@ -72,7 +72,7 @@ cmake --build --preset flatpak-webkit-release
 Install the Flatpak bundle and run:
 ```
 flatpak install --user install/flatpak-webkit-release/oriongtk.flatpak
-flatpak run com.kagi.Orion
+flatpak run com.doublone.Orion
 ```
 
 @section architecture Architecture (High Level)

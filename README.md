@@ -5,14 +5,14 @@ GTK4/libadwaita interface. It ships with built-in content blocking, password
 management with autofill, tab groups, profiles, and early WebExtensions
 support.
 
-This repository is the public archive of the Linux browser. See the
-[Public archive](#public-archive) section below.
+This repository contains the DoublOne-maintained Linux release. See
+[Project stewardship](#project-stewardship) below.
 
-## Public archive
+## Project stewardship
 
-Kagi ended development of Orion for Linux and Windows in October 2026 and
-open-sourced both so the community can carry them forward. This repository is
-that public release of the Linux browser.
+Kagi open-sourced Orion for Linux and Windows in October 2026. DoublOne Studios
+now maintains and releases this Linux project, preserving the original Kagi
+copyright notices and third-party license terms.
 
 Read the announcement for full details: [An Update on Orion for Linux and Windows](https://blog.kagi.com/update-orion-linux-windows)
 
@@ -30,9 +30,10 @@ components keep their own licenses; see [NOTICE](NOTICE) for the list.
 - **Privacy-focused by default.** EasyList and EasyPrivacy ad and tracker
   blocking are enabled out of the box, along with WebKit's Intelligent
   Tracking Prevention.
-- **Beta quality.** The last Kagi release was version 0.4.3 beta. Kagi does
-  not recommend it as a main browser. Many features are complete, and several
-  expected browser features are not implemented yet. See
+- **Beta quality.** The last Kagi-maintained release was version 0.4.3 beta.
+  DoublOne Studios now maintains this Linux release. It is not recommended for
+  use as a primary browser yet; several expected browser features remain
+  incomplete. See
   [Feature status](#feature-status).
 
 ## Architecture
@@ -306,7 +307,7 @@ taskset -c 0-15 cmake --build --preset flatpak-webkit-release
 Install flatpak package and run it:
 ```
 flatpak install --user install/flatpak-webkit-release/oriongtk.flatpak
-flatpak run com.kagi.Orion
+flatpak run com.doublone.Orion
 ```
 
 Export flatpak repo and package (useful for Flatpak Manager release):
