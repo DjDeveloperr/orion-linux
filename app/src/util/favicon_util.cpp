@@ -274,13 +274,30 @@ favicon_cache_key(const std::string& url)
     return !host.empty() ? host : url;
 }
 
-void
-finish_inflight(const std::string& cache_key, GdkTexture* texture)
+// Bumped by forget_favicon_for_url. A lookup belongs to the generation it started in, and is keyed
+// "<cache key>\n<generation>": one started before a forget still answers its own callers, but it no
+// longer fills the cache nor serves callers that come after the forget.
+std::unordered_map<std::string, uint64_t>&
+favicon_generations()
 {
-    if (texture) {
+    static std::unordered_map<std::string, uint64_t> generations;
+    return generations;
+}
+
+std::string
+favicon_lookup_key(const std::string& cache_key)
+{
+    return cache_key + '\n' + std::to_string(favicon_generations()[cache_key]);
+}
+
+void
+finish_inflight(const std::string& lookup_key, GdkTexture* texture)
+{
+    std::string cache_key = lookup_key.substr(0, lookup_key.rfind('\n'));
+    if (texture && favicon_lookup_key(cache_key) == lookup_key) {
         favicon_memory_cache()[cache_key] = GObjectPtr(G_OBJECT(g_object_ref(texture)));
     }
-    auto it = inflight_favicon_callbacks().find(cache_key);
+    auto it = inflight_favicon_callbacks().find(lookup_key);
     if (it == inflight_favicon_callbacks().end()) return;
     auto callbacks = std::move(it->second);
     inflight_favicon_callbacks().erase(it);
@@ -633,7 +650,9 @@ get_icon_for_uri(OrionWindow* win, const orion::Uri& uri)
 void
 forget_favicon_for_url(const std::string& url)
 {
-    favicon_memory_cache().erase(favicon_cache_key(url));
+    std::string cache_key = favicon_cache_key(url);
+    favicon_memory_cache().erase(cache_key);
+    favicon_generations()[cache_key]++;
 }
 
 void
@@ -661,13 +680,15 @@ load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<voi
         return;
     }
 
+    // Same-generation callers share one lookup
+    std::string lookup_key = favicon_lookup_key(cache_key);
     auto& inflight = inflight_favicon_callbacks();
-    auto inf_it = inflight.find(cache_key);
+    auto inf_it = inflight.find(lookup_key);
     if (inf_it != inflight.end()) {
         inf_it->second.push_back(std::move(cb));
         return;
     }
-    inflight[cache_key].push_back(std::move(cb));
+    inflight[lookup_key].push_back(std::move(cb));
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     if (win) {
@@ -679,11 +700,11 @@ load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<voi
             : nullptr;
         if (db) {
             struct WkCheckCtx {
-                std::string cache_key;
+                std::string lookup_key;
                 std::string page_url;
                 std::string site_root;
             };
-            auto* ctx = new WkCheckCtx{cache_key, url, site_root};
+            auto* ctx = new WkCheckCtx{lookup_key, url, site_root};
             webkit_favicon_database_get_favicon(db, url.c_str(), nullptr,
                 [](GObject* source, GAsyncResult* res, gpointer user_data) {
                     std::unique_ptr<WkCheckCtx> ctx(static_cast<WkCheckCtx*>(user_data));
@@ -693,7 +714,7 @@ load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<voi
                     if (err) g_error_free(err);
                     if (tex) {
                         defer([tex]{ g_object_unref(tex); });
-                        finish_inflight(ctx->cache_key, tex);
+                        finish_inflight(ctx->lookup_key, tex);
                         return;
                     }
 
@@ -708,22 +729,22 @@ load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<voi
                                 if (err2) g_error_free(err2);
                                 if (tex2) {
                                     defer([tex2]{ g_object_unref(tex2); });
-                                    finish_inflight(ctx2->cache_key, tex2);
+                                    finish_inflight(ctx2->lookup_key, tex2);
                                     return;
                                 }
-                                check_core_db_then_http(ctx2->cache_key, ctx2->page_url, ctx2->site_root);
+                                check_core_db_then_http(ctx2->lookup_key, ctx2->page_url, ctx2->site_root);
                             }, ctx2);
                         return;
                     }
 
-                    check_core_db_then_http(ctx->cache_key, ctx->page_url, ctx->site_root);
+                    check_core_db_then_http(ctx->lookup_key, ctx->page_url, ctx->site_root);
                 }, ctx);
             return;
         }
     }
 #endif
 
-    check_core_db_then_http(cache_key, url, site_root);
+    check_core_db_then_http(lookup_key, url, site_root);
 }
 
 } // namespace orion::gtk
