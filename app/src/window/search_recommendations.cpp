@@ -90,24 +90,7 @@ search_recommendations_hide_overlay(SearchRecommendations *self)
 }
 
 void
-on_test_web_button_1_clicked(GtkButton* self, gpointer user_data)
-{
-    OrionWindow* win = ORION_WINDOW(gtk_widget_get_root(GTK_WIDGET(self)));
-    SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(user_data);
-
-    orion::gtk::VariantWrapper target("https://orionfeedback.org/");
-
-    g_action_group_activate_action(
-        G_ACTION_GROUP(win),
-        "open-uri-in-current-tab",
-        target.get()
-    );
-
-    g_signal_emit(sr, signals[LINK_CLICKED_SIGNAL], 0);
-}
-
-void
-on_test_web_button_2_clicked(GtkButton* self, gpointer user_data)
+on_orion_user_guide_clicked(GtkButton* self, gpointer user_data)
 {
     OrionWindow* win = ORION_WINDOW(gtk_widget_get_root(GTK_WIDGET(self)));
     SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(user_data);
@@ -169,8 +152,7 @@ search_recommendations_class_init(SearchRecommendationsClass* klass)
 
     gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_show_preferences_popover_button_clicked);
     gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_search_recommendations_secondary_released);
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_test_web_button_1_clicked);
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_test_web_button_2_clicked);
+    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_orion_user_guide_clicked);
 
     gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), SearchRecommendations, overlay_box);
     gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), SearchRecommendations, context_menu);

@@ -79,34 +79,8 @@ Box{
               hexpand:false;
               halign:start;
               selection-mode: none;
-              Button test_web_button_1 {
-                clicked => $on_test_web_button_1_clicked();
-                styles [
-                  "website-button",
-                ]
-                child: Box {
-                  orientation:vertical;
-                  Image {
-                    width-request: 85;
-                    height-request: 85;
-                    name:"button-label";
-                    pixel-size:64;
-                    icon-name:"orion-logo";
-                  }
-                  Label {
-                    justify:center;
-                    halign:center;
-                    wrap:true;
-                    lines:2;
-                    ellipsize:end;
-                    max-width-chars:10;
-                    width-chars:10;
-                    label: "Orion Feedback";
-                  }
-                };
-              }
-              Button test_web_button_2 {
-                clicked => $on_test_web_button_2_clicked();
+              Button orion_user_guide_button {
+                clicked => $on_orion_user_guide_clicked();
                 styles [
                   "website-button",
                 ]
@@ -581,7 +555,7 @@ Box{
           "pill-label"
         ]
         // Change this disclaimer text when releasing Alpha/Beta versions
-        label: _("<span size='12288' weight='bold'>Disclaimer: This software is in active development (beta stage). Expect incomplete features and potential application instability (e.g., coredumps, crashes, or data loss may occur).\nThis is potentially an unstable beta build intended for limited external testing only to gather early feedback.\nSome features, like WebKit Extensions, Data synchronisations are not implemented yet.</span>");
+        label: _("<span size='12288' weight='bold'>Orion for Linux is beta software. Some features are incomplete, and you may encounter bugs or data loss. Back up important browser data regularly.\nWebKit extension support and data synchronization are still in development.</span>");
         wrap: true;
         wrap-mode: word_char;
         use-markup: true;

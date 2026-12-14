@@ -88,6 +88,15 @@ struct _HeaderBar
 
     GtkBox* static_box;
 
+    // Sidebar layout: see header_bar_set_sidebar_hosts
+    GtkLabel* page_title_label;
+    GtkButton* manage_bookmarks_button;
+    gboolean sidebar_layout;
+    GtkBox* address_host;     // weak pointer, NULL unless hosting
+    GtkBox* nav_host;         // weak pointer, NULL unless hosting
+    GtkWidget* hosted_address; // strong ref while the address bar is in address_host
+    GtkWidget* hosted_nav;     // strong ref while Back/Forward is in nav_host
+
     gboolean show_compact_tab_bar;
 
     GtkWidget* toolbar_box;
@@ -173,6 +182,7 @@ struct _HeaderBar
     GtkExpressionWatch* tab_audio_visible_watch;
 
     GtkMenuButton* menu_button;
+    GtkButton* settings_button;
     GtkButton* focus_mode_button;
     GtkButton* share_button;
     GtkButton* tab_overview_button;
@@ -544,6 +554,7 @@ header_bar_set_mini_toolbar_enabled(HeaderBar* self, bool enabled)
     add_or_remove_func(GTK_WIDGET(self->overflow_menu_button), "mini-toolbar-menu-button");
     add_or_remove_func(GTK_WIDGET(self->more_toolbar_items_button), "mini-toolbar-menu-button");
     add_or_remove_func(GTK_WIDGET(self->menu_button), "mini-toolbar-menu-button");
+    add_or_remove_func(GTK_WIDGET(self->settings_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->home_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->start_page_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->overflow_menu_button), "mini-toolbar-menu-button");
@@ -682,12 +693,12 @@ get_certificates_button_icon(HeaderBar* self, gint64 raw_tls_status)
     {
         case orion::TlsStatus::secure:
         case orion::TlsStatus::local: // use the secure icon for local as well (similar to Firefox behavior)
-            return g_strdup("padlock2-symbolic");
+            return g_strdup("ph-lock-simple-symbolic");
         case orion::TlsStatus::none:
         case orion::TlsStatus::insecure:
         case orion::TlsStatus::mixed:
         case orion::TlsStatus::failure:
-            return g_strdup("padlock2-slash-symbolic");
+            return g_strdup("ph-lock-simple-open-symbolic");
     }
     orion::log_error("get_certificates_button_icon(): got invalid enum value %li", raw_tls_status);
     return g_strdup("INVALID");
@@ -885,11 +896,11 @@ is_readerable_notify(HeaderBar* self)
         gboolean readerable = g_value_get_boolean(&val);
         if(readerable)
         {
-            gtk_button_set_icon_name(self->reader_mode_button, "open-book-symbolic");
+            gtk_button_set_icon_name(self->reader_mode_button, "ph-book-open-text-symbolic");
         }
         else
         {
-            gtk_button_set_icon_name(self->reader_mode_button, "open-book-slash-symbolic");
+            gtk_button_set_icon_name(self->reader_mode_button, "ph-book-symbolic");
         }
     }
 }
@@ -905,11 +916,11 @@ tab_audio_unmuted_notify(HeaderBar* self)
         gboolean any_unmuted = g_value_get_boolean(&val);
         if(any_unmuted)
         {
-            gtk_button_set_icon_name(self->tab_audio_button, "speaker-3-symbolic");
+            gtk_button_set_icon_name(self->tab_audio_button, "ph-speaker-high-symbolic");
         }
         else
         {
-            gtk_button_set_icon_name(self->tab_audio_button, "speaker-0-symbolic");
+            gtk_button_set_icon_name(self->tab_audio_button, "ph-speaker-x-symbolic");
         }
     }
 }
@@ -1649,6 +1660,81 @@ destroy_dynamic_widgets_in_box(GtkBox* box)
     }
 }
 
+//------------------------------------------------------------------------------
+// Sidebar layout: hosting the address bar and Back/Forward in the sidebar
+//------------------------------------------------------------------------------
+
+// Moves widget to the end of target, from whichever box holds it (or none).
+static void
+header_bar_move_widget_to_box(GtkWidget* widget, GtkBox* target)
+{
+    GtkWidget* parent = gtk_widget_get_parent(widget);
+    if (parent == GTK_WIDGET(target)) {
+        return;
+    }
+    if (!parent) {
+        gtk_box_append(target, widget);
+    } else if (GTK_IS_BOX(parent)) {
+        orion::gtk::move_child_from_box_to_box(GTK_BOX(parent), widget, target);
+    } else {
+        orion::log_warning("%s: unexpected parent type %s", __func__, G_OBJECT_TYPE_NAME(parent));
+    }
+}
+
+// Returns hosted widgets to available_box. Does not re-apply the toolbar customisation; the caller
+// either runs header_bar_process_toolbar_items next or is disposing the header bar.
+static void
+header_bar_reclaim_hosted_items(HeaderBar* self)
+{
+    if (self->hosted_address) {
+        header_bar_move_widget_to_box(self->hosted_address, self->available_box);
+        g_clear_object(&self->hosted_address);
+    }
+    if (self->hosted_nav) {
+        header_bar_move_widget_to_box(self->hosted_nav, self->available_box);
+        g_clear_object(&self->hosted_nav);
+    }
+}
+
+// Moves the address bar and Back/Forward into the sidebar hosts (if set) and adjusts the toolbar
+// around them: the page title takes the address bar's place, and the buttons the sidebar layout
+// shows in the sidebar instead (New Tab, Downloads, History, Tab Overview) are hidden.
+static void
+header_bar_place_hosted_items(HeaderBar* self)
+{
+    gboolean hosting = self->address_host && self->nav_host;
+
+    if (hosting) {
+        if (!self->hosted_address) {
+            self->hosted_address = GTK_WIDGET(g_object_ref(self->address_entry_overlay));
+        }
+        header_bar_move_widget_to_box(self->hosted_address, self->address_host);
+
+        if (!self->hosted_nav) {
+            self->hosted_nav = GTK_WIDGET(g_object_ref(self->back_forward_box));
+        }
+        header_bar_move_widget_to_box(self->hosted_nav, self->nav_host);
+
+        // middle_box only ever holds the address bar
+        gtk_widget_set_visible(GTK_WIDGET(self->middle_box), FALSE);
+    }
+
+    gtk_widget_set_visible(GTK_WIDGET(self->page_title_label), hosting);
+    // The page title expands instead, keeping the remaining items at the end
+    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !hosting);
+
+    GtkWidget* shown_in_sidebar[] = {
+        GTK_WIDGET(self->settings_button),
+        GTK_WIDGET(self->new_tab_box),
+        GTK_WIDGET(self->downloads_box),
+        GTK_WIDGET(self->history_box),
+        GTK_WIDGET(self->tab_overview_box),
+    };
+    for (GtkWidget* widget : shown_in_sidebar) {
+        gtk_widget_set_visible(widget, !hosting);
+    }
+}
+
 static void
 header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, const orion::GetToolbarItemsReply& reply)
 {
@@ -1715,6 +1801,10 @@ header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, co
         {orion::ToolbarItemType::toggle_reader, GTK_WIDGET(self->show_reader_mode_box)},
         {orion::ToolbarItemType::kagi_privacy_pass, GTK_WIDGET(self->kagi_privacy_pass_box)},
     };
+
+    // Hosted widgets join the others in available_box so the customisation below can place them;
+    // header_bar_place_hosted_items moves them back to the sidebar afterwards.
+    header_bar_reclaim_hosted_items(self);
 
     // Destroy all existing flexible space and programmable button widgets that were created dynamically in each box
     destroy_dynamic_widgets_in_box(self->start_box);
@@ -1824,6 +1914,8 @@ header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, co
 
     gtk_widget_set_visible(GTK_WIDGET(self->middle_box), contains_flexible_space && !is_compact_tab_layout);
     gtk_widget_set_visible(GTK_WIDGET(self->end_box), contains_flexible_space && !is_compact_tab_layout);
+
+    header_bar_place_hosted_items(self);
 }
 
 static void
@@ -1861,6 +1953,60 @@ header_bar_sync_toolbar_items_in_toolbar(HeaderBar* self)
             header_bar_process_toolbar_items(self, is_compact_tab_layout, reply);
         });
     });
+}
+
+void
+header_bar_set_sidebar_hosts(HeaderBar* self, GtkBox* address_host, GtkBox* nav_host)
+{
+    if (self->address_host == address_host && self->nav_host == nav_host) {
+        return;
+    }
+
+    if (self->address_host) {
+        g_object_remove_weak_pointer(G_OBJECT(self->address_host), (gpointer*)&self->address_host);
+    }
+    if (self->nav_host) {
+        g_object_remove_weak_pointer(G_OBJECT(self->nav_host), (gpointer*)&self->nav_host);
+    }
+    self->address_host = address_host;
+    self->nav_host = nav_host;
+    if (self->address_host) {
+        g_object_add_weak_pointer(G_OBJECT(self->address_host), (gpointer*)&self->address_host);
+    }
+    if (self->nav_host) {
+        g_object_add_weak_pointer(G_OBJECT(self->nav_host), (gpointer*)&self->nav_host);
+    }
+
+    if (address_host && nav_host) {
+        header_bar_place_hosted_items(self);
+    } else {
+        header_bar_reclaim_hosted_items(self);
+        header_bar_place_hosted_items(self);
+        // Put the reclaimed widgets back where the user's toolbar customisation wants them
+        header_bar_sync_toolbar_items_in_toolbar(self);
+    }
+}
+
+gboolean
+header_bar_get_items_hosted_in_sidebar(HeaderBar* self)
+{
+    return self->hosted_address != NULL;
+}
+
+void
+header_bar_set_sidebar_layout(HeaderBar* self, gboolean enabled)
+{
+    g_return_if_fail(APP_IS_HEADER_BAR(self));
+    self->sidebar_layout = enabled;
+    if (self->manage_bookmarks_button) {
+        gtk_widget_set_visible(GTK_WIDGET(self->manage_bookmarks_button), enabled);
+    }
+}
+
+GtkLabel*
+header_bar_get_page_title_label(HeaderBar* self)
+{
+    return self->page_title_label;
 }
 
 static void
@@ -2745,6 +2891,18 @@ header_bar_dispose(GObject* gobject)
 
     remove_header_bar_observers(self); // temporary solution to avoid leaked window observers
 
+    // Widgets hosted in the sidebar are template children of this header bar: bring them back so they
+    // are disposed with the template (their bindings refer to this header bar).
+    if (self->address_host) {
+        g_object_remove_weak_pointer(G_OBJECT(self->address_host), (gpointer*)&self->address_host);
+        self->address_host = NULL;
+    }
+    if (self->nav_host) {
+        g_object_remove_weak_pointer(G_OBJECT(self->nav_host), (gpointer*)&self->nav_host);
+        self->nav_host = NULL;
+    }
+    header_bar_reclaim_hosted_items(self);
+
     // Removal of toolbar item widgets from boxes is not necessary
     orion::gtk::remove_all_children_from_box(self->start_box);
     orion::gtk::remove_all_children_from_box(self->middle_box);
@@ -2901,6 +3059,7 @@ header_bar_class_init(HeaderBarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, popup_blocked_button);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, popup_blocked_message);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, menu_button);
+    gtk_widget_class_bind_template_child(widget_class, HeaderBar, settings_button);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, focus_mode_button);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, share_button);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, tab_overview_button);
@@ -2949,6 +3108,8 @@ header_bar_class_init(HeaderBarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, new_tab_button_popover_menu);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, start_box);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, middle_box);
+    gtk_widget_class_bind_template_child(widget_class, HeaderBar, page_title_label);
+    gtk_widget_class_bind_template_child(widget_class, HeaderBar, manage_bookmarks_button);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, end_box);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, sidebar_button_box);
     gtk_widget_class_bind_template_child(widget_class, HeaderBar, address_entry_overlay);

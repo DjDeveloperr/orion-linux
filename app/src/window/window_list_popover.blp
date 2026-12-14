@@ -23,16 +23,17 @@ Box sync_page {
     halign:start;
   }
   Label {
-    label: _("Your synced devices will show here.");
+    label: _("Cross-device sync is not available in this release.");
     wrap: true;
     max-width-chars: 30;
     valign: center;
     vexpand: true;
-    visible: false;
+    visible: true;
   }
 
   ScrolledWindow
   {
+    visible: false;
     max-content-height:400;
     propagate-natural-height:true;
     //height-request: 400;
@@ -47,8 +48,9 @@ Box sync_page {
 }
 
 template $WindowListPopover: Adw.Dialog {
-  width-request: 300;
-  height-request: 500;
+  // Preferred size: AdwDialog shrinks it to fit a smaller window (a size request would be clipped)
+  content-width: 300;
+  content-height: 500;
   name:"window-list-popover";
 
   Adw.ToolbarView {

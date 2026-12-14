@@ -13,6 +13,8 @@ struct WindowIdChangedData
 };
 
 void sidebar_tabs_list_view_setup_tabs_lists(Sidebar* self, OrionWebviewTabView* orion_webview_tab_view);
+// Re-evaluates which tabs the tabs list shows (a favourite tile took or released a tab, layout changed).
+void sidebar_tabs_list_view_refilter(Sidebar* self);
 void sidebar_tabs_list_view_map(GtkListView* view, gpointer user_data);
 void on_tab_expander_notify_expanded(GtkExpander* expander, GParamSpec* pspec, gpointer user_data);
 void on_tab_expander_notify_root(GtkExpander* expander, GParamSpec* pspec, gpointer user_data);

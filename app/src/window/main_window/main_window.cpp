@@ -1,5 +1,4 @@
 #define ENABLE_VERBOSE_LOGS 0
-#define OPEN_TEST_DIALOG 0
 #define ENABLE_ITP_SUMMARY 0
 #define ENABLE_KAGI_SERVICE 1
 
@@ -82,13 +81,13 @@
 #include "window/main_menu/main_menu.h"
 #include "window/main_window/menu/profiles_button_menu.h"
 #include "window/scaled_container/scaled_container.h"
-#include "window/import_csv_passwords_dialog.h"
-#include "window/delete_csv_passwords_dialog.h"
 #include "window/main_window/header/tab_bar.h"
-#include "window/fill_password_dialog.h"
 #include "window/tab_switcher.h"
 #include "window/set_default_search_engine_dialog.h"
 #include "content_block/embedded_filter_lists.h"
+#include "util/design_util.h"
+#include "util/favorites_util.h"
+#include <core/default_favorites.h>
 
 //#define ENABLE_WEBKIT 1 //TODO: temporary hack to enable code autocompletion, remove 
 
@@ -174,7 +173,6 @@ struct _MainWindow
     Sidebar* sidebar;
     AdwOverlaySplitView* js_sidebar_split_view;
 
-    GtkPopover* test_popover;
 
 	// Context menus (presented typically after a right-click)
 	GtkPopoverMenu* sidebar_button_popover;
@@ -210,6 +208,7 @@ struct _MainWindow
 	GtkPopover* window_list_popover;
 
     TabSwitcher* tab_switcher;
+    CommandBar* command_bar;
 
 	GtkScrolledWindow* page_content_window;
 	AdwTabPage* page_content_tabpage;
@@ -246,6 +245,9 @@ struct _MainWindow
     guint dnd_hover_timeout_handler;
 
     GBinding* tab_view_title_binding;
+    GBinding* page_title_binding; // tab view title -> header bar page title (sidebar layout)
+    gboolean sidebar_layout;      // tab_layout is vertical: the 0.6 sidebar layout is applied
+    gboolean show_bookmarks_bar_setting; // persisted show_bookmarks_bar choice (hidden in sidebar_layout)
     GtkRevealer* header_bar_revealer;
     GtkOverlay* top_bar_overlay;
     orion::PrivateMode private_mode; //will be set to 0 (== orion::PrivateMode::no) upon gobject creation, glib does not respect default initialisation specified here
@@ -1230,7 +1232,6 @@ main_window_dispose(GObject* object)
     g_clear_pointer(&self->reader_mode_unavailable_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->downloads_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->window_list_popover, orion::gtk::widget_unparent_wrapper);
-    g_clear_pointer(&self->test_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->tabbar_tab_popover, orion::gtk::widget_unparent_wrapper);
 
     g_clear_pointer(&self->reader_mode_enabled_watch, gtk_expression_watch_unwatch);
@@ -1482,12 +1483,227 @@ main_window_on_borderless_changed(GObject* object, GParamSpec* pspec, gpointer u
     main_window_sync_borderless_state(self);
 }
 
+//------------------------------------------------------------------------------
+// Sidebar layout (TabLayout::vertical), the 0.6 design ported from orion-windows.
+// CSS classes on the window drive data/themes.css:
+//   .orion-sidebar-layout   the layout is active
+//   .orion-sidebar-shown    the sidebar is shown inline (the page frame loses its left inset)
+//   .orion-dark / .orion-hc which token values apply
+//   .orion-space-N          the active space (tab group) colour that tints the window
+//------------------------------------------------------------------------------
+
+static void
+set_css_class(GtkWidget* widget, const char* css_class, gboolean enabled)
+{
+    if (enabled) {
+        gtk_widget_add_css_class(widget, css_class);
+    } else {
+        gtk_widget_remove_css_class(widget, css_class);
+    }
+}
+
+static void
+main_window_update_theme_classes(MainWindow* self)
+{
+    AdwStyleManager* style_manager = adw_style_manager_get_default();
+    set_css_class(GTK_WIDGET(self), "orion-dark", adw_style_manager_get_dark(style_manager));
+    set_css_class(GTK_WIDGET(self), "orion-hc", adw_style_manager_get_high_contrast(style_manager));
+}
+
+static void
+on_style_manager_changed(AdwStyleManager* style_manager, GParamSpec* pspec, gpointer user_data)
+{
+    main_window_update_theme_classes(MAIN_WINDOW(user_data));
+}
+
+static void
+main_window_update_space_class(MainWindow* self)
+{
+    for (int i = 0; i < orion::design::space_color_count; i++) {
+        std::string css_class = "orion-space-" + std::to_string(i);
+        gtk_widget_remove_css_class(GTK_WIDGET(self), css_class.c_str());
+    }
+    std::string css_class = orion::design::space_css_class(self->wrapper.window_id.value);
+    gtk_widget_add_css_class(GTK_WIDGET(self), css_class.c_str());
+}
+
+// While the sidebar is shown inline in the sidebar layout, the address bar and Back/Forward live in
+// it; otherwise (classic layouts, sidebar hidden or auto-shown over the page) they stay in the header.
+static void
+main_window_update_sidebar_hosts(MainWindow* self)
+{
+    gboolean inline_sidebar = adw_overlay_split_view_get_show_sidebar(self->overlay_split_view)
+        && !adw_overlay_split_view_get_collapsed(self->overlay_split_view);
+    gboolean host = self->sidebar_layout && inline_sidebar;
+
+    set_css_class(GTK_WIDGET(self), "orion-sidebar-shown", host);
+    if (host) {
+        header_bar_set_sidebar_hosts(self->header_bar,
+            sidebar_get_address_host(self->sidebar), sidebar_get_nav_host(self->sidebar));
+    } else {
+        header_bar_set_sidebar_hosts(self->header_bar, NULL, NULL);
+    }
+}
+
+static void
+on_overlay_split_view_sidebar_state_changed(AdwOverlaySplitView* split_view, GParamSpec* pspec, gpointer user_data)
+{
+    main_window_update_sidebar_hosts(MAIN_WINDOW(user_data));
+}
+
+static void
+on_window_id_changed_update_space(MainWindow* self, GParamSpec* pspec, gpointer user_data)
+{
+    main_window_update_space_class(self);
+}
+
+static void
+main_window_update_bookmarks_bar_visibility(MainWindow* self)
+{
+    gboolean visible = self->show_bookmarks_bar_setting && !self->sidebar_layout && !self->ui_hidden;
+    gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), visible);
+}
+
+static void
+main_window_apply_sidebar_layout(MainWindow* self, gboolean enabled)
+{
+    self->sidebar_layout = enabled;
+    set_css_class(GTK_WIDGET(self), "orion-sidebar-layout", enabled);
+    // Clip the web view to the rounded page frame
+    gtk_widget_set_overflow(GTK_WIDGET(self->page_content_box), enabled ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
+
+    main_window_update_space_class(self);
+    sidebar_set_sidebar_layout(self->sidebar, enabled);
+    header_bar_set_sidebar_layout(self->header_bar, enabled);
+    main_window_update_bookmarks_bar_visibility(self);
+
+    // The Tab Groups page has no place in this layout (tab groups are the footer dots)
+    if (enabled && g_strcmp0(sidebar_get_visible_page(self->sidebar), "windows") == 0) {
+        gtk_widget_activate_action(GTK_WIDGET(self), "win.sidebar-type", "s", "tabs");
+    }
+
+    main_window_update_sidebar_hosts(self);
+}
+
+// 0.6 moves every profile to the sidebar layout once, with the sidebar shown: older versions persisted
+// the classic layout and a hidden sidebar, which would otherwise hide the redesign. The user's later
+// choices stick; the flag keeps this from running again. Same key as orion-windows.
+static void
+main_window_migrate_to_sidebar_layout_once(MainWindow* self)
+{
+    orion::ProfileId profile_id = main_window_get_current_profile_id(self);
+
+    global_core_api->get_setting(profile_id, orion::settings::appearance::sidebar_layout_migrated,
+        [profile_id](orion::GetSettingReply<bool> reply){
+            VERIFY_LOG(reply.err);
+            if (reply.err || reply.value) return;
+
+            global_core_api->set_setting(profile_id, orion::settings::appearance::sidebar_layout_migrated, true,
+                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+            // The tab_layout and show_sidebar observers apply the change to open windows
+            global_core_api->set_setting(profile_id, orion::settings::tabs::tab_layout, orion::settings::TabLayout::vertical,
+                [](orion::SetSettingReply<orion::settings::TabLayout> reply){ VERIFY_LOG(reply.err); });
+            global_core_api->set_setting(profile_id, orion::settings::appearance::show_sidebar, true,
+                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+        });
+}
+
+// Seeds the default favourites into the Bookmarks Bar once per profile (new profiles get them at
+// creation in profile.cpp; this covers older profiles). Sites already in the bar are skipped, and
+// the seeded ones go first so they lead the favourite tiles.
+static void
+main_window_seed_default_favorites_once(MainWindow* self)
+{
+    orion::ProfileId profile_id = main_window_get_current_profile_id(self);
+    if (main_window_get_private_mode(self) == orion::PrivateMode::yes) return;
+
+    global_core_api->get_setting(profile_id, orion::settings::appearance::default_favorites_seeded,
+        [profile_id](orion::GetSettingReply<bool> reply){
+            VERIFY_LOG(reply.err);
+            if (reply.err || reply.value) return;
+
+            orion::favorites::load(profile_id,
+                [profile_id](orion::BookmarkFolderId bar_id, std::vector<orion::BookmarkDto> bookmarks){
+                    if (bar_id == orion::BookmarkFolderId(0)) return;
+
+                    std::set<std::string> existing_hosts;
+                    double min_seq = 1.0;
+                    for (const orion::BookmarkDto& b : bookmarks) {
+                        existing_hosts.insert(orion::design::host_of(b.address) + "|" + b.address);
+                        existing_hosts.insert(orion::design::host_of(b.address));
+                        min_seq = std::min(min_seq, b.seq_num);
+                    }
+
+                    // Place before existing items, keeping the list order. The last
+                    // default must land below min_seq, not on it, or it ties with the
+                    // current first bookmark.
+                    double seq = min_seq - static_cast<double>(orion::default_favorites.size()) - 1.0;
+                    for (const orion::DefaultFavorite& fav : orion::default_favorites) {
+                        std::string host = orion::design::host_of(fav.url);
+                        // github.com is shared by many repos: only skip on an exact URL match
+                        bool is_github = host == "github.com";
+                        bool present = is_github
+                            ? existing_hosts.count(host + "|" + fav.url) > 0
+                            : existing_hosts.count(host) > 0;
+                        seq += 1.0;
+                        if (present) continue;
+
+                        orion::CreateBookmarkQuery create{};
+                        create.profile_id = profile_id;
+                        create.name = fav.title;
+                        create.address = fav.url;
+                        create.parent_folder_id = bar_id;
+                        // Empty bar: append in order; otherwise place before existing items
+                        if (!bookmarks.empty()) {
+                            create.seq_num = seq;
+                        }
+                        global_core_api->create_bookmark(create,
+                            [](orion::CreateBookmarkReply r){ VERIFY_LOG(r.err); });
+                    }
+
+                    global_core_api->set_setting(profile_id,
+                        orion::settings::appearance::default_favorites_seeded, true,
+                        [](orion::SetSettingReply<bool> r){ VERIFY_LOG(r.err); });
+                });
+        });
+}
+
+// 0.6 also slims the default toolbar (Standard layout). Profiles store their toolbar items, so existing
+// profiles are reset to the new defaults once; customising the toolbar afterwards sticks.
+static void
+main_window_reset_toolbar_to_new_defaults_once(MainWindow* self)
+{
+    orion::ProfileId profile_id = main_window_get_current_profile_id(self);
+
+    global_core_api->get_setting(profile_id, orion::settings::appearance::toolbar_declutter_migrated,
+        [profile_id](orion::GetSettingReply<bool> reply){
+            VERIFY_LOG(reply.err);
+            if (reply.err || reply.value) return;
+
+            global_core_api->set_setting(profile_id, orion::settings::appearance::toolbar_declutter_migrated, true,
+                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+            for (bool is_compact_tab_layout : {false, true}) {
+                orion::ResetToolbarItemsQuery query{
+                    .profile_id = profile_id,
+                    .is_compact_tab_layout = is_compact_tab_layout,
+                    .in_toolbar = true,
+                    .in_overflow_menu = true,
+                };
+                global_core_api->reset_toolbar_items(query, [](orion::Error err){ VERIFY_LOG(err); });
+            }
+        });
+}
+
 static void
 main_window_setup_settings(MainWindow* self)
 {
     orion::ProfileId profile_id = main_window_get_current_profile_id(self);
     orion::WindowId window_id = self->wrapper.window_id;
     orion::gtk::WeakRefWrapper self_weak(self);
+
+    main_window_migrate_to_sidebar_layout_once(self);
+    main_window_reset_toolbar_to_new_defaults_once(self);
+    main_window_seed_default_favorites_once(self);
 
     global_core_api->get_setting(profile_id, orion::settings::tabs::tab_layout,
         [self_weak,profile_id](orion::GetSettingReply<orion::settings::TabLayout> reply){
@@ -1503,6 +1719,7 @@ main_window_setup_settings(MainWindow* self)
                 main_window_set_show_sidebar_setting(self, TRUE);
             }
             gtk_widget_set_visible(GTK_WIDGET(self->tab_bar), tab_layout == orion::settings::TabLayout::standard);
+            main_window_apply_sidebar_layout(self, tab_layout == orion::settings::TabLayout::vertical);
 
             GAction* action = g_action_map_lookup_action(G_ACTION_MAP(self), "tab-layout-setting");
             std::string target;
@@ -1547,6 +1764,7 @@ main_window_setup_settings(MainWindow* self)
                 }
             }
             gtk_widget_set_visible(GTK_WIDGET(self->tab_bar), change.new_value == orion::settings::TabLayout::standard);
+            main_window_apply_sidebar_layout(self, change.new_value == orion::settings::TabLayout::vertical);
             
             GAction* action = g_action_map_lookup_action(G_ACTION_MAP(self), "tab-layout-setting");
             std::string target;
@@ -1576,7 +1794,8 @@ main_window_setup_settings(MainWindow* self)
             if(!self_strong) return;
             MainWindow* self = MAIN_WINDOW(self_strong.get());
             
-            gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), reply.value);
+            self->show_bookmarks_bar_setting = reply.value;
+            main_window_update_bookmarks_bar_visibility(self);
             GAction* action = g_action_map_lookup_action(G_ACTION_MAP(self), "bookmarks-bar-visibility");
             g_action_change_state(action, g_variant_new_boolean(reply.value));
         }
@@ -1590,7 +1809,8 @@ main_window_setup_settings(MainWindow* self)
             if(!self_strong) return;
             MainWindow* self = MAIN_WINDOW(self_strong.get());
             
-            gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), change.new_value);
+            self->show_bookmarks_bar_setting = change.new_value;
+            main_window_update_bookmarks_bar_visibility(self);
             GAction* action = g_action_map_lookup_action(G_ACTION_MAP(self), "bookmarks-bar-visibility");
             g_action_change_state(action, g_variant_new_boolean(change.new_value));
         }
@@ -1639,7 +1859,8 @@ main_window_setup_settings(MainWindow* self)
                                     self->ui_hidden = TRUE;
                                 } else {
                                     gtk_widget_remove_css_class(GTK_WIDGET(self), "focus-mode-enabled");
-                                    gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), show_bookmarks_bar);
+                                    self->show_bookmarks_bar_setting = show_bookmarks_bar;
+                                    gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), show_bookmarks_bar && !self->sidebar_layout);
                                     gtk_widget_set_visible(GTK_WIDGET(self->tab_bar), use_standard_tabs);
                                     gtk_widget_set_visible(GTK_WIDGET(compact_tab_bar), use_compact_tabs);
 
@@ -2577,7 +2798,7 @@ main_window_refresh_bookmark_icon(MainWindow* self)
         MainWindow* self = MAIN_WINDOW(self_strong.get());
 
         GtkButton* button = header_bar_get_add_page_to_button(self->header_bar);
-        gtk_button_set_icon_name(button, reply.is_bookmarked ? "star-large-symbolic" : "star-outline-thin-symbolic");
+        gtk_button_set_icon_name(button, reply.is_bookmarked ? "ph-star-fill-symbolic" : "ph-star-symbolic");
     });
 }
 
@@ -2646,32 +2867,6 @@ on_windows_change(MainWindow* self, const orion::WindowsChange& change)
             gtk_window_close(GTK_WINDOW(self));
         }
     }
-}
-
-static void
-show_test_popover(gpointer user_data)
-{
-    auto win = MAIN_WINDOW(user_data);
-    gtk_widget_set_parent(GTK_WIDGET(win->test_popover), GTK_WIDGET(win));
-
-    graphene_point_t zero{};
-	graphene_point_t pos{};
-    GtkWidget* list_button = GTK_WIDGET(header_bar_get_window_list_button(win->header_bar));
-	if (!gtk_widget_compute_point(list_button, GTK_WIDGET(win), &zero, &pos)) {
-		orion::log_warning("failed to compute point");
-	}
-
-	// Point the popover arrow to the button's bottom (vertically) center (horizontally)
-	GdkRectangle rect{
-		.x = int(pos.x + gtk_widget_get_width(list_button) / 2),
-		.y = int(pos.y + gtk_widget_get_height(list_button)),
-		.width = 1,
-		.height = 1,
-	};
-	gtk_popover_set_pointing_to(win->test_popover, &rect);
-	gtk_popover_set_has_arrow(win->test_popover, TRUE);
-
-    gtk_popover_popup(win->test_popover);
 }
 
 void
@@ -3126,20 +3321,6 @@ main_window_set_context_menu_data(MainWindow* win, ContextMenuData data)
     MAIN_WINDOW(win)->wrapper.context_menu_data = std::move(data);
 }
 
-void
-main_window_set_test_popover(MainWindow* win, GtkPopover* popover)
-{
-    win->test_popover = popover;
-    
-    if (win->test_popover != NULL) {
-        // We have to popup the test popover after some time the main window is shown.
-        // Otherwise, it will not be shown at all. If this does not seem to work, try
-        // increasing the delay (timeout) value. Note that this kind of 'once' timer
-        // is cleaned automatically.
-        g_timeout_add_once(1000, show_test_popover, win);
-    }
-}
-
 static void
 on_sidebar_button_clicked(gpointer user_data)
 {
@@ -3291,6 +3472,15 @@ tab_switcher_overlay_get_child_position(GtkOverlay* overlay, GtkWidget* widget, 
     int overlay_width = gtk_widget_get_width(GTK_WIDGET(overlay));
     int overlay_height = gtk_widget_get_height(GTK_WIDGET(overlay));
 
+    if (APP_IS_COMMAND_BAR(widget)) {
+        allocation->x = 0;
+        allocation->y = 0;
+        allocation->width = overlay_width;
+        allocation->height = overlay_height;
+        command_bar_update_layout(APP_COMMAND_BAR(widget), overlay_height);
+        return TRUE;
+    }
+
     int hor_min, hor_nat, hor_min_baseline, hor_nat_baseline;
     int ver_min, ver_nat, ver_min_baseline, ver_nat_baseline;
     gtk_widget_measure(widget, GTK_ORIENTATION_HORIZONTAL, -1, &hor_min, &hor_nat, &hor_min_baseline, &hor_nat_baseline);
@@ -3336,6 +3526,48 @@ BookmarksBar*
 main_window_get_bookmarks_bar(MainWindow* self)
 {
     return self->bookmarks_bar;
+}
+
+void
+main_window_show_command_bar(MainWindow* self, const std::string& initial_text, bool replace_current_tab)
+{
+    g_return_if_fail(MAIN_IS_WINDOW(self));
+    if (self->command_bar) {
+        command_bar_open(self->command_bar, initial_text, replace_current_tab);
+    }
+}
+
+void
+main_window_close_command_bar(MainWindow* self)
+{
+    g_return_if_fail(MAIN_IS_WINDOW(self));
+    if (self->command_bar) {
+        command_bar_close(self->command_bar);
+    }
+}
+
+gboolean
+main_window_is_command_bar_open(MainWindow* self)
+{
+    g_return_val_if_fail(MAIN_IS_WINDOW(self), FALSE);
+    return self->command_bar ? command_bar_is_open(self->command_bar) : FALSE;
+}
+
+void
+main_window_invalidate_command_bar_library(MainWindow* self)
+{
+    g_return_if_fail(MAIN_IS_WINDOW(self));
+    if (self->command_bar) {
+        command_bar_invalidate_library(self->command_bar);
+    }
+}
+
+const std::map<orion::WindowId, OrionWebviewTabView*>&
+main_window_get_tab_view_map(MainWindow* self)
+{
+    static const std::map<orion::WindowId, OrionWebviewTabView*> empty_map;
+    g_return_val_if_fail(MAIN_IS_WINDOW(self), empty_map);
+    return self->wrapper.tab_view_map ? *self->wrapper.tab_view_map : empty_map;
 }
 
 OrionWebviewTabContainer*
@@ -3805,6 +4037,14 @@ main_window_set_actual_tab_view(MainWindow* self, OrionWebviewTabView* tab_view)
         self, /* user_data passed to transform */
         NULL /* destroy_notify */);
 
+    // Sidebar layout: the top strip shows the page title (the address bar is in the sidebar)
+    if(self->page_title_binding)
+    {
+        g_clear_object(&self->page_title_binding);
+    }
+    self->page_title_binding = g_object_bind_property(
+        tab_view, "title", header_bar_get_page_title_label(self->header_bar), "label", G_BINDING_SYNC_CREATE);
+
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_TAB_VIEW]);
 
     g_signal_connect_object(tab_view, "notify::uri", G_CALLBACK(notify_uri), self, G_CONNECT_SWAPPED);
@@ -4147,35 +4387,15 @@ get_itp_summary_ready_cb(GObject* source_object, GAsyncResult* res, gpointer use
 #endif // ENABLE_ITP_SUMMARY
 
 static void
-open_test_dialog(MainWindow* win)
-{
-#if OPEN_TEST_DIALOG && !defined(NDEBUG)
-    ImportCsvPasswordsDialogOptions options{
-        .n_imported = 7,
-        .not_imported_items = std::vector<orion::PasswordItemDto>{
-            orion::PasswordItemDto{.url="example.com", .username="user1"},
-            orion::PasswordItemDto{.url="atlas.com", .username="user2"},
-            orion::PasswordItemDto{.url="wikipedia.org", .username="user3"},
-        },
-        .show_open_passwords_button = true,
-    };
-    AdwDialog* dialog = import_csv_passwords_dialog_new_for_import_result(options);
-    dialog = delete_csv_passwords_dialog_new_for_import_result(6, "/home/user/passwords.csv");
-    dialog = fill_password_dialog_new(nullptr);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(win));
-#endif // OPEN_TEST_DIALOG && !defined(NDEBUG)
-}
-
-static void
 main_window_setup_kagi_service(MainWindow* self)
 {
     self->wrapper.kagi_service =
         orion_app_get_or_create_kagi_service(
             *self->wrapper.profile_world);
 
-    self->wrapper.kagi_service->get_or_create_kagi_client_id([](std::string kagi_client_id, orion::Error err){
+    self->wrapper.kagi_service->get_or_create_kagi_client_id([](std::string, orion::Error err){
         VERIFY_LOG(err);
-        orion::log_verbose("kagi_client_id: %s", kagi_client_id.c_str());
+        orion::log_verbose("Kagi client ID is available");
     });
 
     self->wrapper.kagi_service->set_onboarding_status(orion::KagiService::OnboardingStatus::pending);
@@ -4341,6 +4561,7 @@ main_window_constructed(GObject* object)
     g_type_ensure(APP_SCALED_CONTAINER_TYPE);
     g_type_ensure(APP_TAB_BAR_TYPE);
     g_type_ensure(APP_TAB_SWITCHER_TYPE);
+    g_type_ensure(APP_COMMAND_BAR_TYPE);
     g_type_ensure(APP_TYPE_ERASE_ELEMENTS_BAR);
     g_type_ensure(APP_TYPE_JS_SIDEBAR);
 
@@ -4375,6 +4596,17 @@ main_window_constructed(GObject* object)
     g_signal_connect(self, "notify::fullscreened", G_CALLBACK(main_window_on_borderless_changed), NULL);
     g_signal_connect(self, "notify::is-active", G_CALLBACK(on_active_changed), NULL);
     g_signal_connect(self, "notify::maximized", G_CALLBACK(on_maximized_changed), NULL);
+
+    // Sidebar layout (see main_window_apply_sidebar_layout)
+    AdwStyleManager* style_manager = adw_style_manager_get_default();
+    g_signal_connect_object(style_manager, "notify::dark", G_CALLBACK(on_style_manager_changed), self, G_CONNECT_DEFAULT);
+    g_signal_connect_object(style_manager, "notify::high-contrast", G_CALLBACK(on_style_manager_changed), self, G_CONNECT_DEFAULT);
+    main_window_update_theme_classes(self);
+    g_signal_connect(self, "notify::window-id", G_CALLBACK(on_window_id_changed_update_space), NULL);
+    g_signal_connect(self->overlay_split_view, "notify::show-sidebar",
+        G_CALLBACK(on_overlay_split_view_sidebar_state_changed), self);
+    g_signal_connect(self->overlay_split_view, "notify::collapsed",
+        G_CALLBACK(on_overlay_split_view_sidebar_state_changed), self);
 
     GtkEventController* motion_controller = gtk_event_controller_motion_new();
     g_signal_connect(motion_controller, "motion", G_CALLBACK(motion_evaluator), self);
@@ -4499,8 +4731,6 @@ main_window_constructed(GObject* object)
             on_bookmarks_change(self, change);
         }
     );
-
-    open_test_dialog(self);
 
 #if ENABLE_ITP_SUMMARY
     WebExtensions::WebExtensionWebViewFactory& factory = main_window_get_current_webview_factory(self);
@@ -4728,6 +4958,7 @@ main_window_class_init(MainWindowClass* klass)
     gtk_widget_class_bind_template_child(widget_class, MainWindow, tab_bar);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, drop_target);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, tab_switcher);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, command_bar);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, top_bar_overlay);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, programmable_button_shortcut_controller);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, erase_elements_bar);

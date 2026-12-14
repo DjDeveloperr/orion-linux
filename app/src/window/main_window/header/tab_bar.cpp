@@ -380,7 +380,7 @@ is_audio_indicator_visible(GtkListItem* item, gboolean is_playing_audio, gboolea
 static gchar*
 audio_indicator_icon_name(GtkListItem* item, gboolean is_muted)
 {
-    return g_strdup(is_muted ? "speaker-0-symbolic" : "speaker-3-symbolic");
+    return g_strdup(is_muted ? "ph-speaker-x-symbolic" : "ph-speaker-high-symbolic");
 }
 
 static gchar*

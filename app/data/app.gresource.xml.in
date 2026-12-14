@@ -27,6 +27,50 @@
     <file alias="icons/scalable/actions/star-filled-symbolic.svg" compressed="true">data/icons/scalable/actions/star-filled-symbolic.svg</file>
     <file alias="icons/scalable/actions/star-large-symbolic.svg" compressed="true">data/icons/scalable/actions/star-large-symbolic.svg</file>
     <file alias="icons/scalable/actions/plus-large-symbolic.svg" compressed="true">data/icons/scalable/actions/plus-large-symbolic.svg</file>
+    <!-- Phosphor Icons (MIT, see data/icons/scalable/actions/Phosphor-LICENSE.txt): sidebar layout chrome -->
+    <file alias="icons/scalable/actions/ph-sidebar-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-sidebar-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-arrow-left-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-arrow-right-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-arrow-clockwise-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-clockwise-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-magnifying-glass-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-magnifying-glass-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-lock-simple-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-lock-simple-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-globe-simple-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-globe-simple-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-sliders-horizontal-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-sliders-horizontal-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-download-simple-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-download-simple-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-gear-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-gear-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-plus-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-plus-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-x-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-x-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-star-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-star-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-link-simple-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-link-simple-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-info-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-info-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-puzzle-piece-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-puzzle-piece-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-app-window-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-app-window-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-book-open-text-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-book-open-text-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-book-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-book-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-browsers-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-browsers-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-clock-counter-clockwise-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-clock-counter-clockwise-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-compass-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-compass-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-corners-out-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-corners-out-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-crosshair-simple-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-crosshair-simple-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-detective-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-detective-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-dots-three-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-dots-three-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-export-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-export-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-house-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-house-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-list-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-list-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-lock-simple-open-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-lock-simple-open-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-magnifying-glass-minus-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-magnifying-glass-minus-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-magnifying-glass-plus-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-magnifying-glass-plus-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-note-pencil-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-note-pencil-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-paint-brush-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-paint-brush-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-printer-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-printer-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-rss-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-rss-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-shield-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-shield-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-sparkle-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-sparkle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-speaker-high-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-speaker-high-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-speaker-x-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-speaker-x-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-squares-four-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-squares-four-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-star-fill-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-star-fill-symbolic.svg</file>
+    <file alias="icons/scalable/actions/ph-text-aa-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-text-aa-symbolic.svg</file>
     <file alias="icons/scalable/actions/clock-alt-symbolic.svg" compressed="true">data/icons/scalable/actions/clock-alt-symbolic.svg</file>
     <file alias="icons/scalable/actions/cd-symbolic.svg" compressed="true">data/icons/scalable/actions/cd-symbolic.svg</file>
     <file alias="icons/scalable/actions/share-symbolic.svg" compressed="true">data/icons/scalable/actions/share-symbolic.svg</file>

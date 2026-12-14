@@ -17,6 +17,7 @@
 #include "window/profiles_icon_selection_box.h"
 #include "window/main_window/header/bookmarks_bar.h"
 #include "window/main_window/header/find_bar.h"
+#include "window/main_window/command_bar.h"
 #include "util/profile_manager.h"
 
 #define MAIN_WINDOW_TYPE (main_window_get_type ())
@@ -67,7 +68,6 @@ double main_window_get_mouse_x(MainWindow* win);
 double main_window_get_mouse_y(MainWindow* win);
 void main_window_set_last_right_clicked_widget(MainWindow* win, GtkWidget* widget);
 void main_window_set_context_menu_data(MainWindow* win, ContextMenuData data);
-void main_window_set_test_popover(MainWindow* win, GtkPopover* popover);
 void main_window_on_edit_programmable_button(MainWindow* win, orion::ProgrammableButtonId id);
 void main_window_activate_programmable_button_action(MainWindow* win, orion::ProgrammableButtonId id);
 void main_window_switch_to_sidebar_page(MainWindow* win, const char* page_name);
@@ -167,6 +167,12 @@ void main_window_on_current_website_change(MainWindow* self);
 void main_window_update_enable_compatibility_mode_action_state(MainWindow* self, std::string website);
 void main_window_show_certificates_dialog(MainWindow* self);
 void main_window_show_popup_blocked_message(MainWindow* self);
+
+void main_window_show_command_bar(MainWindow* self, const std::string& initial_text, bool replace_current_tab);
+void main_window_close_command_bar(MainWindow* self);
+gboolean main_window_is_command_bar_open(MainWindow* self);
+void main_window_invalidate_command_bar_library(MainWindow* self);
+const std::map<orion::WindowId, OrionWebviewTabView*>& main_window_get_tab_view_map(MainWindow* self);
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 WebKitUserScript* main_window_get_reader_template_script(MainWindow* self);

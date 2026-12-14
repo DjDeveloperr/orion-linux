@@ -67,58 +67,17 @@ user_data_destroy(void* data)
 GListModel*
 synced_devices_tree_list_model_create(gpointer item, gpointer data)
 {
-	if (g_string_and_icon_name_item_get_item_type(G_STRING_AND_ICON_NAME_ITEM(item)) == GStringAndIconNameType::folder) //TODO: proper data loading
-	{
-	    GListStore* store = g_list_store_new(G_TYPE_OBJECT);
-        GString* string;
-        for(int i = 1; i<4; i++)
-        {
-            string = g_string_new("test");
-            g_string_printf(string,"Window %d",i);
-            gpointer item = g_string_and_icon_name_item_new(string, "window-flat-symbolic", GStringAndIconNameType::entry);
-            g_list_store_append(store, item);
-            g_object_unref(item);
-        }
-        return G_LIST_MODEL(store);
-	}
-	else
-	{
+	if (g_string_and_icon_name_item_get_item_type(G_STRING_AND_ICON_NAME_ITEM(item)) != GStringAndIconNameType::folder) {
 		return NULL;
 	}
+
+	return G_LIST_MODEL(g_list_store_new(G_TYPE_OBJECT));
 }
 
 void
 synced_devices_list_view_realize(GtkListView* synced_devices_list_view, gpointer user_data) //TODO: init the model for this properly
 {
 	GListStore* root = g_list_store_new(G_TYPE_OBJECT);
-    gpointer item = g_string_and_icon_name_item_new(
-            g_string_new("My iPhone"),
-            "smartphone2-symbolic",
-            GStringAndIconNameType::entry
-        );
-	g_list_store_append(root, item);
-    g_object_unref(item);
-    item = g_string_and_icon_name_item_new(
-            g_string_new("Kids iPad"),
-            "tablet-symbolic",
-            GStringAndIconNameType::entry
-        );
-	g_list_store_append(root, item);
-    g_object_unref(item);
-    item = g_string_and_icon_name_item_new(
-            g_string_new("Mac Mini"),
-            "computer-symbolic",
-            GStringAndIconNameType::folder
-        );
-	g_list_store_append(root, item);
-    g_object_unref(item);
-    item = g_string_and_icon_name_item_new(
-            g_string_new("MacBook Air"),
-            "phonelink-symbolic",
-            GStringAndIconNameType::folder
-        );
-	g_list_store_append(root, item);
-    g_object_unref(item);
 
 	GtkTreeListModel* model = gtk_tree_list_model_new(G_LIST_MODEL(root), FALSE, TRUE, synced_devices_tree_list_model_create, NULL, user_data_destroy);
 

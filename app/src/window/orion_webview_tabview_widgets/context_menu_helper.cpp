@@ -61,16 +61,6 @@ ContextMenuHelper::ContextMenuHelper(OrionWebkitWebview* view, OrionWindow* win,
         link_items.push_back(webkit_context_menu_item_new_from_stock_action(WebKitContextMenuAction::WEBKIT_CONTEXT_MENU_ACTION_COPY_LINK_TO_CLIPBOARD));
     }
 
-    media_items = {
-        webkit_context_menu_item_new_from_stock_action_with_label(WebKitContextMenuAction::WEBKIT_CONTEXT_MENU_ACTION_GO_BACK, "NOT IMPLEMENTED")
-        //TODO cant play media
-    };
-
-    scrollbar_items = {
-        webkit_context_menu_item_new_from_stock_action_with_label(WebKitContextMenuAction::WEBKIT_CONTEXT_MENU_ACTION_GO_BACK, "NOT IMPLEMENTED")
-        //TODO wont show a contextmenu for some reason
-    };
-
     selection_items = {
         webkit_context_menu_item_new_from_stock_action(WebKitContextMenuAction::WEBKIT_CONTEXT_MENU_ACTION_COPY),
         webkit_context_menu_item_new_from_stock_action(WebKitContextMenuAction::WEBKIT_CONTEXT_MENU_ACTION_SELECT_ALL),
@@ -136,12 +126,10 @@ ContextMenuHelper::get_correct_vector(HitTestUtil::Element element)
         return link_items;
         break;
     case HitTestUtil::Element::media:
-        orion::log_warning("TODO: Implement this context menu");
-        return media_items;
+        return always_items;
         break;
     case HitTestUtil::Element::scrollbar:
-        orion::log_warning("TODO: Implement this context menu");
-        return scrollbar_items;
+        return always_items;
         break;
     case HitTestUtil::Element::selection:
         return selection_items;

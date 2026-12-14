@@ -25,7 +25,11 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.quit-orion", {"<Control>q"}, GTK_PHASE_CAPTURE },
 
 	// Main Menu: File
-	{ "win.new-tab", {"<Control>t"}, GTK_PHASE_CAPTURE },
+	// Ctrl+T opens the command bar in new-tab mode (same as Windows).
+	// The sidebar layout's "+ New tab" row opens it too; other + buttons and
+	// menu items still invoke win.new-tab directly.
+	{ "win.command-bar-new-tab", {"<Control>t"}, GTK_PHASE_CAPTURE },
+	{ "win.command-bar", {"<Control>k"}, GTK_PHASE_BUBBLE },
 	{ "win.new-window", {"<Control>n"}, GTK_PHASE_CAPTURE },
 	{ "win.new-focus-window", {"<Control>u"}, GTK_PHASE_CAPTURE },
 	{ "win.new-private-window", {"<Control><Shift>n"}, GTK_PHASE_CAPTURE },

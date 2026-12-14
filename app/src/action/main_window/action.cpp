@@ -18,6 +18,7 @@
 #include <common/src/ptr_util.h>
 
 #include "util/data_util.h"
+#include "util/favorites_util.h"
 #include "util/ref_util.h"
 #include "util/html_description_util.h"
 #include "util/menu_util.h"
@@ -979,6 +980,20 @@ new_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 }
 
 void
+command_bar_new_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    main_window_show_command_bar(win, "", false);
+}
+
+void
+command_bar(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    main_window_show_command_bar(win, "", true);
+}
+
+void
 new_private_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
@@ -1357,9 +1372,7 @@ on_import_passwords_csv_file_read(GObject* object, GAsyncResult* result, gpointe
     defer([contents]{ g_free(contents); });
     if (error) {
         defer([error]{ g_error_free(error); });
-        log_error("on_import_passwords_csv_file_read: failed to read file contents: %s (GError code %d)",
-            error->message, error->code
-        );
+        log_error("on_import_passwords_csv_file_read: failed to read file contents (GError code %d)", error->code);
         return;
     }
     log_info("on_import_passwords_csv_file_read: read %zu bytes, success: %d", length, success);
@@ -1422,15 +1435,11 @@ on_import_passwords_csv_file_chosen(GObject* object, GAsyncResult* result, gpoin
 		if (error->code == GTK_DIALOG_ERROR_DISMISSED) {
 			log_info("on_import_passwords_csv_file_chosen: user dismissed the dialog by clicking Cancel button");
 		}
-		log_error("on_import_passwords_csv_file_chosen: failed to open file: %s (GError code %d)",
-            error->message, error->code
-        );
+		log_error("on_import_passwords_csv_file_chosen: failed to open file (GError code %d)", error->code);
         return;
 	}
     defer([file]{ g_object_unref(file); });
     
-    log_info("on_import_passwords_csv_file_chosen: %s", g_file_peek_path(file));
-
     FileReadData* read_data = new FileReadData{
         .profile_id = main_window_get_current_profile_id(main_window),
         .parent = GTK_WIDGET(main_window),
@@ -1711,7 +1720,7 @@ on_passwords_export_csv_bytes_written(GObject* object, GAsyncResult* result, gpo
     );
     if (error) {
         defer([error]{ g_error_free(error); });
-        orion::log_error("on_passwords_export_csv_bytes_written: error writing CSV bytes to file: %s", error->message);
+        orion::log_error("on_passwords_export_csv_bytes_written: failed to write CSV file (GError code %d)", error->code);
         return;
     }
     orion::log_debug("on_passwords_export_csv_bytes_written: write CSV bytes to file result: %d", success);
@@ -1726,7 +1735,7 @@ on_passwords_export_finished(GObject* object, GAsyncResult* result, gpointer use
     GFile* file = gtk_file_dialog_save_finish(dialog, result, &error);
     if (error) {
         defer([error]{ g_error_free(error); });
-        orion::log_error("on_passwords_export_finished: error saving passwords export file: %s", error->message);
+        orion::log_error("on_passwords_export_finished: failed to save passwords export file (GError code %d)", error->code);
         return;
     }
     // do not unref file in this scope, it is needed in callbacks
@@ -1743,11 +1752,6 @@ on_passwords_export_finished(GObject* object, GAsyncResult* result, gpointer use
         global_core_api->get_password_items_csv_export(reply.ids, [file](orion::GetPasswordItemsCsvExportReply reply){
             defer([file]{ g_object_unref(file); }); // defer unref unconditionally
             VERIFY_LOG(reply.err);
-
-            char* path = g_file_get_path(file);
-            defer([path]{ g_free(path); });
-            
-            orion::log_debug("on_passwords_export_finished: exporting to path: %s", path);
 
             // csv_bytes must be unreffed after the async operation is done
             GBytes* csv_bytes = g_bytes_new(
@@ -3792,6 +3796,32 @@ bookmark_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
     MainWindow* win = MAIN_WINDOW(user_data);
     TabId id{g_variant_get_int64(parameter)};
     bookmark_tab_internal(win, id, TabType::normal);
+}
+
+// Tab menu "Add to Favorites": the tab's page joins the Bookmarks Bar (sidebar favourite tiles)
+void
+add_tab_to_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    TabId id{g_variant_get_int64(parameter)};
+    ProfileId profile_id = main_window_get_current_profile_id(win);
+
+    global_core_api->get_tabs({id}, [profile_id](GetTabsReply reply){
+        VERIFY_LOG(reply.err);
+        if (reply.err || reply.tabs.empty()) return;
+        const TabDto& tab = reply.tabs.at(0);
+        orion::favorites::add(profile_id, tab.name, tab.uri);
+    });
+}
+
+// Tab and tile menus "Remove from Favorites": parameter is the page URL
+void
+remove_from_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    const gchar* url = g_variant_get_string(parameter, NULL);
+    if (!url || !*url) return;
+    orion::favorites::remove(main_window_get_current_profile_id(win), url);
 }
 
 void

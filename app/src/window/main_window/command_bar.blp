@@ -1,0 +1,128 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $CommandBar : Adw.Bin {
+  name: "command-bar";
+  visible: false;
+  hexpand: true;
+  vexpand: true;
+
+  Box scrim {
+    orientation: vertical;
+    hexpand: true;
+    vexpand: true;
+    styles ["orion-command-bar-scrim"]
+
+    GestureClick {
+      button: 1;
+      released => $on_scrim_clicked() swapped;
+    }
+
+    Adw.Clamp card_clamp {
+      maximum-size: 640;
+      tightening-threshold: 640;
+      hexpand: true;
+      halign: fill;
+      valign: start;
+      margin-start: 24;
+      margin-end: 24;
+
+      Box card {
+        orientation: vertical;
+        hexpand: true;
+        styles ["orion-command-bar-card"]
+
+        GestureClick {
+          button: 1;
+          propagation-phase: bubble;
+          pressed => $on_card_pressed() swapped;
+        }
+
+        // Input row: search icon, optional scope chip, entry, Esc keycap
+        Box input_row {
+          orientation: horizontal;
+          spacing: 10;
+          styles ["orion-command-bar-input-row"]
+
+          Image {
+            icon-name: "ph-magnifying-glass-symbolic";
+            pixel-size: 17;
+            valign: center;
+            styles ["orion-command-bar-search-icon"]
+          }
+
+          Label scope_chip {
+            visible: false;
+            valign: center;
+            styles ["orion-command-bar-scope-chip"]
+          }
+
+          Entry search_entry {
+            hexpand: true;
+            valign: center;
+            has-frame: false;
+            placeholder-text: _("Search or enter address");
+            styles ["orion-command-bar-entry"]
+            changed => $on_search_entry_changed() swapped;
+            activate => $on_search_entry_activate() swapped;
+          }
+
+          Button esc_chip {
+            label: _("Esc");
+            valign: center;
+            focusable: false;
+            tooltip-text: _("Press Esc to close");
+            styles ["flat", "orion-command-bar-esc-chip"]
+            clicked => $on_esc_clicked() swapped;
+          }
+        }
+
+        Separator results_divider {
+          orientation: horizontal;
+          styles ["orion-command-bar-divider"]
+        }
+
+        ScrolledWindow results_scroll {
+          hscrollbar-policy: never;
+          vscrollbar-policy: automatic;
+          propagate-natural-height: true;
+          max-content-height: 460;
+
+          ListBox results_list {
+            selection-mode: none;
+            activate-on-single-click: true;
+            styles ["orion-command-bar-list"]
+            row-activated => $on_result_row_activated() swapped;
+          }
+        }
+
+        // Key hints footer
+        Box footer_row {
+          orientation: horizontal;
+          spacing: 16;
+          styles ["orion-command-bar-footer"]
+
+          Label {
+            label: _("↑↓ to move");
+            styles ["orion-command-bar-hint-label"]
+          }
+
+          Label enter_hint_label {
+            label: _("↵ to open in new tab");
+            styles ["orion-command-bar-hint-label"]
+          }
+
+          Label alternate_hint_label {
+            label: _("Ctrl+↵ open here");
+            styles ["orion-command-bar-hint-label"]
+          }
+
+          Label {
+            label: _("Tab to filter");
+            styles ["orion-command-bar-hint-label"]
+          }
+        }
+      }
+    }
+  }
+}

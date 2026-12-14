@@ -24,3 +24,11 @@ the terms of the following licenses.
    License: Mozilla Public License 2.0
    Bundled at: app/src/core_module/extensions/shared/orion-api-test/corpus/firefox
    Upstream: https://searchfox.org/mozilla-central/source/toolkit/components/extensions/test/xpcshell
+
+4. Phosphor Icons
+   Copyright 2020 Phosphor Icons
+   License: MIT
+   Bundled at: app/data/icons/scalable/actions/ph-*-symbolic.svg
+   (glyphs converted from the Phosphor icon font to symbolic SVG)
+   License text: app/data/icons/scalable/actions/Phosphor-LICENSE.txt
+   Upstream: https://github.com/phosphor-icons/core
