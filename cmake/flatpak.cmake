@@ -47,6 +47,8 @@ if(NOT EXISTS ${FLATPAK_BINARY_DIR} OR NOT EXISTS ${FLATPAK_INSTALL_DIR})
             -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
             -DCMAKE_INSTALL_PREFIX=/app
             -DENABLE_WEBKIT=${ENABLE_WEBKIT}
+            # Use the runtime's WebKitGTK (org.gnome.Platform ships webkitgtk-6.0) instead of building WebKit
+            -DORION_SYSTEM_WEBKIT=${ORION_SYSTEM_WEBKIT}
             # When adding/changing/removing CMake variables here, always delete build/<preset> directory to ensure
             # that the changes take effect. Otherwise, CMake cache will not be updated and the changes will be ignored.
             -DORION_COMMON_USE_GLIB=${ORION_COMMON_USE_GLIB}

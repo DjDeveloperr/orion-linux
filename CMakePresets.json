@@ -133,6 +133,17 @@
             }
         },
         {
+            "name": "flatpak-system-webkit-release",
+            "inherits": [
+                "main-flatpak"
+            ],
+            "displayName": "Flatpak System WebKitGTK Release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "ORION_SYSTEM_WEBKIT": "ON"
+            }
+        },
+        {
             "name": "linux-system-webkit-debug",
             "inherits": [
                 "main"
@@ -224,6 +235,14 @@
             "name": "flatpak-webkit-release",
             "configurePreset": "flatpak-webkit-release",
             "displayName": "Flatpak WebKit Release"
+        },
+        {
+            "inherits": [
+                "main"
+            ],
+            "name": "flatpak-system-webkit-release",
+            "configurePreset": "flatpak-system-webkit-release",
+            "displayName": "Flatpak System WebKitGTK Release"
         },
         {
             "name": "webkit release flatpak",
