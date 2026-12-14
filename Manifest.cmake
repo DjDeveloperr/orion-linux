@@ -1,4 +1,5 @@
-# flatpak reverse domain
+# flatpak reverse domain. Changing it (like any value here) needs a fresh configure: delete the build
+# directory, then run cmake --preset again.
 set(DEVELOPER_ID "com.doublone")
 set(DEVELOPER_NAME "DoublOne Studios")
 

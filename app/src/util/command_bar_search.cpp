@@ -136,16 +136,15 @@ score_token(const std::string& token, const std::string& title, const std::strin
         best = 16;
     }
 
-    if (!host.empty()) {
-        if (starts_with(host, token)) {
-            best = std::max(best, 34);
-        } else if (contains(host, "." + token)) {
-            best = std::max(best, 24);
-        } else if (token.size() >= 2 && contains(host, token)) {
-            best = std::max(best, 14);
-        } else if (token.size() >= 3 && contains(rest, token)) {
-            best = std::max(best, 8);
-        }
+    if (!host.empty() && starts_with(host, token)) {
+        best = std::max(best, 34);
+    } else if (!host.empty() && contains(host, "." + token)) {
+        best = std::max(best, 24);
+    } else if (!host.empty() && token.size() >= 2 && contains(host, token)) {
+        best = std::max(best, 14);
+    } else if (token.size() >= 3 && contains(rest, token)) {
+        // Also for addresses without a host, eg. file:///tmp/report.pdf
+        best = std::max(best, 8);
     }
     return best;
 }

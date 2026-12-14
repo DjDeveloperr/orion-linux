@@ -32,12 +32,6 @@ template $CommandBar : Adw.Bin {
         hexpand: true;
         styles ["orion-command-bar-card"]
 
-        GestureClick {
-          button: 1;
-          propagation-phase: bubble;
-          pressed => $on_card_pressed() swapped;
-        }
-
         // Input row: search icon, optional scope chip, entry, Esc keycap
         Box input_row {
           orientation: horizontal;

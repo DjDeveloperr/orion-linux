@@ -175,11 +175,11 @@ append_move_tab_submenu(MainWindow* win, TabId tab_id, GMenu* menu, TabType tab_
 
 static void
 fill_tab_context_menu_with_favorite_state(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTabPage* page,
-    GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, bool is_favorite, Cb<Error> done_cb)
+    GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, const std::string& tab_uri,
+    bool is_favorite, Cb<Error> done_cb)
 {
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
     TabId tab_id = orion_webview_tab_container_get_id(container);
-    std::string tab_uri = orion_webview_tab_container_get_uri(container).uri();
     gboolean is_pinned = adw_tab_page_get_pinned(page); // gets pinned state from UI (not from backend) for simplicity
     int position = adw_tab_view_get_page_position(tab_view, page);
     ProfileId profile_id = main_window_get_current_profile_id(win);
@@ -387,16 +387,13 @@ void
 fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTabPage* page,
     GetOtherTabIdsReply other_tab_ids_reply, CreateTabContextMenuType type, Cb<Error> done_cb)
 {
-    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
-    std::string tab_uri = orion_webview_tab_container_get_uri(container).uri();
-
     WeakRefWrapper win_weak(win);
     WeakRefWrapper tab_view_weak(tab_view);
     WeakRefWrapper page_weak(page);
     WeakRefWrapper menu_weak(menu);
 
     favorites::load(main_window_get_current_profile_id(win),
-        [win_weak, tab_view_weak, page_weak, menu_weak, other_tab_ids_reply, type, done_cb, tab_uri]
+        [win_weak, tab_view_weak, page_weak, menu_weak, other_tab_ids_reply, type, done_cb]
         (BookmarkFolderId, std::vector<BookmarkDto> bookmarks) {
             auto win_strong = win_weak.lock();
             auto tab_view_strong = tab_view_weak.lock();
@@ -406,10 +403,15 @@ fill_tab_context_menu(GMenu* menu, MainWindow* win, AdwTabView* tab_view, AdwTab
                 if (done_cb) done_cb(Error::ok());
                 return;
             }
+            // Read the address now, not before the load: the tab may have navigated meanwhile, and the
+            // favourite check and the menu's actions must describe the same page
+            AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
+            std::string tab_uri = orion_webview_tab_container_get_uri(
+                ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page))).uri();
             bool is_favorite = !favorites::covering(bookmarks, tab_uri).empty();
             fill_tab_context_menu_with_favorite_state(
                 G_MENU(menu_strong.get()), MAIN_WINDOW(win_strong.get()), ADW_TAB_VIEW(tab_view_strong.get()),
-                ADW_TAB_PAGE(page_strong.get()), other_tab_ids_reply, type, is_favorite, done_cb);
+                page, other_tab_ids_reply, type, tab_uri, is_favorite, done_cb);
         });
 }
 

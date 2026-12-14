@@ -11,7 +11,8 @@
 
 namespace orion::favorites {
 
-// The Bookmarks Bar folder (0 when the profile has none, or on error) and its bookmarks in order.
+// The Bookmarks Bar folder and its bookmarks in order. cb always runs once; folder_id is 0 (and the
+// list empty) when the profile has no bar or either read failed.
 void load(ProfileId profile_id,
     std::function<void(BookmarkFolderId folder_id, std::vector<BookmarkDto> bookmarks)> cb);
 

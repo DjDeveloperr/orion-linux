@@ -103,10 +103,14 @@ site_root_of(const std::string& url)
 {
     ParsedUri parsed;
     if (!is_web_url(url) || !parse_uri(url, &parsed)) return "";
-    std::string root = parsed.scheme + "://" + parsed.host;
-    // Keep a non-default port: example.com:8443 and example.com are different sites.
-    if (!is_default_port(parsed.scheme, parsed.port)) root += ":" + std::to_string(parsed.port);
-    return root + "/";
+    // Keep a non-default port: example.com:8443 and example.com are different sites. GUri adds the
+    // brackets of IPv6 hosts and leaves out user info, path, query and fragment.
+    int port = is_default_port(parsed.scheme, parsed.port) ? -1 : parsed.port;
+    gchar* root = g_uri_join(G_URI_FLAGS_NONE, parsed.scheme.c_str(), nullptr, parsed.host.c_str(), port, "/",
+        nullptr, nullptr);
+    std::string result = root ? root : "";
+    g_free(root);
+    return result;
 }
 
 std::string
@@ -205,10 +209,14 @@ trim_trailing_slashes(std::string s)
 std::string
 page_key(const std::string& url)
 {
-    std::string key = lower_utf8(trim_spaces(url));
+    std::string key = trim_spaces(url);
     size_t hash = key.find('#');
     if (hash != std::string::npos) key.resize(hash);
-    return trim_trailing_slashes(strip_scheme_and_www(key));
+    key = strip_scheme_and_www(key);
+    // Host names ignore case, paths and queries don't: only the host part is lowered
+    size_t host_end = key.find_first_of("/?");
+    if (host_end == std::string::npos) host_end = key.size();
+    return trim_trailing_slashes(lower_utf8(key.substr(0, host_end)) + key.substr(host_end));
 }
 
 std::string

@@ -308,6 +308,7 @@ static std::vector<ActionCallback> action_callbacks
     STATELESS_INT64_ACTION(bookmark_tab),
     STATELESS_INT64_ACTION(add_tab_to_favorites),
     STATELESS_STRING_ACTION(remove_from_favorites),
+    STATELESS_INT64_ACTION(remove_favorite_bookmark),
     STATELESS_INT64_ACTION(bookmark_tab_tree),
     STATELESS_INT64_ACTION(duplicate_tab),
     STATELESS_INT64_ACTION(pin_tab),

@@ -3814,7 +3814,16 @@ add_tab_to_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_dat
     });
 }
 
-// Tab and tile menus "Remove from Favorites": parameter is the page URL
+// Tile menu "Remove from Favorites": parameter is the id of the bookmark the tile shows
+void
+remove_favorite_bookmark(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    BookmarkId id{g_variant_get_int64(parameter)};
+    if (id == BookmarkId(0)) return;
+    global_core_api->delete_bookmarks({id}, [](Error err) { VERIFY_LOG(err); });
+}
+
+// Tab menu "Remove from Favorites": parameter is the page URL; removes every favourite covering it
 void
 remove_from_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
