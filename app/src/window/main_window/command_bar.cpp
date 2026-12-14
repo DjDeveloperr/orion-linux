@@ -43,9 +43,10 @@ constexpr auto k_library_max_age = std::chrono::seconds(30);
 constexpr int k_max_card_top = 128;
 constexpr int k_min_card_top = 16;
 
+// Tabs are looked up again by id when chosen: the tab may have closed while the bar was open
 struct TabTarget {
     orion::WindowId window_id{0};
-    AdwTabPage* page = nullptr; // owned by AdwTabView; valid for current session
+    orion::TabId tab_id{0};
 };
 
 struct RowEntry {
@@ -81,7 +82,7 @@ struct CommandBarState {
     std::vector<Candidate> bookmarks;
     orion::TabId active_tab_id{0};
     std::unordered_map<uint64_t, TabTarget> tab_targets;
-    std::unordered_map<uint64_t, GIcon*> tab_icons; // unowned refs valid for current open session
+    std::unordered_map<uint64_t, orion::gtk::GObjectPtr> tab_icons; // GIcon, owned
 
     std::vector<GroupResult> groups;
     std::vector<RowEntry> rows;
@@ -262,7 +263,7 @@ queue_favicons(CommandBar* self)
         if (entry.candidate.kind == Kind::tab) {
             auto it = self->state->tab_icons.find(entry.candidate.tag);
             if (it != self->state->tab_icons.end() && it->second) {
-                set_row_favicon(entry, it->second);
+                set_row_favicon(entry, G_ICON(it->second.get()));
             }
             continue;
         }
@@ -684,7 +685,7 @@ build_tabs_for_window(CommandBar* self, MainWindow* win)
             uint64_t tag = static_cast<uint64_t>(tid.value);
             std::string title = orion_webview_tab_container_get_title(container);
             std::string uri = orion_webview_tab_container_get_uri(container).uri();
-            GIcon* icon = orion_webview_tab_container_get_icon(container);
+            GIcon* icon = orion_webview_tab_container_get_icon(container); // transfer full
 
             Candidate c;
             c.kind = Kind::tab;
@@ -695,9 +696,9 @@ build_tabs_for_window(CommandBar* self, MainWindow* win)
                 c.subtitle = _("Start page");
             }
             self->state->tabs.push_back(std::move(c));
-            self->state->tab_targets[tag] = TabTarget{wid, page};
+            self->state->tab_targets[tag] = TabTarget{wid, tid};
             if (icon) {
-                self->state->tab_icons[tag] = icon;
+                self->state->tab_icons[tag] = orion::gtk::GObjectPtr(G_OBJECT(icon));
             }
         }
     }
@@ -739,13 +740,14 @@ append_space_actions_async(CommandBar* self, MainWindow* win, guint64 generation
 {
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
     orion::WindowId active_wid = main_window_get_window_id(win);
+    bool is_private = main_window_get_private_mode(win) == orion::PrivateMode::yes;
     orion::gtk::WeakRefWrapper bar_weak(G_OBJECT(self));
 
     global_core_api->get_window_ids({.profile_id = profile_id},
-        [bar_weak, generation, active_wid](orion::GetWindowIdsReply ids_reply) {
+        [bar_weak, generation, active_wid, is_private](orion::GetWindowIdsReply ids_reply) {
             if (ids_reply.err || ids_reply.ids.empty()) return;
             global_core_api->get_windows(ids_reply.ids,
-                [bar_weak, generation, active_wid](orion::GetWindowsReply reply) {
+                [bar_weak, generation, active_wid, is_private](orion::GetWindowsReply reply) {
                     if (reply.err) return;
                     auto bar_obj = bar_weak.lock();
                     if (!bar_obj) return;
@@ -754,7 +756,8 @@ append_space_actions_async(CommandBar* self, MainWindow* win, guint64 generation
 
                     bool added = false;
                     for (const orion::WindowDto& w : reply.windows) {
-                        if (w.id == active_wid) continue;
+                        // Private and normal tab groups never mix: only offer spaces of this window's kind
+                        if (w.id == active_wid || w.is_private != is_private) continue;
                         std::string name = w.name.empty() ? std::string(_("Tab Group")) : w.name;
                         std::string lowered_name = name;
                         std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
@@ -912,6 +915,54 @@ run_web_search(MainWindow* win, const std::string& query_text, bool new_tab)
         });
 }
 
+// The open tab with tab_id in the current space, if it is still there
+static AdwTabPage*
+find_tab_page(MainWindow* win, orion::TabId tab_id)
+{
+    OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
+    AdwTabView* actual = tab_view ? orion_webview_tab_view_get_actual_view(tab_view) : nullptr;
+    if (!actual) return nullptr;
+    int n_pages = adw_tab_view_get_n_pages(actual);
+    for (int i = 0; i < n_pages; i++) {
+        AdwTabPage* page = adw_tab_view_get_nth_page(actual, i);
+        GtkWidget* child = adw_tab_page_get_child(page);
+        if (child && ORION_IS_WEBVIEW_TAB_CONTAINER(child) &&
+            orion_webview_tab_container_get_id(ORION_WEBVIEW_TAB_CONTAINER(child)) == tab_id) {
+            return page;
+        }
+    }
+    return nullptr;
+}
+
+// Runs fn once window_id is the window's current space. Switching spaces finishes on idle, when the
+// window notifies tab-view; until then the current tab view is still the old space's.
+static void
+in_space(MainWindow* win, orion::WindowId window_id, std::function<void(MainWindow*)> fn)
+{
+    if (window_id == main_window_get_window_id(win)) {
+        fn(win);
+        return;
+    }
+
+    struct Pending {
+        orion::WindowId window_id;
+        std::function<void(MainWindow*)> fn;
+        gulong handler = 0;
+    };
+    auto* pending = new Pending{window_id, std::move(fn)};
+    pending->handler = g_signal_connect_data(win, "notify::tab-view",
+        G_CALLBACK(+[](MainWindow* win, GParamSpec*, gpointer data) {
+            auto* p = static_cast<Pending*>(data);
+            std::function<void(MainWindow*)> fn = std::move(p->fn);
+            bool arrived = main_window_get_window_id(win) == p->window_id;
+            g_signal_handler_disconnect(win, p->handler); // frees p
+            // Another switch got in first: drop the action rather than run it in the wrong space
+            if (arrived) fn(win);
+        }),
+        pending, [](gpointer data, GClosure*) { delete static_cast<Pending*>(data); }, G_CONNECT_DEFAULT);
+    main_window_switch_to_window_id_in_place(win, window_id);
+}
+
 static void
 command_bar_invoke_entry(CommandBar* self, const RowEntry& entry, bool alternate)
 {
@@ -931,14 +982,14 @@ command_bar_invoke_entry(CommandBar* self, const RowEntry& entry, bool alternate
     if (!win) return;
 
     if (c.kind == Kind::tab && tab_target) {
-        if (tab_target->window_id != main_window_get_window_id(win)) {
-            main_window_switch_to_window_id_in_place(win, tab_target->window_id);
-        }
-        OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
-        if (tab_view && tab_target->page) {
-            orion_webview_tab_view_set_selected_page(tab_view, tab_target->page);
-        }
-        focus_active_page(win);
+        orion::TabId tab_id = tab_target->tab_id;
+        in_space(win, tab_target->window_id, [tab_id](MainWindow* win) {
+            OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
+            if (AdwTabPage* page = tab_view ? find_tab_page(win, tab_id) : nullptr) {
+                orion_webview_tab_view_set_selected_page(tab_view, page);
+            }
+            focus_active_page(win);
+        });
         return;
     }
 
@@ -956,17 +1007,14 @@ command_bar_invoke_entry(CommandBar* self, const RowEntry& entry, bool alternate
         case Action::new_tab:
             gtk_widget_activate_action(GTK_WIDGET(win), "win.new-tab", nullptr);
             break;
-        case Action::new_tab_in_space: {
-            orion::WindowId target_wid(static_cast<int64_t>(c.tag));
-            if (target_wid != main_window_get_window_id(win)) {
-                main_window_switch_to_window_id_in_place(win, target_wid);
-            }
-            OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
-            if (tab_view) {
-                orion_webview_tab_view_new_tab(tab_view);
-            }
+        case Action::new_tab_in_space:
+            // Only spaces of this window's kind (private or not) are offered, see append_space_actions_async
+            in_space(win, orion::WindowId(static_cast<int64_t>(c.tag)), [](MainWindow* win) {
+                if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win)) {
+                    orion_webview_tab_view_new_tab(tab_view);
+                }
+            });
             break;
-        }
         case Action::new_window:
             gtk_widget_activate_action(GTK_WIDGET(win), "win.new-window", nullptr);
             break;
@@ -1076,18 +1124,19 @@ on_result_row_activated(CommandBar* self, GtkListBoxRow* row, GtkListBox* list)
     }
 }
 
+// Clicks outside the card dismiss the bar. Clicks on the card are left alone (not claimed), so its
+// result rows still get them.
 static void
 on_scrim_clicked(CommandBar* self, gint n_press, gdouble x, gdouble y, GtkGestureClick* gesture)
 {
-    if (self->state->is_open) {
-        command_bar_dismiss(self);
+    if (!self->state->is_open) return;
+    graphene_point_t on_card;
+    graphene_point_t on_scrim = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
+    if (gtk_widget_compute_point(GTK_WIDGET(self->scrim), GTK_WIDGET(self->card), &on_scrim, &on_card) &&
+        gtk_widget_contains(GTK_WIDGET(self->card), on_card.x, on_card.y)) {
+        return;
     }
-}
-
-static void
-on_card_pressed(CommandBar* self, gint n_press, gdouble x, gdouble y, GtkGestureClick* gesture)
-{
-    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
+    command_bar_dismiss(self);
 }
 
 static void
@@ -1329,7 +1378,6 @@ command_bar_class_init(CommandBarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, CommandBar, alternate_hint_label);
 
     gtk_widget_class_bind_template_callback(widget_class, on_scrim_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_card_pressed);
     gtk_widget_class_bind_template_callback(widget_class, on_search_entry_changed);
     gtk_widget_class_bind_template_callback(widget_class, on_search_entry_activate);
     gtk_widget_class_bind_template_callback(widget_class, on_esc_clicked);

@@ -593,6 +593,12 @@ add_dependencies(${APPLICATION_COMMAND} webextensions)
 
 install(TARGETS ${APPLICATION_COMMAND})
 
+# Third-party notices for assets compiled into the binary (MIT: the notice must ship with it)
+install(
+    FILES ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/scalable/actions/Phosphor-LICENSE.txt
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/${APPLICATION_ID}
+)
+
 configure_file(cmake/app.gdbserver.sh.in app.gdbserver.sh)
 
 install(

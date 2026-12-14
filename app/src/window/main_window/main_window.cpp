@@ -15,6 +15,8 @@
 #include <functional>
 #include <sstream>
 #include <set>
+#include <algorithm>
+#include <memory>
 #include <format>
 #include <chrono>
 
@@ -221,7 +223,8 @@ struct _MainWindow
     //Borderless state can be obtained from window.
     gboolean webkit_fullscreen = FALSE; // JavaScript-induced fullscreen
     gboolean window_borderless; // tracks desired UI Fullscreen state of the window (ignores webkit fullscreen)
-    gboolean ui_hidden = FALSE; // tracks focus mode
+    gboolean ui_hidden = FALSE; // top bar hidden (focus mode, or auto-hide in fullscreen)
+    gboolean focus_mode = FALSE;
     gboolean is_displaying_link_overlay = FALSE; // status bar
 
     GtkRevealer* main_ui_revealer;
@@ -1560,7 +1563,8 @@ on_window_id_changed_update_space(MainWindow* self, GParamSpec* pspec, gpointer 
 static void
 main_window_update_bookmarks_bar_visibility(MainWindow* self)
 {
-    gboolean visible = self->show_bookmarks_bar_setting && !self->sidebar_layout && !self->ui_hidden;
+    // focus_mode, not ui_hidden: fullscreen auto-hide also sets ui_hidden and can leave it set after fullscreen ends
+    gboolean visible = self->show_bookmarks_bar_setting && !self->sidebar_layout && !self->focus_mode;
     gtk_widget_set_visible(GTK_WIDGET(self->bookmarks_bar), visible);
 }
 
@@ -1585,6 +1589,31 @@ main_window_apply_sidebar_layout(MainWindow* self, gboolean enabled)
     main_window_update_sidebar_hosts(self);
 }
 
+// One-time migrations below record that they ran only once every step succeeded: a failed step
+// leaves them unmarked, so they run again at the next start. Returns the callback each step reports
+// to; on_done runs once, after the last step, with whether all of them succeeded.
+static std::function<void(bool ok)>
+when_all_done(int steps, std::function<void(bool all_ok)> on_done)
+{
+    struct Progress {
+        int remaining;
+        bool all_ok = true;
+        std::function<void(bool)> on_done;
+    };
+    auto progress = std::make_shared<Progress>(Progress{steps, true, std::move(on_done)});
+    return [progress](bool ok) {
+        progress->all_ok = progress->all_ok && ok;
+        if (--progress->remaining == 0) progress->on_done(progress->all_ok);
+    };
+}
+
+static void
+mark_migration_done(orion::ProfileId profile_id, const auto& setting)
+{
+    global_core_api->set_setting(profile_id, setting, true,
+        [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+}
+
 // 0.6 moves every profile to the sidebar layout once, with the sidebar shown: older versions persisted
 // the classic layout and a hidden sidebar, which would otherwise hide the redesign. The user's later
 // choices stick; the flag keeps this from running again. Same key as orion-windows.
@@ -1598,13 +1627,20 @@ main_window_migrate_to_sidebar_layout_once(MainWindow* self)
             VERIFY_LOG(reply.err);
             if (reply.err || reply.value) return;
 
-            global_core_api->set_setting(profile_id, orion::settings::appearance::sidebar_layout_migrated, true,
-                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+            auto step = when_all_done(2, [profile_id](bool all_ok){
+                if (all_ok) mark_migration_done(profile_id, orion::settings::appearance::sidebar_layout_migrated);
+            });
             // The tab_layout and show_sidebar observers apply the change to open windows
             global_core_api->set_setting(profile_id, orion::settings::tabs::tab_layout, orion::settings::TabLayout::vertical,
-                [](orion::SetSettingReply<orion::settings::TabLayout> reply){ VERIFY_LOG(reply.err); });
+                [step](orion::SetSettingReply<orion::settings::TabLayout> reply){
+                    if (reply.err) LOG_ERROR(reply.err);
+                    step(!reply.err);
+                });
             global_core_api->set_setting(profile_id, orion::settings::appearance::show_sidebar, true,
-                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
+                [step](orion::SetSettingReply<bool> reply){
+                    if (reply.err) LOG_ERROR(reply.err);
+                    step(!reply.err);
+                });
         });
 }
 
@@ -1617,14 +1653,25 @@ main_window_seed_default_favorites_once(MainWindow* self)
     orion::ProfileId profile_id = main_window_get_current_profile_id(self);
     if (main_window_get_private_mode(self) == orion::PrivateMode::yes) return;
 
+    // Several windows of one profile start together: only one of them seeds
+    static std::set<int64_t> seeding_profiles;
+    if (!seeding_profiles.insert(profile_id.value).second) return;
+    auto finished = [profile_id]{ seeding_profiles.erase(profile_id.value); };
+
     global_core_api->get_setting(profile_id, orion::settings::appearance::default_favorites_seeded,
-        [profile_id](orion::GetSettingReply<bool> reply){
-            VERIFY_LOG(reply.err);
-            if (reply.err || reply.value) return;
+        [profile_id, finished](orion::GetSettingReply<bool> reply){
+            if (reply.err) LOG_ERROR(reply.err);
+            if (reply.err || reply.value) {
+                finished();
+                return;
+            }
 
             orion::favorites::load(profile_id,
-                [profile_id](orion::BookmarkFolderId bar_id, std::vector<orion::BookmarkDto> bookmarks){
-                    if (bar_id == orion::BookmarkFolderId(0)) return;
+                [profile_id, finished](orion::BookmarkFolderId bar_id, std::vector<orion::BookmarkDto> bookmarks){
+                    if (bar_id == orion::BookmarkFolderId(0)) { // no bar, or it could not be read
+                        finished();
+                        return;
+                    }
 
                     std::set<std::string> existing_hosts;
                     double min_seq = 1.0;
@@ -1638,6 +1685,7 @@ main_window_seed_default_favorites_once(MainWindow* self)
                     // default must land below min_seq, not on it, or it ties with the
                     // current first bookmark.
                     double seq = min_seq - static_cast<double>(orion::default_favorites.size()) - 1.0;
+                    std::vector<orion::CreateBookmarkQuery> creates;
                     for (const orion::DefaultFavorite& fav : orion::default_favorites) {
                         std::string host = orion::design::host_of(fav.url);
                         // github.com is shared by many repos: only skip on an exact URL match
@@ -1657,41 +1705,110 @@ main_window_seed_default_favorites_once(MainWindow* self)
                         if (!bookmarks.empty()) {
                             create.seq_num = seq;
                         }
-                        global_core_api->create_bookmark(create,
-                            [](orion::CreateBookmarkReply r){ VERIFY_LOG(r.err); });
+                        creates.push_back(std::move(create));
                     }
 
-                    global_core_api->set_setting(profile_id,
-                        orion::settings::appearance::default_favorites_seeded, true,
-                        [](orion::SetSettingReply<bool> r){ VERIFY_LOG(r.err); });
+                    auto done = [profile_id, finished](bool all_ok){
+                        if (all_ok) mark_migration_done(profile_id, orion::settings::appearance::default_favorites_seeded);
+                        finished();
+                    };
+                    if (creates.empty()) {
+                        done(true);
+                        return;
+                    }
+                    auto step = when_all_done(static_cast<int>(creates.size()), done);
+                    for (orion::CreateBookmarkQuery& create : creates) {
+                        global_core_api->create_bookmark(std::move(create), [step](orion::CreateBookmarkReply r){
+                            if (r.err) LOG_ERROR(r.err);
+                            step(!r.err);
+                        });
+                    }
                 });
         });
 }
 
 // 0.6 also slims the default toolbar (Standard layout). Profiles store their toolbar items, so existing
-// profiles are reset to the new defaults once; customising the toolbar afterwards sticks.
+// profiles are reset to the new defaults once; customising the toolbar afterwards sticks. Each layout
+// records its own completion, so retrying one never resets the other again.
+static void
+reset_toolbar_layout_once(orion::ProfileId profile_id, bool is_compact_tab_layout, auto done_setting)
+{
+    global_core_api->get_setting(profile_id, done_setting,
+        [profile_id, is_compact_tab_layout, done_setting](orion::GetSettingReply<bool> reply){
+            VERIFY_LOG(reply.err);
+            if (reply.value) return;
+
+            std::function<void(bool)> step = [profile_id, done_setting](bool ok){
+                if (ok) mark_migration_done(profile_id, done_setting);
+            };
+            orion::GetToolbarItemsQuery get_query{};
+            get_query.profile_id = profile_id;
+            get_query.is_compact_tab_layout = is_compact_tab_layout;
+            global_core_api->get_toolbar_items(get_query,
+                [profile_id, is_compact_tab_layout, step](orion::GetToolbarItemsReply items_reply){
+                    if (items_reply.err) {
+                        LOG_ERROR(items_reply.err);
+                        step(false);
+                        return;
+                    }
+                    auto reset = [profile_id, is_compact_tab_layout, step]{
+                        orion::ResetToolbarItemsQuery query{
+                            .profile_id = profile_id,
+                            .is_compact_tab_layout = is_compact_tab_layout,
+                            .in_toolbar = true,
+                            .in_overflow_menu = true,
+                        };
+                        global_core_api->reset_toolbar_items(query, [step](orion::Error err){
+                            if (err) LOG_ERROR(err);
+                            step(!err);
+                        });
+                    };
+
+                    std::vector<orion::ProgrammableButtonId> button_ids;
+                    for (const orion::ToolbarItemDto& item : items_reply.items) {
+                        if (item.item_type == orion::ToolbarItemType::programmable_button) {
+                            button_ids.push_back(orion::PROGRAMMABLE_BUTTON_ID(item.id));
+                        }
+                    }
+                    if (button_ids.empty()) {
+                        reset();
+                        return;
+                    }
+
+                    // A reset deletes programmable buttons with their actions and shortcuts. Every default
+                    // overflow menu has an unset placeholder button, so only a button someone set up
+                    // (an action or a shortcut) keeps this toolbar as it is.
+                    orion::GetProgrammableButtonsQuery buttons_query{};
+                    buttons_query.profile_id = profile_id;
+                    buttons_query.ids = std::move(button_ids);
+                    global_core_api->get_programmable_buttons(buttons_query,
+                        [reset, step](orion::GetProgrammableButtonsReply buttons_reply){
+                            if (buttons_reply.err) {
+                                LOG_ERROR(buttons_reply.err);
+                                step(false);
+                                return;
+                            }
+                            bool configured = std::any_of(buttons_reply.items.begin(), buttons_reply.items.end(),
+                                [](const orion::ProgrammableButtonDto& button){
+                                    return button.action_type != orion::ProgrammableButtonActionType::not_set ||
+                                        !button.keyboard_shortcut.empty();
+                                });
+                            if (configured) {
+                                step(true);
+                            } else {
+                                reset();
+                            }
+                        });
+                });
+        });
+}
+
 static void
 main_window_reset_toolbar_to_new_defaults_once(MainWindow* self)
 {
     orion::ProfileId profile_id = main_window_get_current_profile_id(self);
-
-    global_core_api->get_setting(profile_id, orion::settings::appearance::toolbar_declutter_migrated,
-        [profile_id](orion::GetSettingReply<bool> reply){
-            VERIFY_LOG(reply.err);
-            if (reply.err || reply.value) return;
-
-            global_core_api->set_setting(profile_id, orion::settings::appearance::toolbar_declutter_migrated, true,
-                [](orion::SetSettingReply<bool> reply){ VERIFY_LOG(reply.err); });
-            for (bool is_compact_tab_layout : {false, true}) {
-                orion::ResetToolbarItemsQuery query{
-                    .profile_id = profile_id,
-                    .is_compact_tab_layout = is_compact_tab_layout,
-                    .in_toolbar = true,
-                    .in_overflow_menu = true,
-                };
-                global_core_api->reset_toolbar_items(query, [](orion::Error err){ VERIFY_LOG(err); });
-            }
-        });
+    reset_toolbar_layout_once(profile_id, false, orion::settings::appearance::toolbar_declutter_migrated);
+    reset_toolbar_layout_once(profile_id, true, orion::settings::appearance::toolbar_declutter_migrated_compact);
 }
 
 static void
@@ -1857,6 +1974,7 @@ main_window_setup_settings(MainWindow* self)
 
                                     set_top_bar_visible(self, FALSE);
                                     self->ui_hidden = TRUE;
+                                    self->focus_mode = TRUE;
                                 } else {
                                     gtk_widget_remove_css_class(GTK_WIDGET(self), "focus-mode-enabled");
                                     self->show_bookmarks_bar_setting = show_bookmarks_bar;
@@ -1876,6 +1994,7 @@ main_window_setup_settings(MainWindow* self)
                                     
                                     set_top_bar_visible(self, TRUE);
                                     self->ui_hidden = FALSE;
+                                    self->focus_mode = FALSE;
                                 }
                             }
                         );

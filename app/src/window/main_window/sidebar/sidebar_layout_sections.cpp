@@ -30,6 +30,7 @@ namespace {
 constexpr const char* k_state_key = "orion-sidebar-layout-state";
 constexpr const char* k_tile_url_key = "orion-favorite-url";
 constexpr const char* k_tile_host_key = "orion-favorite-host";
+constexpr const char* k_tile_bookmark_id_key = "orion-favorite-bookmark-id";
 // On an AdwTabPage: the host of the favourite tile that opened it and shows it (instead of Today).
 // Kept on the page, so it is per tab group and goes away with the tab.
 constexpr const char* k_page_favorite_host_key = "orion-favorite-tile-host";
@@ -38,6 +39,7 @@ constexpr gint64 k_pending_favorite_timeout_us = 10 * G_USEC_PER_SEC;
 struct FavoriteSite {
     std::string url;
     std::string title;
+    orion::BookmarkId bookmark_id{0}; // the Bookmarks Bar entry the tile shows
 
     bool operator==(const FavoriteSite&) const = default;
 };
@@ -47,12 +49,12 @@ class FavoriteSiteList {
 public:
     bool full() const { return m_sites.size() >= orion::design::max_favorite_tiles; }
 
-    void add(const std::string& url, const std::string& title)
+    void add(const std::string& url, const std::string& title, orion::BookmarkId bookmark_id)
     {
         if (full() || url.empty()) return;
         std::string host = orion::design::host_of(url);
         if (!host.empty() && !m_hosts.insert(host).second) return;
-        m_sites.push_back({url, title.empty() ? orion::design::short_site_name(host) : title});
+        m_sites.push_back({url, title.empty() ? orion::design::short_site_name(host) : title, bookmark_id});
     }
 
     const std::vector<FavoriteSite>& sites() const { return m_sites; }
@@ -101,6 +103,14 @@ struct SidebarLayoutState {
     SidebarLayoutState(const SidebarLayoutState&) = delete;
     SidebarLayoutState& operator=(const SidebarLayoutState&) = delete;
 };
+
+// Process-wide, so a reply meant for a detached state never matches the state that replaced it
+uint64_t
+next_generation()
+{
+    static uint64_t generation = 0;
+    return ++generation;
+}
 
 SidebarLayoutState*
 get_state(Sidebar* sidebar)
@@ -259,6 +269,9 @@ on_webkit_favicon_changed(WebKitFaviconDatabase* db, const gchar* page_uri, cons
     SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
     if (!widgets.favorites_grid) return;
 
+    // Otherwise the loader answers from its memory cache with the old icon
+    orion::gtk::forget_favicon_for_url(page_uri);
+
     for (GtkWidget* tile = gtk_widget_get_first_child(GTK_WIDGET(widgets.favorites_grid));
          tile;
          tile = gtk_widget_get_next_sibling(tile))
@@ -410,7 +423,8 @@ on_favorite_tile_secondary_released(GtkGestureClick* gesture, int n_press, doubl
 {
     GtkWidget* tile = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
     const char* url = static_cast<const char*>(g_object_get_data(G_OBJECT(tile), k_tile_url_key));
-    if (!url || !*url) return;
+    const gint64* bookmark_id = static_cast<const gint64*>(g_object_get_data(G_OBJECT(tile), k_tile_bookmark_id_key));
+    if (!url || !*url || !bookmark_id) return;
 
     GMenu* menu = g_menu_new();
     defer([menu]{ g_object_unref(menu); });
@@ -419,8 +433,9 @@ on_favorite_tile_secondary_released(GtkGestureClick* gesture, int n_press, doubl
     GMenu* favorite_section = g_menu_new();
     defer([favorite_section]{ g_object_unref(favorite_section); });
     orion::gtk::menu_append_action_with_string_target(link_section, _("Copy Link"), "win.clipboard-copy", url);
-    orion::gtk::menu_append_action_with_string_target(favorite_section, _("Remove from Favorites"),
-        "win.remove-from-favorites", url);
+    // Only this tile's bookmark: a page bookmark must not take its site's favourite with it
+    orion::gtk::menu_append_action_with_int64_target(favorite_section, _("Remove from Favorites"),
+        "win.remove-favorite-bookmark", *bookmark_id);
     g_menu_append_section(menu, NULL, G_MENU_MODEL(link_section));
     g_menu_append_section(menu, NULL, G_MENU_MODEL(favorite_section));
 
@@ -447,6 +462,7 @@ favorite_tile_new(MainWindow* win, const FavoriteSite& site)
     g_object_set_data_full(G_OBJECT(tile), k_tile_url_key, g_strdup(site.url.c_str()), g_free);
     g_object_set_data_full(G_OBJECT(tile), k_tile_host_key,
         g_strdup(orion::design::host_of(site.url).c_str()), g_free);
+    g_object_set_data_full(G_OBJECT(tile), k_tile_bookmark_id_key, g_memdup2(&site.bookmark_id.value, sizeof(gint64)), g_free);
 
     // Coloured initial badge; the favicon replaces it once loaded
     GtkWidget* badge = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -521,7 +537,7 @@ favorites_reload(Sidebar* sidebar)
     MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(sidebar));
     if (!state || !win) return;
 
-    uint64_t generation = ++state->favorites_generation;
+    uint64_t generation = state->favorites_generation = next_generation();
     orion::gtk::WeakRefWrapper sidebar_weak(sidebar);
     orion::favorites::load(main_window_get_current_profile_id(win),
         [sidebar_weak, generation](orion::BookmarkFolderId, std::vector<orion::BookmarkDto> bookmarks) {
@@ -534,7 +550,7 @@ favorites_reload(Sidebar* sidebar)
             FavoriteSiteList list;
             for (const orion::BookmarkDto& bookmark : bookmarks) {
                 if (orion::design::is_web_url(bookmark.address)) {
-                    list.add(bookmark.address, bookmark.name);
+                    list.add(bookmark.address, bookmark.name, bookmark.id);
                 }
             }
             favorites_show(sidebar, list.sites());
@@ -628,7 +644,7 @@ space_dots_reload(Sidebar* sidebar)
     if (!state || !win) return;
 
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
-    uint64_t generation = ++state->space_dots_generation;
+    uint64_t generation = state->space_dots_generation = next_generation();
     orion::gtk::WeakRefWrapper sidebar_weak(sidebar);
 
     orion::GetWindowIdsQuery query{};

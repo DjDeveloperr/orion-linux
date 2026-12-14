@@ -12,7 +12,8 @@ load(ProfileId profile_id, std::function<void(BookmarkFolderId, std::vector<Book
 {
     global_core_api->get_bookmark_folder_id_by_type(profile_id, BookmarkFolderType::bookmarks_bar,
         [profile_id, cb](GetBookmarkFolderIdByTypeReply reply) {
-            VERIFY_LOG(reply.err);
+            // Not VERIFY_LOG: it returns early, and cb must run exactly once
+            if (reply.err) LOG_ERROR(reply.err);
             if (reply.err || reply.folder_id == BookmarkFolderId(0)) {
                 cb(BookmarkFolderId(0), {});
                 return;
@@ -23,8 +24,13 @@ load(ProfileId profile_id, std::function<void(BookmarkFolderId, std::vector<Book
             query.profile_id = profile_id;
             query.parent_folder_id = folder_id;
             global_core_api->get_bookmarks_by_query(query, [folder_id, cb](GetBookmarksReply reply) {
-                VERIFY_LOG(reply.err);
-                cb(folder_id, reply.err ? std::vector<BookmarkDto>{} : reply.bookmarks);
+                if (reply.err) {
+                    LOG_ERROR(reply.err);
+                    // A failed read is not an empty bar: report no folder, so add() and seeding stop
+                    cb(BookmarkFolderId(0), {});
+                    return;
+                }
+                cb(folder_id, std::move(reply.bookmarks));
             });
         });
 }

@@ -49,10 +49,39 @@ shared_favicon_soup_session()
     return session;
 }
 
+// Larger images are refused before decoding: a small compressed file can declare a huge canvas
+constexpr int k_max_icon_side = 1024;
+
+// Reads the image size from its header only. False when the image is too large; true when it is
+// small enough or no loader knows the format (GTK's own decoders then get their chance).
+bool
+favicon_dimensions_ok(const uint8_t* data, size_t size)
+{
+    struct Dimensions { int width = -1; int height = -1; } dims;
+    GdkPixbufLoader* loader = gdk_pixbuf_loader_new();
+    defer([loader]{
+        gdk_pixbuf_loader_close(loader, nullptr);
+        g_object_unref(loader);
+    });
+    g_signal_connect(loader, "size-prepared", G_CALLBACK(+[](GdkPixbufLoader* l, int w, int h, gpointer user_data) {
+        auto* d = static_cast<Dimensions*>(user_data);
+        d->width = w;
+        d->height = h;
+        gdk_pixbuf_loader_set_size(l, 0, 0); // stop: no pixel buffer gets allocated
+    }), &dims);
+
+    constexpr size_t chunk = 4096;
+    for (size_t offset = 0; offset < size && dims.width < 0; offset += chunk) {
+        if (!gdk_pixbuf_loader_write(loader, data + offset, std::min(chunk, size - offset), nullptr)) break;
+    }
+    return dims.width < 0 || (dims.width <= k_max_icon_side && dims.height <= k_max_icon_side);
+}
+
 GdkTexture*
 decode_favicon_bytes(const uint8_t* data, size_t size)
 {
     if (!data || size == 0) return nullptr;
+    if (!favicon_dimensions_ok(data, size)) return nullptr;
 
     GBytes* bytes = g_bytes_new(data, size);
     defer([bytes]{ g_bytes_unref(bytes); });
@@ -237,6 +266,14 @@ decode_data_uri_favicon(const std::string& data_uri)
     return decode_favicon_bytes(reinterpret_cast<const uint8_t*>(unescaped), std::strlen(unescaped));
 }
 
+// One cache entry per site (host); pages without a host are keyed by their URL
+std::string
+favicon_cache_key(const std::string& url)
+{
+    std::string host = orion::design::host_of(url);
+    return !host.empty() ? host : url;
+}
+
 void
 finish_inflight(const std::string& cache_key, GdkTexture* texture)
 {
@@ -252,75 +289,137 @@ finish_inflight(const std::string& cache_key, GdkTexture* texture)
     }
 }
 
+// Only the site's favicon is stored, under its root: full page addresses stay out of the favicon table
 void
-persist_favicon_bytes(const std::string& page_url, const std::string& site_root,
-    const std::string& icon_url, const uint8_t* data, size_t len)
+persist_favicon_bytes(const std::string& site_root, const std::string& icon_url, const uint8_t* data, size_t len)
 {
-    if (!global_core_api || !data || len == 0) return;
-    std::vector<uint8_t> vec(data, data + len);
-    orion::SetFaviconQuery q1;
-    q1.page_url = page_url;
-    q1.icon_url = icon_url;
-    q1.data = vec;
-    global_core_api->set_favicon(std::move(q1), [](orion::Error){});
-
-    if (!site_root.empty() && site_root != page_url) {
-        orion::SetFaviconQuery q2;
-        q2.page_url = site_root;
-        q2.icon_url = icon_url;
-        q2.data = std::move(vec);
-        global_core_api->set_favicon(std::move(q2), [](orion::Error){});
-    }
+    if (!global_core_api || site_root.empty() || !data || len == 0) return;
+    orion::SetFaviconQuery query;
+    query.page_url = site_root;
+    query.icon_url = icon_url;
+    query.data = std::vector<uint8_t>(data, data + len);
+    global_core_api->set_favicon(std::move(query), [](orion::Error){});
 }
+
+//------------------------------------------------------------------------------
+// Size- and time-limited GET: the body is read in chunks and the read stops at max_bytes or at the
+// deadline, so a huge, endless or trickling response never holds the lookup. (Each send or read also
+// times out after the session's 6 s of silence.)
+//------------------------------------------------------------------------------
+
+// status (0 when no response), body (up to max_bytes, may be null), final URI after redirects, and
+// whether the body was cut at max_bytes
+using BoundedFetchCb = std::function<void(guint status, GBytes* body, GUri* final_uri, bool truncated)>;
+
+struct BoundedFetch {
+    SoupMessage* msg = nullptr;
+    GInputStream* stream = nullptr;
+    GByteArray* data = g_byte_array_new();
+    gsize max_bytes = 0;
+    gint64 deadline = 0; // monotonic time
+    BoundedFetchCb cb;
+
+    ~BoundedFetch()
+    {
+        if (stream) {
+            // Closing before the end drops the connection instead of downloading the rest
+            g_input_stream_close_async(stream, G_PRIORITY_DEFAULT_IDLE, nullptr, nullptr, nullptr);
+            g_object_unref(stream);
+        }
+        if (msg) g_object_unref(msg);
+        if (data) g_byte_array_unref(data);
+    }
+};
+
+void
+bounded_fetch_finish(std::unique_ptr<BoundedFetch> f, bool truncated)
+{
+    guint status = f->msg ? soup_message_get_status(f->msg) : 0;
+    GBytes* body = g_byte_array_free_to_bytes(f->data);
+    f->data = nullptr;
+    defer([body]{ g_bytes_unref(body); });
+    f->cb(status, body, f->msg ? soup_message_get_uri(f->msg) : nullptr, truncated);
+}
+
+void
+bounded_fetch_read(std::unique_ptr<BoundedFetch> f)
+{
+    // Ask for one byte past the limit, to tell "exactly max_bytes" from "too long"
+    gsize chunk = std::min<gsize>(f->max_bytes + 1 - f->data->len, 16 * 1024);
+    BoundedFetch* raw = f.release();
+    g_input_stream_read_bytes_async(raw->stream, chunk, G_PRIORITY_DEFAULT_IDLE, nullptr,
+        [](GObject* source, GAsyncResult* res, gpointer user_data) {
+            std::unique_ptr<BoundedFetch> f(static_cast<BoundedFetch*>(user_data));
+            GBytes* bytes = g_input_stream_read_bytes_finish(G_INPUT_STREAM(source), res, nullptr);
+            gsize n = 0;
+            if (bytes) {
+                const auto* chunk_data = static_cast<const guint8*>(g_bytes_get_data(bytes, &n));
+                if (n > 0) g_byte_array_append(f->data, chunk_data, static_cast<guint>(n));
+                g_bytes_unref(bytes);
+            }
+            if (n == 0) { // end of body, or a read error
+                bounded_fetch_finish(std::move(f), false);
+            } else if (f->data->len > f->max_bytes) {
+                g_byte_array_set_size(f->data, static_cast<guint>(f->max_bytes));
+                bounded_fetch_finish(std::move(f), true);
+            } else if (g_get_monotonic_time() > f->deadline) {
+                bounded_fetch_finish(std::move(f), true); // out of time: the body is incomplete
+            } else {
+                bounded_fetch_read(std::move(f));
+            }
+        }, raw);
+}
+
+void
+bounded_fetch(const std::string& url, gsize max_bytes, gint64 deadline, BoundedFetchCb cb)
+{
+    SoupMessage* msg = soup_message_new("GET", url.c_str());
+    if (!msg) {
+        cb(0, nullptr, nullptr, false);
+        return;
+    }
+    auto* f = new BoundedFetch();
+    f->msg = msg;
+    f->max_bytes = max_bytes;
+    f->deadline = deadline;
+    f->cb = std::move(cb);
+    soup_session_send_async(shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, nullptr,
+        [](GObject* source, GAsyncResult* res, gpointer user_data) {
+            std::unique_ptr<BoundedFetch> f(static_cast<BoundedFetch*>(user_data));
+            f->stream = soup_session_send_finish(SOUP_SESSION(source), res, nullptr);
+            guint status = soup_message_get_status(f->msg);
+            if (!f->stream || status < 200 || status >= 400) {
+                bounded_fetch_finish(std::move(f), false);
+                return;
+            }
+            bounded_fetch_read(std::move(f));
+        }, f);
+}
+
+//------------------------------------------------------------------------------
+// HTTP lookup: the site root's <link rel="icon"> candidates, then /favicon.ico and
+// /apple-touch-icon.png, tried in order within one time budget.
+//------------------------------------------------------------------------------
+
+constexpr gsize k_max_html_bytes = 128 * 1024;
+constexpr gsize k_max_icon_bytes = 512 * 1024;
+constexpr size_t k_max_html_icon_candidates = 4; // the two conventional paths always get a turn too
+constexpr gint64 k_lookup_budget_us = 15 * G_USEC_PER_SEC;
 
 struct CandidateFetchState {
     std::string cache_key;
-    std::string page_url;
     std::string site_root;
     std::vector<std::string> icon_urls;
     size_t index = 0;
+    gint64 deadline = 0;
 };
-
-void fetch_next_icon_candidate(std::shared_ptr<CandidateFetchState> st);
-
-void
-on_icon_candidate_downloaded(GObject* source, GAsyncResult* res, gpointer user_data)
-{
-    std::unique_ptr<std::shared_ptr<CandidateFetchState>> holder(
-        static_cast<std::shared_ptr<CandidateFetchState>*>(user_data));
-    std::shared_ptr<CandidateFetchState> st = std::move(*holder);
-
-    SoupSession* session = SOUP_SESSION(source);
-    SoupMessage* msg = soup_session_get_async_result_message(session, res);
-    GError* err = nullptr;
-    GBytes* bytes = soup_session_send_and_read_finish(session, res, &err);
-    if (err) {
-        g_error_free(err);
-    }
-    defer([bytes]{ if (bytes) g_bytes_unref(bytes); });
-
-    guint status = msg ? soup_message_get_status(msg) : 0;
-    const std::string& current_icon_url = st->icon_urls[st->index];
-
-    if (bytes && status >= 200 && status < 400) {
-        gsize len = 0;
-        const auto* raw = static_cast<const uint8_t*>(g_bytes_get_data(bytes, &len));
-        if (GdkTexture* tex = decode_favicon_bytes(raw, len)) {
-            defer([tex]{ g_object_unref(tex); });
-            persist_favicon_bytes(st->page_url, st->site_root, current_icon_url, raw, len);
-            finish_inflight(st->cache_key, tex);
-            return;
-        }
-    }
-
-    st->index++;
-    fetch_next_icon_candidate(std::move(st));
-}
 
 void
 fetch_next_icon_candidate(std::shared_ptr<CandidateFetchState> st)
 {
     while (st->index < st->icon_urls.size()) {
+        if (g_get_monotonic_time() > st->deadline) break;
+
         const std::string& icon_url = st->icon_urls[st->index];
         if (g_ascii_strncasecmp(icon_url.c_str(), "data:", 5) == 0) {
             if (GdkTexture* tex = decode_data_uri_favicon(icon_url)) {
@@ -332,17 +431,20 @@ fetch_next_icon_candidate(std::shared_ptr<CandidateFetchState> st)
             continue;
         }
 
-        SoupMessage* msg = soup_message_new("GET", icon_url.c_str());
-        if (!msg) {
+        bounded_fetch(icon_url, k_max_icon_bytes, st->deadline, [st](guint status, GBytes* body, GUri*, bool truncated) {
+            if (body && !truncated && status >= 200 && status < 400) {
+                gsize len = 0;
+                const auto* raw = static_cast<const uint8_t*>(g_bytes_get_data(body, &len));
+                if (GdkTexture* tex = decode_favicon_bytes(raw, len)) {
+                    defer([tex]{ g_object_unref(tex); });
+                    persist_favicon_bytes(st->site_root, st->icon_urls[st->index], raw, len);
+                    finish_inflight(st->cache_key, tex);
+                    return;
+                }
+            }
             st->index++;
-            continue;
-        }
-        defer([msg]{ g_object_unref(msg); });
-
-        auto* holder = new std::shared_ptr<CandidateFetchState>(st);
-        soup_session_send_and_read_async(
-            shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, nullptr,
-            on_icon_candidate_downloaded, holder);
+            fetch_next_icon_candidate(st);
+        });
         return;
     }
 
@@ -350,13 +452,16 @@ fetch_next_icon_candidate(std::shared_ptr<CandidateFetchState> st)
 }
 
 void
-fetch_favicon_over_http(const std::string& cache_key, const std::string& page_url, const std::string& site_root)
+add_icon_candidate(CandidateFetchState* st, std::string url)
 {
-    auto st = std::make_shared<CandidateFetchState>();
-    st->cache_key = cache_key;
-    st->page_url = page_url;
-    st->site_root = site_root;
+    if (std::find(st->icon_urls.begin(), st->icon_urls.end(), url) == st->icon_urls.end()) {
+        st->icon_urls.push_back(std::move(url));
+    }
+}
 
+void
+fetch_favicon_over_http(const std::string& cache_key, const std::string& site_root)
+{
     // Only ever request the site's home page, never the page itself: history and bookmark rows can
     // hold one-time links (sign-in, password reset, unsubscribe) that a background GET would use up,
     // and full addresses would tell sites which pages are open here.
@@ -364,60 +469,24 @@ fetch_favicon_over_http(const std::string& cache_key, const std::string& page_ur
         finish_inflight(cache_key, nullptr);
         return;
     }
-    const std::string& html_target = site_root;
-    SoupMessage* msg = soup_message_new("GET", html_target.c_str());
-    if (!msg) {
-        if (!site_root.empty()) {
-            st->icon_urls.push_back(site_root + "favicon.ico");
-            st->icon_urls.push_back(site_root + "apple-touch-icon.png");
-            fetch_next_icon_candidate(std::move(st));
-        } else {
-            finish_inflight(cache_key, nullptr);
+
+    auto st = std::make_shared<CandidateFetchState>();
+    st->cache_key = cache_key;
+    st->site_root = site_root;
+    st->deadline = g_get_monotonic_time() + k_lookup_budget_us;
+
+    bounded_fetch(site_root, k_max_html_bytes, st->deadline, [st](guint status, GBytes* body, GUri* final_uri, bool) {
+        if (body && status >= 200 && status < 400) {
+            gsize len = 0;
+            const char* data = static_cast<const char*>(g_bytes_get_data(body, &len));
+            std::vector<std::string> found = extract_html_icon_urls(data, len, final_uri, st->site_root);
+            if (found.size() > k_max_html_icon_candidates) found.resize(k_max_html_icon_candidates);
+            for (std::string& url : found) add_icon_candidate(st.get(), std::move(url));
         }
-        return;
-    }
-    defer([msg]{ g_object_unref(msg); });
-
-    auto* holder = new std::shared_ptr<CandidateFetchState>(st);
-    soup_session_send_and_read_async(
-        shared_favicon_soup_session(), msg, G_PRIORITY_DEFAULT_IDLE, nullptr,
-        [](GObject* source, GAsyncResult* res, gpointer user_data) {
-            std::unique_ptr<std::shared_ptr<CandidateFetchState>> holder(
-                static_cast<std::shared_ptr<CandidateFetchState>*>(user_data));
-            std::shared_ptr<CandidateFetchState> st = std::move(*holder);
-
-            SoupSession* session = SOUP_SESSION(source);
-            SoupMessage* msg = soup_session_get_async_result_message(session, res);
-            GError* err = nullptr;
-            GBytes* bytes = soup_session_send_and_read_finish(session, res, &err);
-            if (err) {
-                g_error_free(err);
-            }
-            defer([bytes]{ if (bytes) g_bytes_unref(bytes); });
-
-            guint status = msg ? soup_message_get_status(msg) : 0;
-            if (bytes && status >= 200 && status < 400) {
-                gsize len = 0;
-                const char* data = static_cast<const char*>(g_bytes_get_data(bytes, &len));
-                GUri* final_uri = msg ? soup_message_get_uri(msg) : nullptr;
-                for (std::string& u : extract_html_icon_urls(data, len, final_uri, st->page_url)) {
-                    st->icon_urls.push_back(std::move(u));
-                }
-            }
-
-            if (!st->site_root.empty()) {
-                std::string ico = st->site_root + "favicon.ico";
-                if (std::find(st->icon_urls.begin(), st->icon_urls.end(), ico) == st->icon_urls.end()) {
-                    st->icon_urls.push_back(std::move(ico));
-                }
-                std::string touch = st->site_root + "apple-touch-icon.png";
-                if (std::find(st->icon_urls.begin(), st->icon_urls.end(), touch) == st->icon_urls.end()) {
-                    st->icon_urls.push_back(std::move(touch));
-                }
-            }
-
-            fetch_next_icon_candidate(std::move(st));
-        }, holder);
+        add_icon_candidate(st.get(), st->site_root + "favicon.ico");
+        add_icon_candidate(st.get(), st->site_root + "apple-touch-icon.png");
+        fetch_next_icon_candidate(st);
+    });
 }
 
 void
@@ -425,7 +494,7 @@ check_core_db_then_http(const std::string& cache_key, const std::string& page_ur
 {
     if (!global_core_api) {
         if (orion::design::is_web_url(page_url)) {
-            fetch_favicon_over_http(cache_key, page_url, site_root);
+            fetch_favicon_over_http(cache_key, site_root);
         } else {
             finish_inflight(cache_key, nullptr);
         }
@@ -453,7 +522,7 @@ check_core_db_then_http(const std::string& cache_key, const std::string& page_ur
                             }
                         }
                         if (orion::design::is_web_url(page_url)) {
-                            fetch_favicon_over_http(cache_key, page_url, site_root);
+                            fetch_favicon_over_http(cache_key, site_root);
                         } else {
                             finish_inflight(cache_key, nullptr);
                         }
@@ -462,7 +531,7 @@ check_core_db_then_http(const std::string& cache_key, const std::string& page_ur
             }
 
             if (orion::design::is_web_url(page_url)) {
-                fetch_favicon_over_http(cache_key, page_url, site_root);
+                fetch_favicon_over_http(cache_key, site_root);
             } else {
                 finish_inflight(cache_key, nullptr);
             }
@@ -562,6 +631,12 @@ get_icon_for_uri(OrionWindow* win, const orion::Uri& uri)
 }
 
 void
+forget_favicon_for_url(const std::string& url)
+{
+    favicon_memory_cache().erase(favicon_cache_key(url));
+}
+
+void
 load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<void(GIcon*)> cb)
 {
     if (url.empty()) {
@@ -577,9 +652,8 @@ load_favicon_for_url(OrionWindow* win, const std::string& url, std::function<voi
         return;
     }
 
-    std::string host = orion::design::host_of(url);
     std::string site_root = orion::design::site_root_of(url);
-    std::string cache_key = !host.empty() ? host : url;
+    std::string cache_key = favicon_cache_key(url);
 
     auto mem_it = favicon_memory_cache().find(cache_key);
     if (mem_it != favicon_memory_cache().end() && mem_it->second) {

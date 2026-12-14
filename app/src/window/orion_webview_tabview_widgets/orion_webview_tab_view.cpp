@@ -1211,9 +1211,10 @@ orion_webview_tab_view_new_tab_with_uri(
     if (open_new_tab_next_to_current_tab || force_open_next_to_current) {
         if(show_nested_vertical_tabs)
         {
-            query.parent_tab_id = orion_webview_tab_container_get_parent_id(selected_container);
+            // No selection yet (a space that is still loading): the tab goes at the top level
             if(selected_container)
             {
+                query.parent_tab_id = orion_webview_tab_container_get_parent_id(selected_container);
                 orion::TabId selected_tab_id = orion_webview_tab_container_get_id(selected_container);
                 //needs to possibly be moved after the selected container's children
                 int n_pages = adw_tab_view_get_n_pages(view->tab_view);

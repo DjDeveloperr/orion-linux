@@ -10,8 +10,8 @@ fi
 
 echo
 
-flatpak -y --noninteractive --user uninstall --delete-data com.doublone.Orion
-echo
-flatpak -y --noninteractive --user install $LOCATION
+# --reinstall replaces the app but keeps its data (profile, bookmarks, passwords). To start from a clean
+# profile, run this first, on purpose: flatpak --user uninstall --delete-data com.doublone.Orion
+flatpak -y --noninteractive --user install --reinstall "$LOCATION"
 echo
 flatpak --user run com.doublone.Orion

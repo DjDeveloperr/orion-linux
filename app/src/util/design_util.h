@@ -37,7 +37,8 @@ std::string badge_initial(const std::string& title, const std::string& url);
 // "orion-badge-N", "orion-badge-newtab" or "orion-badge-internal".
 std::string badge_css_class(const std::string& url, const std::string& title);
 
-// "Same page" key: no scheme, no www., no fragment, no trailing slash, lower case.
+// "Same page" key: no scheme, no www., no fragment, no trailing slash, host in lower case
+// (path and query keep their case).
 std::string page_key(const std::string& url);
 // A URL as shown to people: no scheme, no www., no trailing slash.
 std::string display_url(const std::string& url);

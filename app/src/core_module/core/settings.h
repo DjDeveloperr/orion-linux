@@ -61,8 +61,10 @@ SETTING_VALUE(settings::appearance, web_preview_height, int64_t, 700);
 // Set once the 0.6 one-time switch to the sidebar layout (TabLayout::vertical) has run for the profile
 // (same key as orion-windows: settings::appearance::sidebar_layout_migrated).
 SETTING_VALUE(settings::appearance, sidebar_layout_migrated, bool, false);
-// One-time reset of the toolbar items to the 0.6 defaults (fewer buttons in the Standard layout)
+// One-time reset of the toolbar items to the 0.6 defaults (fewer buttons in the Standard layout);
+// toolbar_declutter_migrated covers the Standard layout, toolbar_declutter_migrated_compact the Compact one
 SETTING_VALUE(settings::appearance, toolbar_declutter_migrated, bool, false);
+SETTING_VALUE(settings::appearance, toolbar_declutter_migrated_compact, bool, false);
 // One-time seeding of the default favourites (Kagi Search, DoublOne, orion-linux on GitHub)
 // into the Bookmarks Bar of profiles created before they were added to new profiles
 SETTING_VALUE(settings::appearance, default_favorites_seeded, bool, false);

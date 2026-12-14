@@ -49,6 +49,7 @@ void command_bar_new_tab(GSimpleAction* self, GVariant* parameter, gpointer user
 void command_bar(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void add_tab_to_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void remove_from_favorites(GSimpleAction* self, GVariant* parameter, gpointer user_data);
+void remove_favorite_bookmark(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void new_private_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void new_window(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void new_focus_window(GSimpleAction* self, GVariant* parameter, gpointer user_data);
