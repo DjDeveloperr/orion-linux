@@ -1,0 +1,79 @@
+---
+name: Flatpak
+
+# Builds the installable Flatpak bundle (oriongtk.flatpak) for x86_64 and aarch64.
+# The app links against the WebKitGTK shipped in the GNOME runtime, so no WebKit
+# build is needed. Bundles are uploaded as workflow artifacts; on a v* tag they
+# are also attached to a draft GitHub release for that tag.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      PRESET: flatpak-system-webkit-release
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+
+    steps:
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y flatpak cmake ninja-build appstream appstream-compose util-linux git
+        # flatpak build sandboxes with bubblewrap, which needs unprivileged user namespaces
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+    - name: Skip WebKit submodule
+      run: git config --global submodule.third_party/WebKit.update none
+
+    - uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Configure (installs the GNOME runtime and SDK)
+      run: cmake --preset "$PRESET"
+
+    - name: Build bundle
+      run: cmake --build --preset "$PRESET"
+
+    - name: Name bundle
+      id: bundle
+      run: |
+        version=$(sed -n 's/^set(APPLICATION_VERSION "\(.*\)")/\1/p' Manifest.cmake)
+        name="orion-linux-${version}-${{ matrix.arch }}.flatpak"
+        cp "install/$PRESET/oriongtk.flatpak" "$name"
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.bundle.outputs.name }}
+        path: ${{ steps.bundle.outputs.name }}
+        if-no-files-found: error
+
+    - name: Attach to draft release
+      if: startsWith(github.ref, 'refs/tags/v')
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        tag="${GITHUB_REF_NAME}"
+        # Both architectures run this; whichever is second finds the release already there
+        gh release view "$tag" >/dev/null 2>&1 || \
+          gh release create "$tag" --draft --prerelease --title "Orion for Linux ${tag#v}" --notes "" || true
+        gh release upload "$tag" "${{ steps.bundle.outputs.name }}" --clobber
