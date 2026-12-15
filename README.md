@@ -32,6 +32,7 @@ A WebKit web browser for Linux with a native GTK4 and libadwaita interface.<br>
 
 [**Releases**](https://github.com/DoublOne-Studios/orion-linux/releases) ·
 [**Report an issue**](https://github.com/DoublOne-Studios/orion-linux/issues) ·
+[**Ideas**](https://github.com/DoublOne-Studios/orion-linux/discussions/categories/ideas) ·
 [**Orion for Windows**](https://github.com/DoublOne-Studios/orion-windows) ·
 [**Development guide**](Development.md)
 
@@ -42,7 +43,7 @@ A WebKit web browser for Linux with a native GTK4 and libadwaita interface.<br>
 ## Status
 
 > [!NOTE]
-> This is the official Orion for Linux, maintained by DoublOne Studios.
+> This is DoublOne Orion for Linux, maintained by DoublOne Studios.
 > It is **beta / pre-release software** (`0.6.0` beta and newer): core browsing
 > features work, and several features expected of a production browser are
 > still missing or in progress. Flatpak bundles for x86_64 and aarch64 are
@@ -84,9 +85,9 @@ What sets this browser apart:
   layouts are authored in Blueprint (`.blp`) files and compiled at build time.
 - **Private by default.** EasyList and EasyPrivacy ad and tracker blocking are
   on out of the box, along with WebKit's Intelligent Tracking Prevention.
-- **Shares its core with Windows.** The UI-agnostic `orion_core` library in
-  this repository is also the core of
-  [Orion for Windows](https://github.com/DoublOne-Studios/orion-windows).
+- **Same core as Orion for Windows.** Both browsers share one engine for
+  bookmarks, history, settings and extensions, so improvements reach both
+  ([Orion for Windows](https://github.com/DoublOne-Studios/orion-windows)).
 
 ## What's new in 0.6
 
@@ -99,7 +100,7 @@ What sets this browser apart:
 | Favourites | Favourites are the Bookmarks Bar, shown as tiles. Add and remove them from the tab and tile menus. New profiles start with Kagi Search, DoublOne and this repository. |
 | Phosphor icons | Bundled Phosphor icons in every layout, and a decluttered default toolbar. Page tools moved to the overflow menu. |
 | Favicons | Downloads are size- and time-limited, and very large images are skipped. |
-| Privacy | Debug logs no longer contain credentials, cookies or session tokens. |
+| Privacy | Credentials, cookies and session tokens are never written to logs. |
 | Releases | DoublOne app ID (`com.doublone.Orion`), new logo, and Flatpak bundles for x86_64 and aarch64 built in CI. |
 
 See [docs/ui_design_system.md](docs/ui_design_system.md) for how the sidebar
@@ -323,9 +324,10 @@ Per the in-tree tracker (`app/src/core_module/docs/webextensions_api_tracker/`):
 
 ## Installing
 
-Download the Flatpak bundle for your architecture from
-[GitHub Releases](https://github.com/DoublOne-Studios/orion-linux/releases),
-then install and run it:
+Set up Flatpak first if you haven't ([flatpak.org/setup](https://flatpak.org/setup/);
+on Ubuntu: `sudo apt install flatpak`). Then download the Flatpak bundle for your
+architecture from [GitHub Releases](https://github.com/DoublOne-Studios/orion-linux/releases),
+install and run it:
 
 ```
 flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -336,7 +338,12 @@ flatpak run com.doublone.Orion
 
 Use the `aarch64` bundle on 64-bit ARM machines. The first two commands
 install the GNOME 51 runtime the bundle runs on; skip them if you already
-have it.
+have it. If this is your first Flatpak app, log out and back in once so Orion
+appears in your app menu with its icon.
+
+To update, install the newer bundle the same way; your profile is kept. To
+uninstall: `flatpak uninstall --user com.doublone.Orion` (add `--delete-data`
+to also remove your profile).
 
 ## Building from source
 
@@ -459,7 +466,9 @@ CI builds the app and runs the tests on every pull request.
 
 | Topic | Where to go |
 |---|---|
-| Bugs and feature requests | [GitHub Issues](https://github.com/DoublOne-Studios/orion-linux/issues) |
+| Bugs | [GitHub Issues](https://github.com/DoublOne-Studios/orion-linux/issues) |
+| Ideas and feature requests | [Discussions → Ideas](https://github.com/DoublOne-Studios/orion-linux/discussions/categories/ideas), where you can upvote the ones you'd like to see |
+| Questions | [Discussions → Q&A](https://github.com/DoublOne-Studios/orion-linux/discussions/categories/q-a) |
 | Orion for Windows | [DoublOne-Studios/orion-windows](https://github.com/DoublOne-Studios/orion-windows) |
 | Kagi accounts, billing, Kagi Search, Orion+, Orion for macOS and iOS | Kagi support at [help.kagi.com](https://help.kagi.com/) |
 
