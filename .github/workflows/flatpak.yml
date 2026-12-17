@@ -73,7 +73,11 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         tag="${GITHUB_REF_NAME}"
+        # The website's download button links to releases/latest/download/<name>,
+        # so release assets keep a fixed name and the release is not a pre-release.
+        asset="orion-linux-${{ matrix.arch }}.flatpak"
+        cp "${{ steps.bundle.outputs.name }}" "$asset"
         # Both architectures run this; whichever is second finds the release already there
         gh release view "$tag" >/dev/null 2>&1 || \
-          gh release create "$tag" --draft --prerelease --title "Orion for Linux ${tag#v}" --notes "" || true
-        gh release upload "$tag" "${{ steps.bundle.outputs.name }}" --clobber
+          gh release create "$tag" --draft --title "Orion for Linux ${tag#v}" --notes "" || true
+        gh release upload "$tag" "$asset" --clobber
