@@ -130,3 +130,44 @@ Run:
 sudo apt update
 sudo apt install g++ gdb make ninja-build rsync zip cmake libgtk-4-dev libadwaita-1-dev python3 python3-gi -y
 ```
+
+## Releasing
+
+Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a
+minor bump (0.6 → 0.7) brings new features and a patch bump (0.6.0 → 0.6.1)
+brings fixes only. Test builds get a suffix on the tag: `v0.6.0-beta.2`,
+`v0.7.0-rc.1`.
+
+1. Merge the pull requests for the release into `main`.
+2. In [Manifest.cmake](Manifest.cmake), set `APPLICATION_VERSION` to the
+   version without the suffix (`0.6.0`, not `0.6.0-beta.2`: GNOME Software
+   hides the release notes of suffixed versions). For a stable release, also
+   set `APPLICATION_NAME` to `"Orion"` and `APPLICATION_IS_BETA` to `FALSE`.
+3. Update the `<release>` notes in
+   [cmake/app.metainfo.xml.in](cmake/app.metainfo.xml.in).
+4. In [CHANGELOG.md](CHANGELOG.md), add a section at the top for the version
+   with today's date. List the merged pull requests since the last tag under
+   Added, Changed and Fixed, credit contributors, and add the version's link at
+   the bottom. GitHub's **Generate release notes** on a draft release makes a
+   good starting list.
+5. Open a pull request titled `chore(release): 0.6.0-beta.2`, and merge it.
+6. Tag the merge commit and push the tag:
+   ```
+   git switch main && git pull
+   git tag -a v0.6.0-beta.2 -m "0.6.0-beta.2"
+   git push origin v0.6.0-beta.2
+   ```
+7. The Flatpak workflow builds both bundles and attaches them to a draft
+   release. Open the draft, click **Generate release notes**, add the
+   highlights and install steps from the previous release, and publish it.
+
+Keep these rules so the website's download button keeps working:
+
+- Keep the bundle names unchanged: `orion-linux-x86_64.flatpak` and
+  `orion-linux-aarch64.flatpak`. The button links to
+  `https://github.com/DoublOne-Studios/orion-linux/releases/latest/download/<name>`,
+  which always serves the newest release.
+- Don't tick **Set as a pre-release**. The `latest` link skips pre-releases,
+  so the button would keep serving the previous version.
+- Install commands in the notes use the same file names:
+  `flatpak install ./orion-linux-x86_64.flatpak`.
