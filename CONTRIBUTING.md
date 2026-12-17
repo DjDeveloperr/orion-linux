@@ -24,14 +24,16 @@ See the [Building from source](README.md#building-from-source) section of the RE
 [Development.md](Development.md). The quick start uses your distro's WebKitGTK
 and builds in minutes.
 
-Run the tests before you open a pull request:
+Run the tests before you open a pull request, in the build folder of the preset
+you built (`build/<preset>`). For the quick start:
 
 ```
 ctest --test-dir build/linux-system-webkit-release --output-on-failure
 ```
 
-CI builds the app, runs the tests and builds the Flatpak bundles on every pull
-request. For pull requests from a fork, a maintainer approves the first CI run.
+CI builds the app and runs the tests on every pull request, and builds the
+Flatpak bundles for pull requests to `main`. For pull requests from a fork, a
+maintainer approves the first CI run.
 
 ## Code style
 
@@ -41,8 +43,9 @@ request. For pull requests from a fork, a maintainer approves the first CI run.
 - Reuse existing helpers, widgets and design tokens before adding new ones. The
   0.6 interface is described in
   [docs/ui_design_system.md](docs/ui_design_system.md).
-- Free what you allocate. GLib and GObject code should pair every `new`/`ref`
-  with a `free`/`unref`, or use the `defer` and `GObjectPtr` helpers.
+- Free what you allocate, with the matching call: C++ `new` with `delete`,
+  `g_new`/`g_malloc` with `g_free`, and every GObject `ref` with an `unref`.
+  The `defer` and `GObjectPtr` helpers do this for you.
 - Keep comments short and about the why, not the what.
 
 ## Commit messages
