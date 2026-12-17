@@ -1,4 +1,5 @@
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
 
 #include <functional>
 
@@ -56,8 +57,11 @@ file_creation_callback(GObject* file, GAsyncResult* result, gpointer user_data)
         {
             // The download folder does not exist yet (fresh account, or the
             // user deleted it). Create it once and try the same name again.
+            // Only the last folder is created: a missing parent usually means
+            // an unmounted drive, and saving under its mount point would put
+            // the file on the wrong disk. The folder is private to the user.
             data->created_directory = true;
-            if (g_mkdir_with_parents(data->path.c_str(), 0755) == 0)
+            if (g_mkdir(data->path.c_str(), 0700) == 0)
             {
                 orion::log_info("created download folder \"%s\"", data->path.c_str());
                 find_valid_target(data);
