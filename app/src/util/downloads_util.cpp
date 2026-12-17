@@ -61,14 +61,19 @@ file_creation_callback(GObject* file, GAsyncResult* result, gpointer user_data)
             // an unmounted drive, and saving under its mount point would put
             // the file on the wrong disk. The folder is private to the user.
             data->created_directory = true;
-            if (g_mkdir(data->path.c_str(), 0700) == 0)
+            int mkdir_errno = g_mkdir(data->path.c_str(), 0700) == 0 ? 0 : errno;
+            // Another download may have created the folder since our attempt.
+            if (mkdir_errno == 0 || (mkdir_errno == EEXIST && g_file_test(data->path.c_str(), G_FILE_TEST_IS_DIR)))
             {
-                orion::log_info("created download folder \"%s\"", data->path.c_str());
+                if (mkdir_errno == 0)
+                {
+                    orion::log_info("created download folder \"%s\"", data->path.c_str());
+                }
                 find_valid_target(data);
             }
             else
             {
-                orion::log_error("cannot create download folder \"%s\": %s", data->path.c_str(), g_strerror(errno));
+                orion::log_error("cannot create download folder \"%s\": %s", data->path.c_str(), g_strerror(mkdir_errno));
                 data->cb(false, "");
                 delete data;
             }
