@@ -1331,13 +1331,94 @@ orion_webview_tab_view_new_tab_with_uri(
 void
 orion_webview_tab_view_new_tab(OrionWebviewTabView* view)
 {
-    // Always focus new tab (Start Page) after opening it, ignoring
-    // when_opening_link_in_new_tab_make_it_active user setting
-    orion_webview_tab_view_new_tab_with_uri(view, "orion://newtab/", {
-        .focus_address_entry = true,
-        .autoselect = true,
-        .ignore_when_opening_setting = true,
-    });
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_VIEW(view));
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+    if (!root || !ORION_IS_WINDOW(root)) {
+        orion_webview_tab_view_new_tab_with_uri(view, "orion://newtab/", {
+            .focus_address_entry = true,
+            .autoselect = true,
+            .ignore_when_opening_setting = true,
+        });
+        return;
+    }
+
+    orion::ProfileId profile_id = orion_window_get_profile_id(ORION_WINDOW(root));
+    orion::gtk::WeakRefWrapper view_weak(view);
+
+    global_core_api->get_setting(
+        profile_id,
+        orion::settings::general::new_tabs_open_with,
+        [view_weak, profile_id](orion::GetSettingReply<orion::settings::NewTabsOpenWith> reply) {
+            VERIFY_LOG(reply.err);
+            auto view_strong = view_weak.lock();
+            if (!view_strong) return;
+            OrionWebviewTabView* self = ORION_WEBVIEW_TAB_VIEW(view_strong.get());
+
+            auto open_uri = [](OrionWebviewTabView* tv, const std::string& uri, bool focus_addr) {
+                orion_webview_tab_view_new_tab_with_uri(tv, uri.c_str(), {
+                    .focus_address_entry = focus_addr,
+                    .autoselect = true,
+                    .ignore_when_opening_setting = true,
+                });
+            };
+
+            switch (reply.value) {
+                case orion::settings::NewTabsOpenWith::empty_page:
+                    open_uri(self, "about:blank", true);
+                    break;
+                case orion::settings::NewTabsOpenWith::same_page: {
+                    std::string uri = "orion://newtab/";
+                    if (OrionWebviewTabContent* current = orion_webview_tab_view_get_current_tab_content(self)) {
+                        std::string current_uri = orion_webview_tab_content_get_uri(current).uri();
+                        if (!current_uri.empty()) uri = std::move(current_uri);
+                    }
+                    open_uri(self, uri, uri == "orion://newtab/");
+                    break;
+                }
+                case orion::settings::NewTabsOpenWith::homepage:
+                    global_core_api->get_setting(
+                        profile_id,
+                        orion::settings::general::homepage,
+                        [view_weak](orion::GetSettingReply<std::string> hp_reply) {
+                            VERIFY_LOG(hp_reply.err);
+                            auto inner_strong = view_weak.lock();
+                            if (!inner_strong) return;
+                            OrionWebviewTabView* tv = ORION_WEBVIEW_TAB_VIEW(inner_strong.get());
+
+                            std::string trimmed = hp_reply.value;
+                            auto first = trimmed.find_first_not_of(" \t\r\n");
+                            if (first == std::string::npos) {
+                                trimmed.clear();
+                            } else {
+                                auto last = trimmed.find_last_not_of(" \t\r\n");
+                                trimmed = trimmed.substr(first, last - first + 1);
+                            }
+
+                            std::string target = "orion://newtab/";
+                            if (!trimmed.empty()) {
+                                orion::Uri parsed = orion::Uri::parse_user_input(trimmed.c_str());
+                                if (!parsed.uri().empty()) {
+                                    target = parsed.uri();
+                                }
+                            }
+                            orion_webview_tab_view_new_tab_with_uri(tv, target.c_str(), {
+                                .focus_address_entry = (target == "orion://newtab/"),
+                                .autoselect = true,
+                                .ignore_when_opening_setting = true,
+                            });
+                        }
+                    );
+                    break;
+                case orion::settings::NewTabsOpenWith::start_page:
+                case orion::settings::NewTabsOpenWith::notes:
+                case orion::settings::NewTabsOpenWith::not_set:
+                default:
+                    open_uri(self, "orion://newtab/", true);
+                    break;
+            }
+        }
+    );
 }
 
 void

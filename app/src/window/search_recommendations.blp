@@ -1,537 +1,351 @@
 using Gtk 4.0;
 using Adw 1;
 
-template $SearchRecommendations: 
+template $SearchRecommendations: Gtk.Box {
+  orientation: vertical;
+  hexpand: true;
+  vexpand: true;
+  name: "search-recommendations";
+  styles ["sp-root", "sp-bg-solid", "sp-comfortable", "sp-tile-md"]
 
-Box{
-  Overlay{
-    ScrolledWindow{
-      hscrollbar-policy: never;
-      Box {
-        halign: fill;
-        valign: fill;
+  Overlay {
+    hexpand: true;
+    vexpand: true;
+
+    // Base background layer (image + blur/dim scrim)
+    Box bg_layer {
+      hexpand: true;
+      vexpand: true;
+      can-target: false;
+
+      Overlay {
         hexpand: true;
         vexpand: true;
-        name:"search-recommendations";
-        margin-top:20;
-        margin-start:50;
-        margin-end:50;
-        margin-bottom:20;
-        spacing:15;
-        orientation: vertical;
-        
-        Box private_browsing_info_box {
-          visible: false; // not visible by default, only in Private Windows
+
+        Picture sp_bg_picture {
           hexpand: true;
-          halign: center;
-          valign: start;
-          vexpand: false;
-          orientation: vertical;
-          spacing: 16;
-          styles ["pill-label"]
-          margin-top: 32;
-          Box {
-            orientation: vertical;
-            halign: center;
-            hexpand: true;
-            spacing: 16;
-            margin-top: 16;
-            margin-bottom: 16;
-            margin-start: 16;
-            margin-end: 16;
-            Label {
-              label: _("Private Browsing Enabled");
-              halign: center;
-              hexpand: true;
-              styles ["title-4"]
-            }
-            Label {
-              label: _("Orion will keep your browsing history and data private for all tabs in this window. After you close this window, Orion won’t remember the pages you visited.");
-              halign: center;
-              hexpand: true;
-            }
-          }
-        }
-        Adw.Clamp {
-          tightening-threshold:350;
-          maximum-size:500;
-          orientation:horizontal;
-          halign: center;
-          hexpand: true;
-          valign: center;
           vexpand: true;
-          child:Box {
+          can-shrink: true;
+          content-fit: cover;
+          visible: false;
+          styles ["sp-bg-picture"]
+        }
+
+        [overlay]
+        Box sp_bg_scrim {
+          hexpand: true;
+          vexpand: true;
+          can-target: false;
+          visible: false;
+          styles ["sp-bg-scrim"]
+        }
+      }
+    }
+
+    // Foreground scrollable Start Page content
+    [overlay]
+    ScrolledWindow {
+      hscrollbar-policy: never;
+      vscrollbar-policy: automatic;
+      hexpand: true;
+      vexpand: true;
+
+      Box sp_outer_box {
+        orientation: vertical;
+        halign: fill;
+        valign: center;
+        hexpand: true;
+        vexpand: true;
+        styles ["sp-outer"]
+
+        Adw.Clamp sp_content_clamp {
+          maximum-size: 920;
+          tightening-threshold: 640;
+          hexpand: true;
+          halign: fill;
+
+          child: Box sp_sections_box {
             orientation: vertical;
-            spacing:15;
-            Label {
-              halign:start;
-              valign:start;
-              styles [ 
-                "heading",
-              ]
-              label:_("Favorites");
-            }
-            FlowBox {
-              styles [
-                "website-logo-flowbox",
-              ]
-              column-spacing:15;
-              hexpand:false;
-              halign:start;
-              selection-mode: none;
-              Button orion_user_guide_button {
-                clicked => $on_orion_user_guide_clicked();
-                styles [
-                  "website-button",
-                ]
-                child: Box {
-                  orientation:vertical;
-                  Image {
-                    width-request: 85;
-                    height-request: 85;
-                    name:"button-label";
-                    pixel-size:64;
-                    icon-name:"kagi-logo";
-                  }
-                  Label {
-                    justify:center;
-                    halign:center;
-                    wrap:true;
-                    lines:2;
-                    ellipsize:end;
-                    max-width-chars:10;
-                    width-chars:10;
-                    label: "Orion User Guide";
-                  }
-                };
-              }
-            }
-            Label {
-              visible: false; // TODO: show when implemented
-              halign:start;
-              valign:start;
-              styles [ 
-                "heading",
-              ]
-              label:_("Frequently visited");
-            }
-            FlowBox {
-              visible: false; // TODO: show when implemented
-              styles [
-                "website-logo-flowbox",
-              ]
-              column-spacing:15;
-              hexpand:false;
-              halign:start;
-              selection-mode: none;
-              Button testingWebsiteButton3{
-                styles [
-                  "website-button",
-                ]
-                child: Box {
-                  orientation:vertical;
-                  Image {
-                    width-request: 85;
-                    height-request: 85;
-                    name:"button-label";
-                    pixel-size:64;
-                    icon-name:"orion-logo";
-                  }
-                  Label {
-                    justify:center;
-                    halign:center;
-                    wrap:true;
-                    lines:2;
-                    ellipsize:end;
-                    max-width-chars:10;
-                    width-chars:10;
-                    label:_("Other Text Too");
-                  }
-                };
-              }
-              Button testingWebsiteButton4{
-                styles [
-                  "website-button",
-                ]
-                child: Box {
-                  orientation:vertical;
-                  Image {
-                    width-request: 85;
-                    height-request: 85;
-                    name:"button-label";
-                    pixel-size:64;
-                    icon-name:"orion-logo";
-                  }
-                  Label {
-                    justify:center;
-                    halign:center;
-                    wrap:true;
-                    lines:2;
-                    ellipsize:end;
-                    max-width-chars:10;
-                    width-chars:10;
-                    label:_("Orion Feedback But It\'s never enough text");
-                  }
-                };
-              }
-            }
-            Label {
-              visible: false; // TODO: show when implemented
-              halign:start;
-              valign:start;
-              styles [ 
-                "heading",
-              ]
-              label:_("Suggestions");
-            }
-            Box {
-              visible: false; // TODO: show when implemented
-              styles [
-                "box-with-bground",
-              ]
-              hexpand:true;
-              height-request:100;
-              halign:fill;
-              valign:fill;
+            hexpand: true;
+            styles ["sp-sections"]
+
+            // Private browsing notice (only visible in Private Windows)
+            Box private_browsing_info_box {
+              visible: false;
+              hexpand: true;
+              halign: fill;
+              orientation: vertical;
+              spacing: 6;
+              styles ["sp-private-banner"]
+
               Box {
-                orientation:vertical;
-                hexpand:true;
-                valign:center;
-                halign:center;
+                orientation: horizontal;
+                spacing: 8;
+                halign: center;
                 Image {
-                  margin-bottom:10;
-                  icon-name:"magic-wand-symbolic";
-                  pixel-size:20;
-                  halign:center;
+                  icon-name: "padlock2-symbolic";
+                  pixel-size: 16;
                 }
                 Label {
-                  label:_("Recommendations will appear here when available.");
-                  halign:center;
+                  label: _("Private Browsing Enabled");
+                  styles ["title-4"]
                 }
+              }
+
+              Label {
+                label: _("Orion will keep your browsing history and data private for all tabs in this window. After you close this window, Orion won’t remember the pages you visited.");
+                halign: center;
+                justify: center;
+                wrap: true;
+                styles ["dim-label"]
+              }
+            }
+
+            // Clock & Greeting section
+            Box clock_section {
+              orientation: vertical;
+              halign: center;
+              spacing: 4;
+              styles ["sp-clock-section"]
+
+              Label clock_time_label {
+                label: "12:00";
+                halign: center;
+                styles ["sp-clock"]
+              }
+
+              Label clock_greeting_label {
+                label: "";
+                halign: center;
+                styles ["sp-greeting"]
+              }
+            }
+
+            // Quick Search Bar section
+            Adw.Clamp search_section {
+              maximum-size: 600;
+              tightening-threshold: 420;
+              hexpand: true;
+              halign: fill;
+
+              child: Box {
+                orientation: horizontal;
+                spacing: 10;
+                valign: center;
+                styles ["sp-search-bar"]
+
+                Image {
+                  icon-name: "system-search-symbolic";
+                  pixel-size: 16;
+                  styles ["sp-search-icon"]
+                }
+
+                Entry quick_search_entry {
+                  hexpand: true;
+                  placeholder-text: _("Search or enter website name");
+                  styles ["sp-search-entry"]
+                  activate => $on_quick_search_activate();
+                }
+
+                Label search_engine_badge {
+                  label: "Kagi";
+                  valign: center;
+                  styles ["sp-engine-badge"]
+                }
+              };
+            }
+
+            // Favorites Grid section
+            Box favorites_section {
+              orientation: vertical;
+              spacing: 12;
+              hexpand: true;
+              styles ["sp-section"]
+
+              Box {
+                orientation: horizontal;
+                spacing: 8;
+
                 Label {
-                  label:_("This section may be hidden if there is no content to display.");
-                  halign:center;
+                  label: _("Favorites");
+                  halign: start;
+                  hexpand: true;
+                  styles ["sp-section-heading"]
                 }
+
+                Button add_favorite_button {
+                  styles ["flat", "sp-section-action"]
+                  tooltip-text: _("Add Favorite");
+                  clicked => $on_add_favorite_clicked();
+                  child: Box {
+                    orientation: horizontal;
+                    spacing: 4;
+                    Image { icon-name: "ph-plus-symbolic"; pixel-size: 14; }
+                    Label { label: _("Add"); }
+                  };
+                }
+              }
+
+              FlowBox favorites_flowbox {
+                selection-mode: none;
+                homogeneous: true;
+                max-children-per-line: 6;
+                min-children-per-line: 3;
+                column-spacing: 12;
+                row-spacing: 14;
+                halign: fill;
+                hexpand: true;
+                styles ["sp-tiles-flowbox"]
               }
             }
-            Label {
-              visible: false; // TODO: show when implemented
-              halign:start;
-              valign:start;
-              styles [ 
-                "heading",
-              ]
-              label:_("Reading List");
+
+            // Frequently Visited / Top Sites section
+            Box frequently_visited_section {
+              orientation: vertical;
+              spacing: 12;
+              hexpand: true;
+              styles ["sp-section"]
+
+              Label {
+                label: _("Frequently Visited");
+                halign: start;
+                styles ["sp-section-heading"]
+              }
+
+              FlowBox top_sites_flowbox {
+                selection-mode: none;
+                homogeneous: true;
+                max-children-per-line: 6;
+                min-children-per-line: 3;
+                column-spacing: 12;
+                row-spacing: 14;
+                halign: fill;
+                hexpand: true;
+                styles ["sp-tiles-flowbox"]
+              }
+
+              Label top_sites_empty_label {
+                label: _("Sites you visit frequently will appear here.");
+                halign: start;
+                visible: false;
+                styles ["sp-empty-hint"]
+              }
             }
-            FlowBox {
-              visible: false; // TODO: show when implemented
-              selection-mode:none;
-              homogeneous:true;
-              row-spacing:15;
-              column-spacing:15;
-              max-children-per-line:4;
-              min-children-per-line:4;
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
+
+            // Reading List section
+            Box reading_list_section {
+              orientation: vertical;
+              spacing: 12;
+              hexpand: true;
+              styles ["sp-section"]
+
+              Label {
+                label: _("Reading List");
+                halign: start;
+                styles ["sp-section-heading"]
+              }
+
+              FlowBox reading_list_flowbox {
+                selection-mode: none;
+                homogeneous: true;
+                max-children-per-line: 3;
+                min-children-per-line: 1;
+                column-spacing: 12;
+                row-spacing: 12;
+                halign: fill;
+                hexpand: true;
+                styles ["sp-reading-flowbox"]
+              }
+
+              Label reading_list_empty_label {
+                label: _("Save articles to your Reading List to catch up here.");
+                halign: start;
+                visible: false;
+                styles ["sp-empty-hint"]
+              }
+            }
+
+            // Privacy / Blocked Trackers Summary section
+            Box privacy_section {
+              orientation: vertical;
+              spacing: 10;
+              hexpand: true;
+              styles ["sp-section"]
+
+              Label {
+                label: _("Privacy Report");
+                halign: start;
+                styles ["sp-section-heading"]
+              }
+
+              Box privacy_card {
+                orientation: horizontal;
+                spacing: 14;
+                hexpand: true;
+                styles ["sp-privacy-card"]
+
                 Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
+                  valign: center;
+                  halign: start;
+                  hexpand: false;
+                  vexpand: false;
+                  styles ["sp-privacy-shield"]
                   Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
+                    icon-name: "ph-shield-symbolic";
+                    pixel-size: 22;
+                    halign: center;
+                    valign: center;
+                    hexpand: true;
+                    vexpand: true;
                   }
                 }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
+
                 Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
+                  orientation: vertical;
+                  spacing: 4;
+                  hexpand: true;
+                  valign: center;
+
+                  Label privacy_headline_label {
+                    label: _("Tracking Prevention Active");
+                    halign: start;
+                    xalign: 0;
+                    wrap: true;
+                    styles ["sp-privacy-headline"]
                   }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
+
+                  Label privacy_subtitle_label {
+                    label: _("Orion blocks known trackers and third-party scripts as you browse.");
+                    halign: start;
+                    xalign: 0;
+                    wrap: true;
+                    styles ["sp-privacy-subtitle"]
+                  }
+
+                  Box privacy_chips_box {
+                    orientation: horizontal;
+                    spacing: 6;
+                    margin-top: 4;
+                    visible: false;
                   }
                 }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
+
+                Box privacy_status_box {
+                  orientation: vertical;
+                  spacing: 4;
+                  valign: center;
+                  halign: end;
+
+                  Label privacy_blocker_badge {
+                    label: _("Content Blockers: On");
+                    halign: end;
+                    styles ["sp-status-pill"]
                   }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
-                  }
-                }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
-                  }
-                }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
-                  }
-                }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
-                  }
-                }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
-                  }
-                }
-              }
-              Adw.Clamp {
-                orientation:horizontal;
-                maximum-size:120;
-                Box {
-                  halign:fill;
-                  styles [
-                    "box-with-bground"
-                  ]
-                  hexpand:true;
-                  Box {
-                    margin-start:15;
-                    margin-top:15;
-                    margin-bottom:15;
-                    orientation:vertical;
-                    hexpand:true;
-                    Label {
-                      styles [
-                        "small-heading"
-                      ]
-                      halign:start;
-                      label:_("Example | a lot of words to write, just need something here so that there is a lot of text that I can wrap and elipsize");
-                      wrap:true;
-                      lines:2;
-                      ellipsize:end;
-                    }
-                    Label {
-                      halign:start;
-                      label:_("www.example.com");
-                    }
-                  }
-                  Image {
-                    margin-end:15;
-                    halign:end;
-                    icon-name:"orion-logo";
-                    pixel-size:35;
+
+                  Label privacy_itp_badge {
+                    label: _("Tracker Shield: On");
+                    halign: end;
+                    styles ["sp-status-pill"]
                   }
                 }
               }
@@ -541,62 +355,31 @@ Box{
       }
     }
 
+    // Bottom-right floating Customize Start Page button
     [overlay]
     Box overlay_box {
-      halign: fill;
+      halign: end;
       valign: end;
-      hexpand: true;
-      margin-start: 15;
-      margin-end: 15;
-      margin-bottom: 15;
-      orientation: horizontal;
-      Label beta_disclaimer_label {
-        styles [
-          "pill-label"
-        ]
-        // Change this disclaimer text when releasing Alpha/Beta versions
-        label: _("<span size='12288' weight='bold'>Orion for Linux is beta software. Some features are incomplete, and you may encounter bugs or data loss. Back up important browser data regularly.\nWebKit extension support and data synchronization are still in development.</span>");
-        wrap: true;
-        wrap-mode: word_char;
-        use-markup: true;
-        justify: left;
-        visible: false; // Enabled programmatically in Alpha/Beta versions
-      }
-      Box {
-        halign: fill;
-        valign: end;
-        hexpand: true;
-        orientation: horizontal;
-      }
-      Box {
-        halign: end;
-        valign: end;
-        Button {
-          halign: end;
-          child: Image {
+      margin-end: 18;
+      margin-bottom: 18;
+
+      Button customize_button {
+        tooltip-text: _("Customize Start Page");
+        styles ["sp-customize-btn"]
+        clicked => $on_show_preferences_popover_button_clicked();
+        child: Box {
+          orientation: horizontal;
+          spacing: 6;
+          Image {
             icon-name: "sliders-horizontal-symbolic";
-            pixel-size: 20;
-          };
-          clicked => $on_show_preferences_popover_button_clicked();
-        }
+            pixel-size: 16;
+          }
+          Label {
+            label: _("Customize");
+            styles ["sp-customize-label"]
+          }
+        };
       }
-    }
-  }
-
-  GestureClick {
-    button: 3;
-    released => $on_search_recommendations_secondary_released() swapped;
-  }
-
-  PopoverMenu context_menu {
-    menu-model: context_menu_model;
-  }
-}
-
-menu context_menu_model {
-  section {
-    item {
-      label: "Test";
     }
   }
 }

@@ -40,6 +40,7 @@
 #include "util/file_util.h"
 #include "util/download_cleanup.h"
 #include "util/action_util.h"
+#include "util/css_util.h"
 
 #include "platform/libsecret/libsecret.h"
 #include "content_block/filter_store.h"
@@ -68,6 +69,9 @@ namespace {
         orion::ObserverId use_ctrl_z_to_undo_close_tab_observer;
         orion::ObserverId tabs_change_observer;
         orion::ObserverId theme_change_observer;
+        orion::ObserverId theme_tint_change_observer;
+        orion::settings::Theme current_theme = orion::settings::Theme::system;
+        std::string current_theme_tint;
         orion::ObserverId profile_observer;
         orion::ObserverId downloads_observer;
         orion::ObserverId programmable_buttons_observer;
@@ -122,6 +126,7 @@ struct _OrionApp
 
     PangoFontMap* reader_mode_font_map;
     GtkStringList* default_fonts_string_list;
+    GtkCssProvider* theme_override_provider;
 
     CppWrapper cpp_data;
 };
@@ -1129,35 +1134,138 @@ orion_app_remove_download_for_id(OrionApp* app, orion::DownloadId id)
     return app->cpp_data.downloads.erase(id);
 }
 
+orion::settings::Theme
+orion_app_get_current_theme(OrionApp* app)
+{
+    g_return_val_if_fail(ORION_IS_APP(app), orion::settings::Theme::system);
+    return app->cpp_data.current_theme;
+}
+
+void
+orion_app_apply_theme_classes_to_window(OrionApp* app, GtkWidget* window)
+{
+    g_return_if_fail(ORION_IS_APP(app));
+    g_return_if_fail(GTK_IS_WIDGET(window));
+
+    static constexpr const char* kThemeClasses[] = {
+        "orion-monochrome",
+        "orion-theme-mono-black",
+        "orion-theme-mono-graphite",
+        "orion-theme-mono-ash",
+        "orion-theme-mono-light",
+    };
+
+    for (const char* cls : kThemeClasses) {
+        gtk_widget_remove_css_class(window, cls);
+    }
+
+    orion::settings::Theme theme = app->cpp_data.current_theme;
+    if (orion::is_monochrome_theme(theme)) {
+        gtk_widget_add_css_class(window, "orion-monochrome");
+        const char* specific = orion::theme_css_class_name(theme);
+        if (specific && *specific) {
+            gtk_widget_add_css_class(window, specific);
+        }
+    }
+}
+
+static void
+orion_app_apply_current_theme(OrionApp* app)
+{
+    AdwStyleManager* style_manager = adw_style_manager_get_default();
+    orion::settings::Theme theme = app->cpp_data.current_theme;
+
+    switch (theme) {
+        case orion::settings::Theme::light:
+            adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_PREFER_LIGHT);
+            break;
+        case orion::settings::Theme::dark:
+            adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_PREFER_DARK);
+            break;
+        case orion::settings::Theme::monochrome_black:
+        case orion::settings::Theme::monochrome_graphite:
+        case orion::settings::Theme::monochrome_ash:
+            adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_FORCE_DARK);
+            break;
+        case orion::settings::Theme::monochrome_light:
+            adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_FORCE_LIGHT);
+            break;
+        default:
+            adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_DEFAULT);
+            break;
+    }
+
+    GdkDisplay* display = gdk_display_get_default();
+    if (display) {
+        if (!app->theme_override_provider) {
+            app->theme_override_provider = gtk_css_provider_new();
+            gtk_style_context_add_provider_for_display(
+                display,
+                GTK_STYLE_PROVIDER(app->theme_override_provider),
+                GTK_STYLE_PROVIDER_PRIORITY_USER + 1
+            );
+        }
+        std::string css = orion::theme_override_css(theme, app->cpp_data.current_theme_tint);
+        gtk_css_provider_load_from_string(app->theme_override_provider, css.c_str());
+    }
+
+    GList* windows = gtk_application_get_windows(GTK_APPLICATION(app));
+    for (GList* l = windows; l != nullptr; l = l->next) {
+        if (GTK_IS_WIDGET(l->data)) {
+            orion_app_apply_theme_classes_to_window(app, GTK_WIDGET(l->data));
+        }
+    }
+}
+
 void
 orion_app_update_theme(OrionApp* app, orion::ProfileId profile_id)
 {
-    auto set_theme = [](orion::settings::Theme theme){
-        AdwStyleManager* style_manager = adw_style_manager_get_default();
-        switch (theme) {
-            case orion::settings::Theme::light:
-                adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_PREFER_LIGHT);
-                break;
-            case orion::settings::Theme::dark:
-                adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_PREFER_DARK);
-                break;
-            default:
-                adw_style_manager_set_color_scheme(style_manager, ADW_COLOR_SCHEME_DEFAULT);
-        }
-    };
+    orion::gtk::WeakRefWrapper app_weak(app);
 
     global_core_api->get_setting(profile_id, orion::settings::appearance::theme,
-        [set_theme](orion::GetSettingReply<orion::settings::Theme> reply){
+        [app_weak](orion::GetSettingReply<orion::settings::Theme> reply){
             VERIFY_LOG(reply.err);
-            set_theme(reply.value);
+            auto app_strong = app_weak.lock();
+            if (!app_strong) return;
+            OrionApp* self = ORION_APP(app_strong.get());
+            self->cpp_data.current_theme = reply.value;
+            orion_app_apply_current_theme(self);
+        }
+    );
+
+    global_core_api->get_setting(profile_id, orion::settings::appearance::tabs_title_bar_tint,
+        [app_weak](orion::GetSettingReply<std::string> reply){
+            VERIFY_LOG(reply.err);
+            auto app_strong = app_weak.lock();
+            if (!app_strong) return;
+            OrionApp* self = ORION_APP(app_strong.get());
+            self->cpp_data.current_theme_tint = reply.value;
+            orion_app_apply_current_theme(self);
         }
     );
 
     if (!app->cpp_data.theme_change_observer.value) {
         app->cpp_data.theme_change_observer = global_core_api->add_single_setting_change_observer(
             orion::settings::appearance::theme,
-            [set_theme](orion::SingleSettingChange<orion::settings::Theme> change){
-                set_theme(change.new_value);
+            [app_weak](orion::SingleSettingChange<orion::settings::Theme> change){
+                auto app_strong = app_weak.lock();
+                if (!app_strong) return;
+                OrionApp* self = ORION_APP(app_strong.get());
+                self->cpp_data.current_theme = change.new_value;
+                orion_app_apply_current_theme(self);
+            }
+        );
+    }
+
+    if (!app->cpp_data.theme_tint_change_observer.value) {
+        app->cpp_data.theme_tint_change_observer = global_core_api->add_single_setting_change_observer(
+            orion::settings::appearance::tabs_title_bar_tint,
+            [app_weak](orion::SingleSettingChange<std::string> change){
+                auto app_strong = app_weak.lock();
+                if (!app_strong) return;
+                OrionApp* self = ORION_APP(app_strong.get());
+                self->cpp_data.current_theme_tint = change.new_value;
+                orion_app_apply_current_theme(self);
             }
         );
     }
@@ -1746,6 +1854,13 @@ orion_app_cleanup(OrionApp* self)
     orion_app_clear_clipboard(self);
 
     std::destroy_at(&self->cpp_data);
+    if (self->theme_override_provider) {
+        GdkDisplay* display = gdk_display_get_default();
+        if (display) {
+            gtk_style_context_remove_provider_for_display(display, GTK_STYLE_PROVIDER(self->theme_override_provider));
+        }
+        g_clear_object(&self->theme_override_provider);
+    }
     g_clear_object(&self->icon_theme_string_list);
     g_clear_object(&self->default_fonts_string_list);
 

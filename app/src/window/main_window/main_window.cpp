@@ -1511,6 +1511,9 @@ main_window_update_theme_classes(MainWindow* self)
     AdwStyleManager* style_manager = adw_style_manager_get_default();
     set_css_class(GTK_WIDGET(self), "orion-dark", adw_style_manager_get_dark(style_manager));
     set_css_class(GTK_WIDGET(self), "orion-hc", adw_style_manager_get_high_contrast(style_manager));
+    if (GApplication* gapp = g_application_get_default(); gapp && ORION_IS_APP(gapp)) {
+        orion_app_apply_theme_classes_to_window(ORION_APP(gapp), GTK_WIDGET(self));
+    }
 }
 
 static void

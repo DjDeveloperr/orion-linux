@@ -259,6 +259,23 @@ SETTING_VALUE(settings::reader_mode, background_type, ReaderModeBackgroundType, 
 SETTING_VALUE(settings::reader_mode, border_shadow_enabled, ReaderModeBorderShadowEnabled, ReaderModeBorderShadowEnabled::not_set);
 SETTING_VALUE(settings::reader_mode, document_width, int64_t, 800);
 
+// Start Page
+SETTING_REALM(settings::start_page);
+SETTING_VALUE(settings::start_page, show_clock, bool, true);
+SETTING_VALUE(settings::start_page, show_search_bar, bool, true);
+SETTING_VALUE(settings::start_page, show_favorites, bool, true);
+SETTING_VALUE(settings::start_page, show_frequently_visited, bool, true);
+SETTING_VALUE(settings::start_page, show_reading_list, bool, true);
+SETTING_VALUE(settings::start_page, show_privacy_summary, bool, true);
+SETTING_VALUE(settings::start_page, background_style, StartPageBackgroundStyle, StartPageBackgroundStyle::solid);
+SETTING_VALUE(settings::start_page, background_image_path, std::string, "");
+SETTING_VALUE(settings::start_page, background_blur, int64_t, 0);
+SETTING_VALUE(settings::start_page, background_dim, int64_t, 35);
+SETTING_VALUE(settings::start_page, spacing, StartPageSpacing, StartPageSpacing::comfortable);
+SETTING_VALUE(settings::start_page, tile_size, StartPageTileSize, StartPageTileSize::medium);
+SETTING_VALUE(settings::start_page, favorites_columns, int64_t, 6);
+SETTING_VALUE(settings::start_page, vertical_alignment, StartPageAlignment, StartPageAlignment::centered);
+
 
 // TEST:
 SETTING_REALM(settings::test);

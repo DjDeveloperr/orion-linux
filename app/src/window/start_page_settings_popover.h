@@ -9,5 +9,3 @@
 G_DECLARE_FINAL_TYPE(StartPageSettingsPopover, start_page_settings_popover, START_PAGE_SETTINGS, POPOVER, GtkPopover)
 
 GtkPopover* start_page_settings_popover_new();
-void start_page_settings_popover_set_name(StartPageSettingsPopover* popover, const char* name);
-void start_page_settings_popover_select_name(StartPageSettingsPopover* popover);

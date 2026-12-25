@@ -1280,6 +1280,7 @@ settings::get_isetting_for_setting_key(std::string key, const settings::ISetting
     REALM(settings::filter_lists);
     REALM(settings::windows);
     REALM(settings::reader_mode);
+    REALM(settings::start_page);
     REALM(settings::test);
     REALM(settings::test::subrealm);
     REALM(settings::common::onboarding);
