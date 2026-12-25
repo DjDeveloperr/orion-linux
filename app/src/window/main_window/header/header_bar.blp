@@ -62,9 +62,10 @@ template $HeaderBar : Box {
                 Button sidebar_button {
                   name: "show-sidebar";
                   icon-name: "ph-sidebar-symbolic";
-                  tooltip-text: _("Show Sidebar");
+                  tooltip-text: _("Toggle Vertical Tabs");
                   clicked => $on_sidebar_button_clicked();
                   valign: center;
+                  styles ["toolbar-button"]
                 }
 
                 Label sidebar_label {
@@ -219,7 +220,7 @@ template $HeaderBar : Box {
                 text: "https://kagi.com/";
                 placeholder-text: _("Search or enter website name");
                 input-purpose:url;
-                xalign: 0.5;
+                xalign: 0;
               }
 
               [overlay]

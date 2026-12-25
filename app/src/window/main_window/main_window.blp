@@ -18,84 +18,73 @@ template $MainWindow: Adw.ApplicationWindow {
     create-tab => $on_create_tab();
 
     child: Overlay {
-      Adw.OverlaySplitView overlay_split_view {
-        show-sidebar: false; // initial state (avoids flickering)
+      Adw.ToolbarView main_toolbar_view {
+        // If the toolbar is in auto-show mode, we want to display
+        // it on top of the content (z-axis), not above it (y-axis).
+        extend-content-to-top-edge: true;
 
-        sidebar: $Sidebar sidebar {
-        };
+        [top]
+        Gtk.Overlay top_bar_overlay {
+          [overlay]
+          Gtk.Revealer main_ui_revealer {
+            // this CSS class is important to avoid transparent background in the top header bar
+            styles ["window-bg-color-background"]
+            transition-type: slide_down;
+            transition-duration: 500; // milliseconds
+            reveal-child: true;
 
-        content: Adw.OverlaySplitView js_sidebar_split_view {
-          show-sidebar: false;
-          sidebar-position: end;
-
-          sidebar: $JsSidebar js_sidebar {
-
-          };
-        
-          content: Adw.ToolbarView main_toolbar_view {
-            // If the toolbar is in auto-show mode, we want to display
-            // it on top of the content (z-axis), not above it (y-axis).
-            extend-content-to-top-edge: true;
-
-            [top]
-            Gtk.Overlay top_bar_overlay {
-              [overlay]
-              Gtk.Revealer main_ui_revealer {
-                // this CSS class is important to avoid transparent background in the top header bar
-                styles ["window-bg-color-background"]
-                transition-type: slide_down;
-                transition-duration: 500; // milliseconds
-                reveal-child: true;
-
-                child: Gtk.Box main_box {
-                  orientation: vertical;
-                  spacing: 0;
-                  $HeaderBar header_bar {halign:fill; hexpand:true;}
-                  $BookmarksBar bookmarks_bar {}
-                  // Gtk.Box tab_bar_box {
-                  //   visible: false; // we use custom TabBar below instead
-                  //   Adw.TabBar page_content_tabbar {
-                  //     autohide: false;
-                  //     styles ["inline"]
-                  //   }
-                  //   /*
-                  //   Gtk.DropTarget {
-                  //     actions: move;
-                  //     drop => $on_tab_bar_drop_target_drop();
-                  //     propagation-phase: target;
-                  //   }
-                  //   */
-                  // }
-                  
-                  $TabBar tab_bar {
-                    hexpand: true;
-                    halign: fill;
-                    visible: true;
-                  }
-                  
-                  $EraseElementsBar erase_elements_bar {
-                    hexpand:true;
-                    halign: center;
-                    visible: false;
-                  }
-                  
-                  $FindBar find_bar {}
-
-                  //NOTE: only for debugging, shows current window id
-                  Label {
-                    label: bind ($get_window_id_label(template.window-id)) as <string>;
-                    visible: false;
-                  }
-                };
+            child: Gtk.Box main_box {
+              orientation: vertical;
+              spacing: 0;
+              $HeaderBar header_bar {halign:fill; hexpand:true;}
+              $BookmarksBar bookmarks_bar {}
+              
+              $TabBar tab_bar {
+                hexpand: true;
+                halign: fill;
+                visible: true;
               }
-            }
+              
+              $EraseElementsBar erase_elements_bar {
+                hexpand:true;
+                halign: center;
+                visible: false;
+              }
+              
+              $FindBar find_bar {}
+
+              //NOTE: only for debugging, shows current window id
+              Label {
+                label: bind ($get_window_id_label(template.window-id)) as <string>;
+                visible: false;
+              }
+            };
+          }
+        }
+
+        content: Adw.OverlaySplitView overlay_split_view {
+          show-sidebar: false; // initial state (avoids flickering)
+          min-sidebar-width: 196;
+          max-sidebar-width: 248;
+          sidebar-width-fraction: 0.17;
+
+          sidebar: $Sidebar sidebar {
+          };
+
+          content: Adw.OverlaySplitView js_sidebar_split_view {
+            show-sidebar: false;
+            sidebar-position: end;
+
+            sidebar: $JsSidebar js_sidebar {
+
+            };
 
             content: Box page_content_box {
               vexpand: true;
               hexpand: true;
               orientation: vertical;
 
-              // orion-page-frame: rounded, inset page frame in the sidebar layout (themes.css)
+              // orion-page-frame: page container (flush in Chrome-style vertical tabs layout)
               styles ["gray-background", "orion-page-frame"]
 
               Overlay {

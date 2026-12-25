@@ -1729,8 +1729,8 @@ header_bar_place_hosted_items(HeaderBar* self)
     }
 
     gtk_widget_set_visible(GTK_WIDGET(self->page_title_label), hosting);
-    // The page title expands instead, keeping the remaining items at the end
-    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !hosting);
+    // Keep end_box compact in Chrome-style vertical tabs layout so the URL bar fills the center
+    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !hosting && !self->sidebar_layout);
 
     GtkWidget* shown_in_sidebar[] = {
         GTK_WIDGET(self->settings_button),
@@ -1840,8 +1840,9 @@ header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, co
         }
 
         if (dto.item_type == orion::ToolbarItemType::flexible_space) {
-            // Ignore flexible spaces in Compact Tabs layout (Mac does something similar)
-            if (!is_compact_tab_layout) {
+            // Ignore flexible spaces in Compact Tabs and Chrome-style Vertical Tabs layouts
+            // so the URL bar spans the full center width between nav and right-side actions.
+            if (!is_compact_tab_layout && !self->sidebar_layout) {
                 // Flexible space is special and it can be added to the toolbar multiple times
                 GtkWidget* widget = header_bar_create_flexible_space_widget(self, dto);
                 gtk_box_append(target_box, widget);
@@ -1923,6 +1924,7 @@ header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, co
 
     gtk_widget_set_visible(GTK_WIDGET(self->middle_box), contains_flexible_space && !is_compact_tab_layout);
     gtk_widget_set_visible(GTK_WIDGET(self->end_box), contains_flexible_space && !is_compact_tab_layout);
+    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !self->sidebar_layout);
 
     header_bar_place_hosted_items(self);
 }
@@ -2006,10 +2008,14 @@ void
 header_bar_set_sidebar_layout(HeaderBar* self, gboolean enabled)
 {
     g_return_if_fail(APP_IS_HEADER_BAR(self));
+    if (self->sidebar_layout == enabled) {
+        return;
+    }
     self->sidebar_layout = enabled;
     if (self->manage_bookmarks_button) {
-        gtk_widget_set_visible(GTK_WIDGET(self->manage_bookmarks_button), enabled);
+        gtk_widget_set_visible(GTK_WIDGET(self->manage_bookmarks_button), FALSE);
     }
+    header_bar_sync_toolbar_items_in_toolbar(self);
 }
 
 GtkLabel*
@@ -2737,9 +2743,9 @@ header_bar_realize(GtkWidget* widget)
 }
 
 static gboolean
-window_controls_start_should_be_visible(HeaderBar* self, gboolean show_sidebar, gboolean controls_empty)
+window_controls_start_should_be_visible(HeaderBar* self, gboolean controls_empty)
 {
-    return !show_sidebar && !controls_empty;
+    return !controls_empty;
 }
 
 static void
@@ -2755,38 +2761,28 @@ header_bar_root(GtkWidget* widget)
         return;
     }
 
-    GtkWidget* overlay_split_view = gtk_widget_get_ancestor(widget, ADW_TYPE_OVERLAY_SPLIT_VIEW);
-    if (overlay_split_view) {
-        GtkExpression* visibility_params[] = {
-            gtk_property_expression_new(
-                ADW_TYPE_OVERLAY_SPLIT_VIEW,
-                gtk_object_expression_new(G_OBJECT(overlay_split_view)),
-                "show-sidebar"
-            ),
-            gtk_property_expression_new(
-                GTK_TYPE_WINDOW_CONTROLS,
-                gtk_object_expression_new(G_OBJECT(self->window_controls_start)),
-                "empty"
-            ),
-        };
-        GtkExpression* visibility_expression = gtk_cclosure_expression_new(
-            G_TYPE_BOOLEAN,
-            NULL,
-            G_N_ELEMENTS(visibility_params),
-            visibility_params,
-            G_CALLBACK(window_controls_start_should_be_visible),
-            NULL,
-            NULL
-        );
-        gtk_expression_bind(
-            visibility_expression,
-            self->window_controls_start,
-            "visible",
-            self
-        );
-    } else {
-        orion::log_warning("header_bar_root: could not find overlay split view");
-    }
+    GtkExpression* visibility_params[] = {
+        gtk_property_expression_new(
+            GTK_TYPE_WINDOW_CONTROLS,
+            gtk_object_expression_new(G_OBJECT(self->window_controls_start)),
+            "empty"
+        ),
+    };
+    GtkExpression* visibility_expression = gtk_cclosure_expression_new(
+        G_TYPE_BOOLEAN,
+        NULL,
+        G_N_ELEMENTS(visibility_params),
+        visibility_params,
+        G_CALLBACK(window_controls_start_should_be_visible),
+        NULL,
+        NULL
+    );
+    gtk_expression_bind(
+        visibility_expression,
+        self->window_controls_start,
+        "visible",
+        self
+    );
 
     g_signal_connect(win, "notify::profile-id", G_CALLBACK(on_profile_id_notify), self);
     header_bar_reload_profile(self);

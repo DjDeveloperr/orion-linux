@@ -682,8 +682,9 @@ pinned_label_update(Sidebar* sidebar)
     SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
     GListModel* model = G_LIST_MODEL(gtk_grid_view_get_model(widgets.pinned_tabs_grid_view));
     bool has_pinned = model && g_list_model_get_n_items(model) > 0;
-    gtk_widget_set_visible(GTK_WIDGET(widgets.pinned_section_label),
-        sidebar_get_sidebar_layout(sidebar) && has_pinned);
+    gboolean is_vertical = sidebar_get_sidebar_layout(sidebar);
+    gtk_widget_set_visible(GTK_WIDGET(widgets.pinned_section_label), is_vertical && has_pinned);
+    gtk_widget_set_visible(GTK_WIDGET(widgets.pinned_tabs_grid_view), !is_vertical || has_pinned);
 }
 
 void
@@ -901,6 +902,9 @@ sidebar_layout_sections_detach(Sidebar* sidebar)
     }
     if (widgets.pinned_section_label) {
         gtk_widget_set_visible(GTK_WIDGET(widgets.pinned_section_label), FALSE);
+    }
+    if (widgets.pinned_tabs_grid_view) {
+        gtk_widget_set_visible(GTK_WIDGET(widgets.pinned_tabs_grid_view), TRUE);
     }
 }
 

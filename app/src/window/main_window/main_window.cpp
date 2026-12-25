@@ -1329,8 +1329,8 @@ change_sidebar_visibility(MainWindow* self, gboolean is_visible)
 
     gboolean auto_show_sidebar = main_window_get_auto_show_sidebar_in_current_screen_mode(self);
 
-    // If Auto Show Sidebar is enabled, then never hide sidebar toggle button in the top header bar
-    header_bar_set_sidebar_button_visible(self->header_bar, auto_show_sidebar || !is_visible);
+    // Keep the top-bar sidebar toggle visible in Chrome-style vertical tabs layout (sidebar has no duplicate header)
+    header_bar_set_sidebar_button_visible(self->header_bar, self->sidebar_layout || auto_show_sidebar || !is_visible);
 }
 
 // Persists the setting
@@ -1533,22 +1533,16 @@ main_window_update_space_class(MainWindow* self)
     gtk_widget_add_css_class(GTK_WIDGET(self), css_class.c_str());
 }
 
-// While the sidebar is shown inline in the sidebar layout, the address bar and Back/Forward live in
-// it; otherwise (classic layouts, sidebar hidden or auto-shown over the page) they stay in the header.
+// Chrome-style vertical tabs: the address bar and Back/Forward always stay in the top header bar.
 static void
 main_window_update_sidebar_hosts(MainWindow* self)
 {
     gboolean inline_sidebar = adw_overlay_split_view_get_show_sidebar(self->overlay_split_view)
         && !adw_overlay_split_view_get_collapsed(self->overlay_split_view);
-    gboolean host = self->sidebar_layout && inline_sidebar;
+    gboolean sidebar_shown = self->sidebar_layout && inline_sidebar;
 
-    set_css_class(GTK_WIDGET(self), "orion-sidebar-shown", host);
-    if (host) {
-        header_bar_set_sidebar_hosts(self->header_bar,
-            sidebar_get_address_host(self->sidebar), sidebar_get_nav_host(self->sidebar));
-    } else {
-        header_bar_set_sidebar_hosts(self->header_bar, NULL, NULL);
-    }
+    set_css_class(GTK_WIDGET(self), "orion-sidebar-shown", sidebar_shown);
+    header_bar_set_sidebar_hosts(self->header_bar, NULL, NULL);
 }
 
 static void
@@ -1576,18 +1570,21 @@ main_window_apply_sidebar_layout(MainWindow* self, gboolean enabled)
 {
     self->sidebar_layout = enabled;
     set_css_class(GTK_WIDGET(self), "orion-sidebar-layout", enabled);
-    // Clip the web view to the rounded page frame
-    gtk_widget_set_overflow(GTK_WIDGET(self->page_content_box), enabled ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
+    gtk_widget_set_overflow(GTK_WIDGET(self->page_content_box), GTK_OVERFLOW_VISIBLE);
 
     main_window_update_space_class(self);
     sidebar_set_sidebar_layout(self->sidebar, enabled);
     header_bar_set_sidebar_layout(self->header_bar, enabled);
     main_window_update_bookmarks_bar_visibility(self);
 
-    // The Tab Groups page has no place in this layout (tab groups are the footer dots)
+    // The Tab Groups page has no place in vertical tabs mode
     if (enabled && g_strcmp0(sidebar_get_visible_page(self->sidebar), "windows") == 0) {
         gtk_widget_activate_action(GTK_WIDGET(self), "win.sidebar-type", "s", "tabs");
     }
+
+    gboolean is_visible = adw_overlay_split_view_get_show_sidebar(self->overlay_split_view);
+    gboolean auto_show_sidebar = main_window_get_auto_show_sidebar_in_current_screen_mode(self);
+    header_bar_set_sidebar_button_visible(self->header_bar, enabled || auto_show_sidebar || !is_visible);
 
     main_window_update_sidebar_hosts(self);
 }

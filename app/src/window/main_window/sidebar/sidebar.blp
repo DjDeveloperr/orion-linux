@@ -8,10 +8,6 @@ template $Sidebar: Box {
   name: "sidebar";
   orientation: vertical;
   hexpand: true;
-  margin-start: 6;
-  margin-top: 6;
-  margin-end: 6;
-  margin-bottom: 6;
 
   // Classic layouts: window controls, Hide Sidebar button and sidebar page menu
   Box sidebar_top_box {
@@ -183,9 +179,8 @@ template $Sidebar: Box {
         }
 
         Box window_page_1 {
-          margin-top: 8;
           orientation: vertical;
-          margin-end: 4;
+          vexpand: true;
 
           Box tabs_label_row {
             styles ["hover-container"]
@@ -384,39 +379,9 @@ template $Sidebar: Box {
             }
           }
 
-          // Sidebar layout: "+ New tab    Ctrl+T" row below Today; opens the
-          // command bar in new-tab mode like Ctrl+T (as on Windows)
-          Button sidebar_inline_new_tab_button {
-            visible: false;
-            action-name: "win.command-bar-new-tab";
-            margin-start: 2;
-            margin-end: 2;
-            margin-bottom: 2;
-            styles ["orion-sidebar-row"]
-
-            Box {
-              spacing: 10;
-
-              Image {
-                icon-name: "ph-plus-symbolic";
-                pixel-size: 14;
-                width-request: 19;
-              }
-              Label {
-                label: _("New Tab");
-                hexpand: true;
-                xalign: 0;
-              }
-              Label {
-                label: "Ctrl+T";
-                styles ["orion-shortcut-label"]
-              }
-            }
-          }
-
           ScrolledWindow {
-            vexpand:true;
-            propagate-natural-height:true;
+            vexpand: true;
+            propagate-natural-height: true;
             Box {
               hexpand: true;
               vexpand: true;
@@ -425,7 +390,7 @@ template $Sidebar: Box {
 
               ListView tabs_list_view {
                 name: "tabs-list-view";
-                vexpand:true;
+                vexpand: false;
                 styles [
                   "navigation-sidebar"
                 ]
@@ -592,6 +557,29 @@ template $Sidebar: Box {
                     };
                   }
                 };
+              }
+
+              // Chrome-style vertical tabs: clean "+ New Tab" row right below the tabs
+              Button sidebar_inline_new_tab_button {
+                visible: false;
+                action-name: "win.new-tab";
+                margin-top: 4;
+                styles ["orion-sidebar-row", "orion-new-tab-row"]
+
+                Box {
+                  spacing: 8;
+
+                  Image {
+                    icon-name: "ph-plus-symbolic";
+                    pixel-size: 14;
+                    width-request: 16;
+                  }
+                  Label {
+                    label: _("New Tab");
+                    hexpand: true;
+                    xalign: 0;
+                  }
+                }
               }
 
               PopoverMenu tabs_list_view_popover_menu {          

@@ -45,14 +45,12 @@ create_pinned_selection(Sidebar* sidebar, OrionWebviewTabView* orion_webview_tab
     return pinned_selection;
 }
 
-// The tabs list ("Today" in the sidebar layout): unpinned tabs, except those a favourite tile shows
+// Unpinned tabs list: show all unpinned tabs (no favorites tile grid hiding open tabs)
 static gboolean
 is_page_listed_filter_func(gpointer item, gpointer user_data)
 {
     AdwTabPage* page = ADW_TAB_PAGE(item);
-    Sidebar* sidebar = APP_SIDEBAR(user_data);
-    if (adw_tab_page_get_pinned(page)) return FALSE;
-    return !(sidebar_get_sidebar_layout(sidebar) && sidebar_layout_sections_page_is_favorite(page));
+    return !adw_tab_page_get_pinned(page);
 }
 
 static constexpr const char* k_tabs_list_filter_key = "orion-tabs-list-filter";

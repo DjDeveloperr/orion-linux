@@ -271,15 +271,24 @@ build_monochrome_css(const MonoPalette& p)
 #main-window.orion-sidebar-layout,
 #main-window.orion-sidebar-layout .sidebar-pane,
 #main-window.orion-sidebar-layout .window-bg-color-background,
-#main-window.orion-sidebar-layout #header-bar {{
+#main-window.orion-sidebar-layout #header-bar,
+#main-window.orion-sidebar-layout #sidebar {{
   background-color: {1};
   color: {7};
+}}
+
+#main-window.orion-sidebar-layout #header-bar {{
+  border-bottom: 1px solid {5};
+}}
+
+#main-window.orion-sidebar-layout .sidebar-pane {{
+  border-right: 1px solid {5};
 }}
 
 #main-window .orion-page-frame,
 #main-window.orion-sidebar-layout .orion-page-frame {{
   background-color: {0};
-  border: 1px solid {5};
+  border: none;
 }}
 
 #main-window #header-bar-box #address-entry,
@@ -405,24 +414,24 @@ theme_override_css(orion::settings::Theme theme, const std::string& tint_setting
         case orion::settings::Theme::monochrome_black:
             return build_monochrome_css({
                 .canvas = "#000000",
-                .chrome = "#0a0a0a",
-                .surface = "#141414",
-                .surface_hover = "#1c1c1c",
-                .surface_active = "#242424",
-                .border = "#242424",
-                .border_strong = "#383838",
-                .text_primary = "#e8e8e8",
-                .text_secondary = "#a6a6a6",
-                .text_tertiary = "#8a8a8a",
-                .accent = "#d4d4d4",
-                .accent_fg = "#0a0a0a",
-                .badge_bg = "#1c1c1c",
-                .badge_fg = "#e8e8e8",
+                .chrome = "#000000",
+                .surface = "#0e0e0e",
+                .surface_hover = "#151515",
+                .surface_active = "#1a1a1a",
+                .border = "#1a1a1a",
+                .border_strong = "#303030",
+                .text_primary = "#f2f2f2",
+                .text_secondary = "#9c9c9c",
+                .text_tertiary = "#6e6e6e",
+                .accent = "#e0e0e0",
+                .accent_fg = "#000000",
+                .badge_bg = "#161616",
+                .badge_fg = "#f0f0f0",
                 .row_hover = "rgba(255, 255, 255, 0.06)",
-                .row_pressed = "rgba(255, 255, 255, 0.11)",
-                .scrollbar = "rgba(255, 255, 255, 0.22)",
-                .scrollbar_hover = "rgba(255, 255, 255, 0.40)",
-                .shadow = "rgba(0, 0, 0, 0.65)",
+                .row_pressed = "rgba(255, 255, 255, 0.10)",
+                .scrollbar = "rgba(255, 255, 255, 0.18)",
+                .scrollbar_hover = "rgba(255, 255, 255, 0.34)",
+                .shadow = "rgba(0, 0, 0, 0.75)",
             });
 
         case orion::settings::Theme::monochrome_graphite:
