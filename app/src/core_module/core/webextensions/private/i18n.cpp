@@ -1,10 +1,12 @@
 #include <core/webextensions/extension.h>
+#include <core/webextensions/package_inspector.h>
 #include <core/webextensions/private/i18n.h>
 
 #include <rfl/json.hpp>
 
 #include <algorithm>
 #include <sstream>
+#include <vector>
 
 namespace WebExtensions {
 
@@ -16,11 +18,25 @@ I18nImpl::script_source_for_extension(WebExtension* extension)
     std::replace(ui_language.begin(), ui_language.end(), '_', '-');
 
     std::string messages = "{}";
-    const std::string messages_path = "_locales/" + default_locale + "/messages.json";
-    if(const auto messages_data = extension->resources().data_for_path(messages_path)) {
-        messages.assign(
-            reinterpret_cast<const char*>(messages_data->data),
-            messages_data->datalen);
+    std::vector<std::string> locale_candidates;
+    locale_candidates.push_back(default_locale);
+    const size_t sep = default_locale.find_first_of("_-");
+    if(sep != std::string::npos) {
+        locale_candidates.push_back(default_locale.substr(0, sep));
+    }
+    locale_candidates.push_back("en");
+    locale_candidates.push_back("en_US");
+    for(const std::string& candidate_locale : locale_candidates) {
+        const std::string messages_path = "_locales/" + candidate_locale + "/messages.json";
+        if(const auto messages_data = extension->resources().data_for_path(messages_path)) {
+            std::string candidate = strip_utf8_bom(std::string_view(
+                reinterpret_cast<const char*>(messages_data->data),
+                messages_data->datalen));
+            if(rfl::json::read<rfl::Generic>(candidate)) {
+                messages = std::move(candidate);
+                break;
+            }
+        }
     }
 
     const std::string extension_id = extension->extension_id().value;
@@ -38,7 +54,7 @@ I18nImpl::script_source_for_extension(WebExtension* extension)
     const uiLocale = )v2i18n" << rfl::json::write(default_locale) << R"v2i18n(;
     const extensionId = )v2i18n" << rfl::json::write(extension_id) << R"v2i18n(;
     const rightToLeft = )v2i18n" << (right_to_left ? "true" : "false") << R"v2i18n(;
-    const localeMessages = )v2i18n" << messages << R"v2i18n(;
+    const localeMessages = JSON.parse()v2i18n" << rfl::json::write(messages) << R"v2i18n();
     const messages = Object.create(null);
 
     for(const [name, record] of Object.entries(localeMessages)) {

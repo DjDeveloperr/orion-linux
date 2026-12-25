@@ -252,10 +252,6 @@ on_add_web_extension_dialog_closed(AddWebExtensionDialog *dialog, gpointer user_
         co_return;
     }
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(dialog)));
-    orion::InstallExtensionQuery query{};
-    query.profile_id = main_window_get_current_profile_id(win);
-    query.sku = sku;
-    query.type = orion::ExtensionType::firefox;
     orion::log_debug("Installing '%s' ...", sku.value.c_str());
     std::shared_ptr<WebExtensionInstallSource> source = add_web_extension_dialog_source(dialog);
     orion::InstallExtensionReply install_reply =
@@ -431,7 +427,6 @@ get_extension_action_sensitive(GtkListItem* listitem)
         case ExtensionInstallState::Installable:
         case ExtensionInstallState::Fetching:
             return true;
-            return true;
     }
     return false;
 }
@@ -452,6 +447,9 @@ get_extension_type_string(GtkListItem* listitem)
     }
     if(extension_type == "firefox") {
         extension_type = "Firefox";
+    }
+    if(extension_type == "safari") {
+        extension_type = "Safari";
     }
 
     std::string version = popular_extension_item_get_extension(item).version.value_or("");

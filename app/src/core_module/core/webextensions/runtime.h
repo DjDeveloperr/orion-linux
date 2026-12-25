@@ -41,6 +41,7 @@ public:
         WebExtensionDocumentKind kind) const = 0;
 
     virtual void configure_web_view(orion::bridge::WebViewBridge& web_view) = 0;
+    virtual void trigger_action_clicked(orion::ExtensionId extension_id) = 0;
 
 protected:
     static std::shared_ptr<WebExtension> make_extension(

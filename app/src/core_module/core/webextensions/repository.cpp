@@ -1,10 +1,13 @@
 #include <common/src/dispatch.h>
+#include <core/webextensions/package_inspector.h>
 #include <core/webextensions/repository.h>
 #include <common/src/memory.h>
+#include <common/src/string_util.h>
 
 #include <common/src/zipper.h>
 
 #include <algorithm>
+#include <cctype>
 
 using namespace orion;
 
@@ -15,10 +18,12 @@ public:
     WebExtensionResourcesImpl(const ExtensionSku& sku, const ExtensionType& type, const std::string& filename);
     ~WebExtensionResourcesImpl();
     const Manifest& manifest() const override { return m_manifest; }
-    const std::string& scheme() const { return m_scheme; }
+    const std::string& scheme() const override { return m_scheme; }
     std::optional<std::string> background_page_path() const override;
     bool background_page_is_service_worker() const override { return m_background_page_is_service_worker; }
     std::optional<WebExtensionResourceData> data_for_path(const std::string& path) const override;
+    bool is_web_accessible_resource(const std::string& path, const std::string& origin_host) const override;
+    std::string localize_string(const std::string& text) const override;
 private:
     void load_background_page();
     std::vector<std::string> background_script_paths() const;
@@ -29,19 +34,27 @@ private:
     Zipper::Node m_data_root;
     std::optional<std::string> m_background_page_path;
     bool m_background_page_is_service_worker = false;
+    std::string m_sanitized_manifest_json;
     std::string m_generated_background_page_content;
+    std::map<std::string, std::string> m_locale_messages;
     std::map<std::string, WebExtensionResourceData> m_data;
 public:
     static std::shared_ptr<WebExtensionResources> create(const ExtensionSku& sku, const ExtensionType& type, const std::string& filename);
 };
 
 static std::map<std::string, WebExtensionResourceData>
-flatten_node(const std::string& path, Zipper::Node* node)
+flatten_node(const std::string& path, const Zipper::Node* node)
 {
     std::map<std::string, WebExtensionResourceData> result;
+    if(!node) {
+        return result;
+    }
     for(const auto& [child_path, child_node] : node->children) {
         if(!child_node->is_dir) {
-            result[path + "/" + child_path] = { child_node->file_data.data(), child_node->file_data.size() };
+            result[path + "/" + child_path] = {
+                const_cast<uint8_t*>(child_node->file_data.data()),
+                child_node->file_data.size()
+            };
             continue;
         }
         for(const auto& [full_path, data] : flatten_node(path + "/" + child_path, child_node.get())) {
@@ -49,6 +62,103 @@ flatten_node(const std::string& path, Zipper::Node* node)
         }
     }
     return result;
+}
+
+static bool
+wildcard_match(std::string_view pattern, std::string_view text)
+{
+    size_t p = 0;
+    size_t t = 0;
+    size_t star_idx = std::string_view::npos;
+    size_t match_idx = 0;
+    while(t < text.size()) {
+        if(p < pattern.size() && pattern[p] == text[t]) {
+            ++p;
+            ++t;
+        } else if(p < pattern.size() && pattern[p] == '*') {
+            star_idx = p++;
+            match_idx = t;
+        } else if(star_idx != std::string_view::npos) {
+            p = star_idx + 1;
+            t = ++match_idx;
+        } else {
+            return false;
+        }
+    }
+    while(p < pattern.size() && pattern[p] == '*') {
+        ++p;
+    }
+    return p == pattern.size();
+}
+
+static std::string
+to_lower_ascii(std::string_view input)
+{
+    std::string result(input);
+    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return result;
+}
+
+static bool
+match_pattern_matches_host(std::string_view pattern, std::string_view origin_host)
+{
+    if(pattern == "<all_urls>" || pattern == "*") {
+        return true;
+    }
+    const size_t scheme_pos = pattern.find("://");
+    if(scheme_pos == std::string_view::npos) {
+        return false;
+    }
+    std::string_view rest = pattern.substr(scheme_pos + 3);
+    const size_t slash_pos = rest.find('/');
+    std::string_view host_pattern = (slash_pos == std::string_view::npos)
+        ? rest
+        : rest.substr(0, slash_pos);
+    const size_t port_pos = host_pattern.find(':');
+    if(port_pos != std::string_view::npos) {
+        host_pattern = host_pattern.substr(0, port_pos);
+    }
+    if(host_pattern.empty()) {
+        return false;
+    }
+    if(host_pattern == "*") {
+        return true;
+    }
+    if(origin_host.empty()) {
+        return false;
+    }
+
+    const std::string lower_pattern = to_lower_ascii(host_pattern);
+    const std::string lower_host = to_lower_ascii(origin_host);
+    if(lower_pattern.size() > 2 && lower_pattern.rfind("*.", 0) == 0) {
+        const std::string suffix = lower_pattern.substr(2);
+        if(lower_host == suffix) {
+            return true;
+        }
+        const std::string dot_suffix = "." + suffix;
+        return lower_host.size() > dot_suffix.size()
+            && lower_host.compare(lower_host.size() - dot_suffix.size(), dot_suffix.size(), dot_suffix) == 0;
+    }
+    return wildcard_match(lower_pattern, lower_host);
+}
+
+static bool
+resource_pattern_matches_path(std::string_view raw_pattern, std::string_view normalized_path)
+{
+    std::string_view rel_path = normalized_path;
+    while(!rel_path.empty() && rel_path.front() == '/') {
+        rel_path.remove_prefix(1);
+    }
+    std::string_view pattern = raw_pattern;
+    while(!pattern.empty() && pattern.front() == '/') {
+        pattern.remove_prefix(1);
+    }
+    if(pattern.empty()) {
+        return false;
+    }
+    return wildcard_match(pattern, rel_path);
 }
 
 static std::optional<std::string>
@@ -229,6 +339,15 @@ escape_html_attribute(const std::string& value)
 }
 
 std::shared_ptr<WebExtensionResources>
+WebExtensionResources::create_from_file(
+    const ExtensionSku& sku,
+    ExtensionType type,
+    const std::string& filename)
+{
+    return WebExtensionResourcesImpl::create(sku, type, filename);
+}
+
+std::shared_ptr<WebExtensionResources>
 WebExtensionResourcesImpl::create(const ExtensionSku& sku, const ExtensionType& type, const std::string& filename)
 {
     return std::make_shared<WebExtensionResourcesImpl>(sku, type, filename);
@@ -238,33 +357,53 @@ WebExtensionResourcesImpl::WebExtensionResourcesImpl(
     const ExtensionSku& sku, const ExtensionType& type, const std::string& filename
 ) : m_sku(sku)
 {
+    switch(type) {
+        case ExtensionType::chrome: m_scheme = "chrome-extension"; break;
+        case ExtensionType::firefox: m_scheme = "moz-extension"; break;
+        case ExtensionType::safari: m_scheme = "safari-web-extension"; break;
+        default: m_scheme = "unsupported-extension"; break;
+    }
+
     log_debug("WebExtensionResources> Loading sku {%s}", m_sku.value.c_str());
     std::shared_ptr<Zipper> zipper = Zipper::create();
     Error err = zipper->extract_to_memory(filename, &m_data_root);
     if(err) {
+        log_warning("WebExtensionResources> Failed to extract {%s} from %s: %s",
+            m_sku.value.c_str(), filename.c_str(), err.message().c_str());
         return;
     }
-    m_data = flatten_node("", &m_data_root);
+
+    const Zipper::Node* manifest_root = locate_manifest_root(m_data_root);
+    if(!manifest_root) {
+        manifest_root = &m_data_root;
+    }
+    m_data = flatten_node("", manifest_root);
     log_debug("WebExtensionResources> Loaded {%s} <- %s", m_sku.value.c_str(), filename.c_str());
+
     auto manifest_data = data_for_path("/manifest.json");
     if(manifest_data) {
-        std::string manifest_str((const char*)manifest_data->data, manifest_data->datalen);
-        //printf("%s\n", manifest_str.c_str());
+        std::string_view raw_manifest(
+            reinterpret_cast<const char*>(manifest_data->data),
+            manifest_data->datalen);
+        m_sanitized_manifest_json = strip_utf8_bom(raw_manifest);
+        m_data["/manifest.json"] = WebExtensionResourceData {
+            reinterpret_cast<uint8_t*>(m_sanitized_manifest_json.data()),
+            m_sanitized_manifest_json.size(),
+        };
+
         std::string error;
-        auto parsed = deserialize_json<Manifest>(manifest_str, &error);
+        auto parsed = deserialize_json<Manifest>(m_sanitized_manifest_json, &error);
         if(!parsed) {
-            log_debug("WebExtensionResources> Failed to parse manifest.json: %s", error.c_str());
+            log_warning("WebExtensionResources> Failed to parse manifest.json for {%s}: %s",
+                m_sku.value.c_str(), error.c_str());
             m_manifest = Manifest();
         } else {
             m_manifest = std::move(*parsed);
         }
     }
+
+    m_locale_messages = load_locale_messages(*manifest_root, m_manifest.default_locale);
     load_background_page();
-    switch(type) {
-        case ExtensionType::chrome: m_scheme = "chrome-extension"; break;
-        case ExtensionType::firefox: m_scheme = "moz-extension"; break;
-        default: m_scheme = "unsupported-extension"; break;
-    }
 }
 
 std::optional<WebExtensionResourceData>
@@ -279,6 +418,82 @@ WebExtensionResourcesImpl::data_for_path(const std::string& raw_path) const
         return std::nullopt;
     }
     return it->second;
+}
+
+bool
+WebExtensionResourcesImpl::is_web_accessible_resource(
+    const std::string& raw_path,
+    const std::string& origin_host) const
+{
+    std::optional<std::string> normalized = sanitize_path(raw_path);
+    if(!normalized || *normalized == "/" || *normalized == "/manifest.json") {
+        return false;
+    }
+    if(!m_manifest.web_accessible_resources || m_manifest.web_accessible_resources->is_null()) {
+        return false;
+    }
+    const auto* entries = std::get_if<rfl::Generic::Array>(&m_manifest.web_accessible_resources->variant());
+    if(!entries) {
+        return false;
+    }
+
+    for(const auto& entry : *entries) {
+        // MV2 format: array of string patterns
+        if(const auto* pattern = std::get_if<std::string>(&entry.variant())) {
+            if(resource_pattern_matches_path(*pattern, *normalized)) {
+                return true;
+            }
+            continue;
+        }
+        // MV3 format: array of { resources: [...], matches: [...] }
+        const auto* obj = std::get_if<rfl::Object<rfl::Generic>>(&entry.variant());
+        if(!obj) {
+            continue;
+        }
+        const auto resources_res = obj->get("resources");
+        if(!resources_res) {
+            continue;
+        }
+        const auto* resources_arr = std::get_if<rfl::Generic::Array>(&resources_res.value().variant());
+        if(!resources_arr) {
+            continue;
+        }
+        bool path_matched = false;
+        for(const auto& res : *resources_arr) {
+            if(const auto* res_pattern = std::get_if<std::string>(&res.variant())) {
+                if(resource_pattern_matches_path(*res_pattern, *normalized)) {
+                    path_matched = true;
+                    break;
+                }
+            }
+        }
+        if(!path_matched) {
+            continue;
+        }
+
+        const auto matches_res = obj->get("matches");
+        if(!matches_res) {
+            continue;
+        }
+        const auto* matches_arr = std::get_if<rfl::Generic::Array>(&matches_res.value().variant());
+        if(!matches_arr) {
+            continue;
+        }
+        for(const auto& match : *matches_arr) {
+            if(const auto* match_pattern = std::get_if<std::string>(&match.variant())) {
+                if(match_pattern_matches_host(*match_pattern, origin_host)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+std::string
+WebExtensionResourcesImpl::localize_string(const std::string& text) const
+{
+    return localize_manifest_string(text, m_locale_messages);
 }
 
 std::vector<std::string>

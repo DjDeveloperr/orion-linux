@@ -50,6 +50,9 @@ get_extension_source_label(GtkListItem* listitem)
             case orion::ExtensionType::firefox:
                 source_name = g_strdup("Firefox");
                 break;
+            case orion::ExtensionType::safari:
+                source_name = g_strdup("Safari");
+                break;
             case orion::ExtensionType::gresources:
                 source_name = g_strdup(_("Built-in"));
                 break;

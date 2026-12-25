@@ -29,7 +29,7 @@ std::optional<std::string>
 package_path_for_url(const std::string& url, const std::string& extension_id)
 {
     std::string path = url;
-    for(const char* scheme : {"moz-extension://", "chrome-extension://"}) {
+    for(const char* scheme : {"moz-extension://", "chrome-extension://", "safari-web-extension://"}) {
         if(starts_with(path, scheme)) {
             const std::string prefix = std::string(scheme) + extension_id + "/";
             if(!starts_with(path, prefix.c_str())) {

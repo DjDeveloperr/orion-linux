@@ -14,11 +14,17 @@ message ManifestSidePanel {
     string default_path;
 }
 
+message ManifestOptionsUi {
+    string page;
+    bool open_in_tab;
+}
+
 message ManifestBackground {
     string page;
     repeatable string scripts;
     string service_worker;
     string type;
+    bool persistent;
 }
 
 message ManifestContentScript {
@@ -41,9 +47,18 @@ message Manifest {
     any icons;
     ManifestBrowserAction action;
     ManifestBrowserAction browser_action;
+    ManifestBrowserAction page_action;
     ManifestSidebarAction sidebar_action;
     ManifestSidePanel side_panel;
+    ManifestOptionsUi options_ui;
+    string options_page;
     ManifestBackground background;
     repeatable string permissions;
+    repeatable string host_permissions;
+    repeatable string optional_permissions;
+    repeatable string optional_host_permissions;
+    any web_accessible_resources;
+    any browser_specific_settings;
+    any safari_web_extension;
     repeatable ManifestContentScript content_scripts;
 }

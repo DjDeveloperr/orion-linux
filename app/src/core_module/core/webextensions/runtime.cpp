@@ -8,6 +8,7 @@
 #include <common/src/memory.h>
 #include <core/webextensions/runtime.h>
 #include <core/webextensions/extension.h>
+#include <core/webextensions/package_inspector.h>
 #include <core/webextensions/repository.h>
 #include <core/webextensions/runtime_impl.h>
 #include <core/webextensions/web_view.h>
@@ -103,7 +104,8 @@ content_script_resource(const WebExtension& extension, const std::string& path)
             extension.extension_id().value.c_str(), path.c_str());
         return std::nullopt;
     }
-    return std::string(reinterpret_cast<const char*>(resource->data), resource->datalen);
+    return strip_utf8_bom(std::string_view(
+        reinterpret_cast<const char*>(resource->data), resource->datalen));
 }
 
 std::string
@@ -129,8 +131,10 @@ css_content_script_source(
 {
     return "(function(){const style=document.createElement(\"style\");"
         "style.textContent=" + rfl::json::write(source) + ";"
-        "const target=document.head||document.documentElement;"
-        "if(target)target.appendChild(style);})();\n//# sourceURL="
+        "const insert=()=>{const target=document.head||document.documentElement;"
+        "if(target){target.appendChild(style);return true;}return false;};"
+        "if(!insert()){document.addEventListener(\"DOMContentLoaded\",insert,{once:true});}"
+        "})();\n//# sourceURL="
         + content_script_source_uri(extension, path) + "\n";
 }
 
@@ -401,6 +405,7 @@ WebExtensionsRuntimeImpl::~WebExtensionsRuntimeImpl()
             m_extensions_change_id);
     }
     static_cast<ContextMenusV2Impl*>(this)->clear_all();
+    static_cast<ActionV2Impl*>(this)->clear_all();
 
     if(profile_world) {
         orion::log_verbose(
@@ -506,6 +511,7 @@ WebExtensionsRuntimeImpl::remove_extension(const ExtensionId& extension_id)
 {
     if(m_extensions.erase(extension_id)) {
         static_cast<ContextMenusV2Impl*>(this)->clear_extension(extension_id.value);
+        static_cast<ActionV2Impl*>(this)->clear_extension(extension_id.value);
         log_debug("WebExtensionsRuntime> Removed extension {%s}", extension_id.value.c_str());
         return true;
     }
@@ -604,6 +610,7 @@ WebExtensionsRuntimeImpl::reload_extension(const ExtensionId& extension_id)
     }
 
     static_cast<ContextMenusV2Impl*>(runtime)->clear_extension(extension_id.value);
+    static_cast<ActionV2Impl*>(runtime)->clear_extension(extension_id.value);
     const auto extension = co_await runtime->add_extension(reply.extensions.front());
     if (!extension) {
         co_return MAKE_ERROR(ErrorCode::invalid_state, "extension runtime was destroyed");
@@ -622,6 +629,7 @@ WebExtensionsRuntimeImpl::reload_extension(const ExtensionId& extension_id)
 void WebExtensionsRuntimeImpl::clear_extensions()
 {
     static_cast<ContextMenusV2Impl*>(this)->clear_all();
+    static_cast<ActionV2Impl*>(this)->clear_all();
     m_extensions.clear();
 }
 
@@ -683,7 +691,7 @@ WebExtensionsRuntimeImpl::script_source_for_extension(
     WebExtension* extension, v2::SecurityProfile security_profile)
 {
     std::vector<std::string> scripts;
-    scripts.reserve(ImplementsCount + 3);
+    scripts.reserve(ImplementsCount + 4);
     std::stringstream ss;
     ss << "(function(){" << std::endl;
     ss << "    window.__extern__ = {};" << std::endl;
@@ -695,7 +703,73 @@ WebExtensionsRuntimeImpl::script_source_for_extension(
         .security_profile = security_profile,
         .permissions = extension->permissions(),
     }));
+    scripts.push_back(R"compat(
+(function(){
+    window.chrome = window.chrome || {};
+    window.browser = window.browser || {};
+    if(window.chrome.action) {
+        window.chrome.browserAction = window.chrome.action;
+    }
+    if(window.browser.action) {
+        window.browser.browserAction = window.browser.action;
+    }
+    for(const key of Object.keys(window.chrome)) {
+        if(window.browser[key] === undefined) {
+            window.browser[key] = window.chrome[key];
+        }
+    }
+    for(const key of Object.keys(window.browser)) {
+        if(window.chrome[key] === undefined) {
+            window.chrome[key] = window.browser[key];
+        }
+    }
+})();
+)compat");
     return scripts;
+}
+
+void
+WebExtensionsRuntimeImpl::trigger_action_clicked(ExtensionId extension_id)
+{
+    dispatch_action_clicked(m_profile_world, std::move(extension_id));
+}
+
+detached_task
+WebExtensionsRuntimeImpl::dispatch_action_clicked(
+    std::weak_ptr<orion::bridge::ProfileWorld> profile_world,
+    ExtensionId extension_id)
+{
+    auto world = profile_world.lock();
+    if(!world || !world->runtime()) co_return;
+    auto* api = &world->core_api();
+    const ProfileId pid = world->runtime()->profile_id();
+    const bool incognito = world->runtime()->private_mode() == PrivateMode::yes;
+    world.reset();
+
+    rfl::Generic tab_obj = rfl::Generic(rfl::Generic::Object{});
+    const auto selected_reply = co_await async(
+        invoke(api, &CoreApi::get_selected_window_id), pid);
+    if(selected_reply.window_exists) {
+        const auto windows_reply = co_await async(
+            invoke(api, &CoreApi::get_windows),
+            std::vector<WindowId>{selected_reply.window_id});
+        if(!windows_reply.windows.empty() && windows_reply.windows.front().selected_tab_id.value != 0) {
+            const auto tabs_reply = co_await async(
+                invoke(api, &CoreApi::get_tabs),
+                std::vector<TabId>{windows_reply.windows.front().selected_tab_id});
+            if(!tabs_reply.tabs.empty()) {
+                tab_obj = TabsV2Impl::make_tab_object(tabs_reply.tabs.front(), true, incognito);
+            }
+        }
+    }
+
+    world = profile_world.lock();
+    auto* runtime = world
+        ? static_cast<WebExtensionsRuntimeImpl*>(world->runtime())
+        : nullptr;
+    if(!runtime) co_return;
+    static_cast<ActionV2Impl*>(runtime)->dispatch_clicked(extension_id.value, tab_obj);
+    co_return;
 }
 
 void

@@ -88,11 +88,13 @@ ProfilesDb::install_extension(InstallExtensionQuery query, ExtensionId* id, Exte
         query.file_path,
         query.name,
         query.description,
-        query.icon_ref
+        query.icon_ref,
+        query.version,
+        static_cast<int64_t>(query.has_options ? 1 : 0)
     };
 
     std::string sql = std::format(R"(
-        INSERT INTO extensions (profile_id, sku, type, file_path, name, description, icon_ref)
+        INSERT INTO extensions (profile_id, sku, type, file_path, name, description, icon_ref, version, has_options)
         VALUES ({})
         RETURNING id, profile_id, sku, file_path, name, description, icon_ref, is_enabled, last_updated_at,
             activate_shortcut, lock_shortcut, type, version, do_not_update, has_options;

@@ -118,6 +118,7 @@ Uri::known_scheme() const
         { "orion", Scheme::orion },
         { "chrome-extension", Scheme::chrome_extension },
         { "moz-extension", Scheme::moz_extension },
+        { "safari-web-extension", Scheme::safari_web_extension },
         { "unsupported-extension", Scheme::unsupported_extension },
         { "extension-proxy", Scheme::extension_proxy },
         { "gresource-font", Scheme::gresource_font },

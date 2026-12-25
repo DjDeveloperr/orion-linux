@@ -13,7 +13,7 @@ public:
     // For external, add them here (mailto, geo, sip, tel, sms, etc.) as needed.
     enum class Scheme {
         empty, http, https, ftp, mailto, file, orion,
-        chrome_extension, moz_extension, unsupported_extension,
+        chrome_extension, moz_extension, safari_web_extension, unsupported_extension,
         extension_proxy, unknown, gresource_font,
     };
     

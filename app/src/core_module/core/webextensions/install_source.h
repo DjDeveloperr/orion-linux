@@ -19,6 +19,7 @@ public:
 
     typedef std::function<void(orion::InstallExtensionReply)> InstallCompletionHandler;
     virtual void install(orion::ProfileId profile_id, InstallCompletionHandler completion_handler) = 0;
+    virtual std::string file_path() const = 0;
 
 private:
     static std::shared_ptr<WebExtensionInstallSource> create(orion::CoreApi* api, const ExtensionInfo& extension, const std::string& filepath);

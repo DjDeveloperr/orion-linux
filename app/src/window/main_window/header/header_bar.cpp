@@ -1064,9 +1064,18 @@ on_extension_button_clicked(GtkButton* button, ExtensionButton* extension_button
     
     if(self->extension_popover) {
         gtk_widget_unparent(GTK_WIDGET(self->extension_popover));
+        self->extension_popover = nullptr;
     }
     std::shared_ptr<WebExtension> extension = extension_button->extension.lock();
     if(!extension) {
+        return;
+    }
+    if(!extension->default_popup_uri()) {
+        GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
+        if(root && MAIN_IS_WINDOW(root)) {
+            WebExtensionsRuntime& runtime = main_window_get_current_extensions_runtime(MAIN_WINDOW(root));
+            runtime.trigger_action_clicked(extension->extension_id());
+        }
         return;
     }
     self->extension_popover = extension_popover_new(extension->extension_id());

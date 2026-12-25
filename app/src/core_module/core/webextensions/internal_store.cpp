@@ -104,8 +104,12 @@ WebExtensionsInternalStoreImpl::fetch_extension(
     std::string target_path = m_api->get_extension_fetch_path(extension);
     std::error_code ec;
     if(std::filesystem::exists(target_path, ec)) {
-        completion_handler(make_source(m_api, extension, target_path));
-        return;
+        const auto cached_size = std::filesystem::file_size(target_path, ec);
+        if(!ec && cached_size > 0) {
+            completion_handler(make_source(m_api, extension, target_path));
+            return;
+        }
+        std::filesystem::remove(target_path, ec);
     }
     std::string url = extension.installURL.value_or("");
 #ifndef NDEBUG
@@ -125,11 +129,21 @@ WebExtensionsInternalStoreImpl::fetch_extension(
     if(!downloader) {
         return;
     }
+    downloader->set_overwrite_existing(true);
     downloader->set_target_path(target_path);
     downloader->set_uri(url);
     downloader->set_finished_cb([this,guard=downloader,extension,target_path,url,completion_handler](orion::Error err) {
+        std::error_code remove_ec;
         if(err) {
-            orion::log_debug("Fetch failed %s -> %s", url.c_str(), target_path.c_str());
+            std::filesystem::remove(target_path, remove_ec);
+            orion::log_warning("Fetch failed %s -> %s: %s", url.c_str(), target_path.c_str(), err.message().c_str());
+            completion_handler(nullptr);
+            return;
+        }
+        const auto size = std::filesystem::file_size(target_path, remove_ec);
+        if(remove_ec || size == 0) {
+            std::filesystem::remove(target_path, remove_ec);
+            orion::log_warning("Fetch produced empty file %s -> %s", url.c_str(), target_path.c_str());
             completion_handler(nullptr);
             return;
         }
@@ -165,6 +179,9 @@ WebExtensionsInternalStoreImpl::get_extension_type(const ExtensionInfo& extensio
     }
     if(extension.webExtType.value() == "firefox") {
         return ExtensionType::firefox;
+    }
+    if(extension.webExtType.value() == "safari") {
+        return ExtensionType::safari;
     }
     return ExtensionType::not_set;
 }

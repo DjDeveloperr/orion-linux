@@ -24,6 +24,13 @@ public:
     virtual bool background_page_is_service_worker() const = 0;
 
     virtual std::optional<WebExtensionResourceData> data_for_path(const std::string& path) const = 0;
+    virtual bool is_web_accessible_resource(const std::string& path, const std::string& origin_host) const = 0;
+    virtual std::string localize_string(const std::string& text) const = 0;
+
+    static std::shared_ptr<WebExtensionResources> create_from_file(
+        const orion::ExtensionSku& sku,
+        orion::ExtensionType type,
+        const std::string& filename);
 };
 
 class WebExtensionsRepository {
