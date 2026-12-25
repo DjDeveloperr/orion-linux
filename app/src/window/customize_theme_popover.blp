@@ -2,137 +2,309 @@ using Gtk 4.0;
 using Adw 1;
 
 template $CustomizeThemePopover: Adw.Dialog {
-  name:"customize-theme-popover";
-  halign:fill;
-  hexpand:true;
+  name: "customize-theme-popover";
   title: _("Customize Theme");
+  content-width: 440;
+  content-height: 520;
 
   Adw.ToolbarView {
     [top]
     Adw.HeaderBar {}
 
-    Box {
-      margin-start:14;
-      margin-end:14;
-      margin-top:14;
-      margin-bottom:14;
-      orientation:vertical;
-      spacing:5;
-      Label {
-        label:_("Tint compact and vertical tabs title bar and side bar");
-        wrap:true;
-        max-width-chars:28;
-        width-chars:28;
-      }
+    ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
 
-      FlowBox {
-        halign:center;
-        hexpand:false;
-        max-children-per-line:8;
-        min-children-per-line:8;
-        selection-mode:none;
-        CheckButton blue_button {
-          styles [
-            "blue"
-          ]
+      Box {
+        orientation: vertical;
+        spacing: 18;
+        margin-start: 20;
+        margin-end: 20;
+        margin-top: 16;
+        margin-bottom: 20;
+
+        // Monochrome Themes section
+        Box {
+          orientation: vertical;
+          spacing: 8;
+
+          Label {
+            label: _("Monochrome Themes");
+            halign: start;
+            styles ["heading"]
+          }
+
+          Label {
+            label: _("Pure neutral grayscale with zero color tint across toolbars, tabs, sidebar, dialogs, and Start Page.");
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            styles ["dim-label", "caption"]
+          }
+
+          Grid {
+            row-spacing: 10;
+            column-spacing: 10;
+            row-homogeneous: true;
+            column-homogeneous: true;
+
+            ToggleButton mono_black_button {
+              layout { row: 0; column: 0; }
+              styles ["theme-preset-card"]
+              toggled => $on_theme_preset_toggled();
+              child: Box {
+                orientation: vertical;
+                spacing: 8;
+                Box {
+                  orientation: horizontal;
+                  spacing: 4;
+                  styles ["theme-swatch-strip"]
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-black-1"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-black-2"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-black-3"] }
+                  Box { width-request: 14; styles ["theme-swatch", "swatch-mono-black-accent"] }
+                }
+                Box {
+                  orientation: vertical;
+                  spacing: 2;
+                  Label { label: _("Monochrome Black"); halign: start; styles ["theme-preset-title"] }
+                  Label { label: _("OLED · #000000"); halign: start; styles ["caption", "dim-label"] }
+                }
+              };
+            }
+
+            ToggleButton mono_graphite_button {
+              layout { row: 0; column: 1; }
+              group: mono_black_button;
+              styles ["theme-preset-card"]
+              toggled => $on_theme_preset_toggled();
+              child: Box {
+                orientation: vertical;
+                spacing: 8;
+                Box {
+                  orientation: horizontal;
+                  spacing: 4;
+                  styles ["theme-swatch-strip"]
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-graphite-1"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-graphite-2"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-graphite-3"] }
+                  Box { width-request: 14; styles ["theme-swatch", "swatch-mono-graphite-accent"] }
+                }
+                Box {
+                  orientation: vertical;
+                  spacing: 2;
+                  Label { label: _("Monochrome Graphite"); halign: start; styles ["theme-preset-title"] }
+                  Label { label: _("Dark Gray · #111111"); halign: start; styles ["caption", "dim-label"] }
+                }
+              };
+            }
+
+            ToggleButton mono_ash_button {
+              layout { row: 1; column: 0; }
+              group: mono_black_button;
+              styles ["theme-preset-card"]
+              toggled => $on_theme_preset_toggled();
+              child: Box {
+                orientation: vertical;
+                spacing: 8;
+                Box {
+                  orientation: horizontal;
+                  spacing: 4;
+                  styles ["theme-swatch-strip"]
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-ash-1"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-ash-2"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-ash-3"] }
+                  Box { width-request: 14; styles ["theme-swatch", "swatch-mono-ash-accent"] }
+                }
+                Box {
+                  orientation: vertical;
+                  spacing: 2;
+                  Label { label: _("Monochrome Ash"); halign: start; styles ["theme-preset-title"] }
+                  Label { label: _("Mid Gray · #1e1e1e"); halign: start; styles ["caption", "dim-label"] }
+                }
+              };
+            }
+
+            ToggleButton mono_light_button {
+              layout { row: 1; column: 1; }
+              group: mono_black_button;
+              styles ["theme-preset-card"]
+              toggled => $on_theme_preset_toggled();
+              child: Box {
+                orientation: vertical;
+                spacing: 8;
+                Box {
+                  orientation: horizontal;
+                  spacing: 4;
+                  styles ["theme-swatch-strip"]
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-light-1"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-light-2"] }
+                  Box { hexpand: true; styles ["theme-swatch", "swatch-mono-light-3"] }
+                  Box { width-request: 14; styles ["theme-swatch", "swatch-mono-light-accent"] }
+                }
+                Box {
+                  orientation: vertical;
+                  spacing: 2;
+                  Label { label: _("Monochrome Light"); halign: start; styles ["theme-preset-title"] }
+                  Label { label: _("Neutral Paper · #fafafa"); halign: start; styles ["caption", "dim-label"] }
+                }
+              };
+            }
+          }
         }
-        CheckButton purple_button {
-          styles [
-            "purple"
-          ]
-          group:blue_button;
+
+        Separator { orientation: horizontal; }
+
+        // Standard Themes section
+        Box {
+          orientation: vertical;
+          spacing: 8;
+
+          Label {
+            label: _("Standard Themes");
+            halign: start;
+            styles ["heading"]
+          }
+
+          Box {
+            orientation: horizontal;
+            homogeneous: true;
+            styles ["linked"]
+
+            ToggleButton system_theme_button {
+              label: _("System");
+              group: mono_black_button;
+              toggled => $on_theme_preset_toggled();
+            }
+
+            ToggleButton light_theme_button {
+              label: _("Light");
+              group: mono_black_button;
+              toggled => $on_theme_preset_toggled();
+            }
+
+            ToggleButton dark_theme_button {
+              label: _("Dark");
+              group: mono_black_button;
+              toggled => $on_theme_preset_toggled();
+            }
+          }
         }
-        CheckButton pink_button {
-          styles [
-            "pink"
-          ]
-          group:blue_button;
-        }
-        CheckButton red_button {
-          styles [
-            "red"
-          ]
-          group:blue_button;
-        }
-        CheckButton orange_button {
-          styles [
-            "orange"
-          ]
-          group:blue_button;
-        }
-        CheckButton yellow_button {
-          styles [
-            "yellow"
-          ]
-          group:blue_button;
-        }
-        CheckButton green_button {
-          styles [
-            "green"
-          ]
-          group:blue_button;
-        }
-        CheckButton gray_button {
-          styles [
-            "gray"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_blue_button {
-          styles [
-            "light-blue"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_purple_button {
-          styles [
-            "light-purple"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_pink_button {
-          styles [
-            "light-pink"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_red_button {
-          styles [
-            "light-red"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_orange_button {
-          styles [
-            "light-orange"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_yellow_button {
-          styles [
-            "light-yellow"
-          ]
-          group:blue_button;
-        }
-        CheckButton light_green_button {
-          styles [
-            "light-green"
-          ]
-          group:blue_button;
-        }
-        CheckButton custom_color_button {
-          styles [
-            "custom-color"
-          ]
-          group:blue_button;
-          toggled => $on_custom_color_button_toggled();
-          activate => $on_custom_color_button_activate();
-        }
-        CheckButton no_color_button{
-          styles [
-            "no-color"
-          ]
-          group:blue_button;
+
+        Separator { orientation: horizontal; }
+
+        // Standard chrome tint swatches
+        Box tint_section {
+          orientation: vertical;
+          spacing: 8;
+
+          Label {
+            label: _("Window & Sidebar Tint");
+            halign: start;
+            styles ["heading"]
+          }
+
+          Label tint_hint_label {
+            label: _("Tint compact and vertical tabs title bar and sidebar (applies to Standard themes).");
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            styles ["dim-label", "caption"]
+          }
+
+          FlowBox {
+            halign: center;
+            hexpand: false;
+            max-children-per-line: 9;
+            min-children-per-line: 9;
+            selection-mode: none;
+
+            CheckButton blue_button {
+              styles ["blue"]
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton purple_button {
+              styles ["purple"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton pink_button {
+              styles ["pink"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton red_button {
+              styles ["red"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton orange_button {
+              styles ["orange"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton yellow_button {
+              styles ["yellow"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton green_button {
+              styles ["green"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton gray_button {
+              styles ["gray"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_blue_button {
+              styles ["light-blue"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_purple_button {
+              styles ["light-purple"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_pink_button {
+              styles ["light-pink"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_red_button {
+              styles ["light-red"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_orange_button {
+              styles ["light-orange"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_yellow_button {
+              styles ["light-yellow"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton light_green_button {
+              styles ["light-green"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+            CheckButton custom_color_button {
+              styles ["custom-color"]
+              group: blue_button;
+              toggled => $on_custom_color_button_toggled();
+              activate => $on_custom_color_button_activate();
+            }
+            CheckButton no_color_button {
+              styles ["no-color"]
+              group: blue_button;
+              toggled => $on_tint_button_toggled();
+            }
+          }
         }
       }
     }

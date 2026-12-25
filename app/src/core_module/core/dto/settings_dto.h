@@ -239,10 +239,14 @@ enum class OpenExternalLinksIn {
 };
 
 enum class Theme {
-    not_set = 0,
-    system  = 1,
-    light   = 2,
-    dark    = 3,
+    not_set             = 0,
+    system              = 1,
+    light               = 2,
+    dark                = 3,
+    monochrome_black    = 4,
+    monochrome_graphite = 5,
+    monochrome_ash      = 6,
+    monochrome_light    = 7,
 };
 
 enum class BookmarksBarStyle {
@@ -639,6 +643,34 @@ enum class ToolbarItemStyle {
     not_set       = 0,
     icon_and_text = 1,
     icon_only     = 2,
+};
+
+enum class StartPageBackgroundStyle {
+    not_set         = 0,
+    solid           = 1,
+    subtle_grid     = 2,
+    subtle_noise    = 3,
+    subtle_gradient = 4,
+    custom_image    = 5,
+};
+
+enum class StartPageSpacing {
+    not_set     = 0,
+    compact     = 1,
+    comfortable = 2,
+};
+
+enum class StartPageTileSize {
+    not_set = 0,
+    small   = 1,
+    medium  = 2,
+    large   = 3,
+};
+
+enum class StartPageAlignment {
+    not_set  = 0,
+    centered = 1,
+    top      = 2,
 };
 
 } // namespace orion::settings

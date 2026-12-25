@@ -87,6 +87,8 @@ typedef struct _OrionWebviewTabContent OrionWebviewTabContent;
 OrionWebviewTabContent* orion_app_get_shared_tab(OrionApp* app, orion::TabId tab_id);
 void orion_app_add_shared_pinned_tab(OrionApp* app, OrionWebviewTabContent* content);
 void orion_app_update_theme(OrionApp* app, orion::ProfileId profile_id);
+orion::settings::Theme orion_app_get_current_theme(OrionApp* app);
+void orion_app_apply_theme_classes_to_window(OrionApp* app, GtkWidget* window);
 
 
 std::variant<std::monostate, std::shared_ptr<orion::Downloader>, orion::gtk::WeakRefWrapper> orion_app_get_downloader_for_id(
