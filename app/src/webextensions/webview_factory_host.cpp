@@ -536,6 +536,7 @@ WebExtensionWebViewFactoryImpl::sync_web_context()
             "memory-pressure-settings", web_memory_pressure.get(),
             NULL
         )));
+        webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_WEB_BROWSER);
         // Note: WebKitGTK rejects /dev/* and /sys/* in webkit_web_context_add_path_to_sandbox()
         // with g_critical; BubblewrapLauncher manages V4L2/DRM device bindings internally.
         register_schemes();
@@ -695,10 +696,14 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
         //NOTE: specific known good user agent that avoids issues with cloudflare turnstile (https://www.scholarshipscanada.com/News/9/1415/Scholar-News) and also claude.ai
         //at time of writing, the "Ubuntu" substring seems to be freely replaceable while still passing these checks
         "user-agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
-        // Keep GPU compositing and media/WebGL capabilities explicitly enabled across all platforms.
+        // Keep GPU compositing, 2D canvas, bfcache, DNS prefetch, and media/WebGL/WebRTC explicitly enabled.
         "hardware-acceleration-policy", WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
+        "enable-2d-canvas-acceleration", TRUE,
+        "enable-dns-prefetching", TRUE,
+        "enable-page-cache", TRUE,
         "enable-smooth-scrolling", TRUE,
         "enable-webgl", TRUE,
+        "enable-webrtc", TRUE,
         "enable-mediasource", TRUE,
         "enable-webaudio", TRUE,
         "enable-media-capabilities", TRUE,
@@ -717,6 +722,9 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
     if (WebKitFeatureList* features = webkit_settings_get_all_features()) {
         if (WebKitFeature* near60 = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPS")) {
             webkit_settings_set_feature_enabled(settings, near60, FALSE);
+        }
+        if (WebKitFeature* webgl_workers = webkit_feature_list_find(features, "AllowWebGLInWorkers")) {
+            webkit_settings_set_feature_enabled(settings, webgl_workers, TRUE);
         }
         webkit_feature_list_unref(features);
     }

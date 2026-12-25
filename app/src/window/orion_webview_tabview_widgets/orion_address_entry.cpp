@@ -1180,7 +1180,7 @@ orion_address_entry_popdown(OrionAddressEntry* self)
 }
 
 static void
-navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri)
+navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri, bool open_in_new_tab = false)
 {
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
     if (!root || !ORION_IS_WINDOW(root)) return;
@@ -1195,14 +1195,46 @@ navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri)
 
     orion::Uri uri = orion::Uri::parse_user_input(raw_uri.c_str());
     if (!uri.uri().empty()) {
-        set_entry_text_silently(self, clean_display_url(uri.uri()));
-        g_object_set(win, "uri", uri.uri().c_str(), NULL);
+        if (open_in_new_tab) {
+            if (OrionWebviewTabView* tab_view = orion_window_get_tab_view(win)) {
+                OrionWebviewTabViewNewTabOptions opts{};
+                opts.autoselect = true;
+                opts.ignore_when_opening_setting = true;
+                orion_webview_tab_view_new_tab_with_uri(tab_view, uri.uri().c_str(), opts);
+            } else {
+                g_object_set(win, "uri", uri.uri().c_str(), NULL);
+            }
+        } else {
+            set_entry_text_silently(self, clean_display_url(uri.uri()));
+            g_object_set(win, "uri", uri.uri().c_str(), NULL);
+        }
     }
     focus_active_webpage(win);
 }
 
+static std::string
+build_ctrl_enter_url(const std::string& raw_input)
+{
+    std::string trimmed = trim_whitespace(raw_input);
+    if (trimmed.empty()) return {};
+    if (trimmed.find("://") != std::string::npos) {
+        return trimmed;
+    }
+    // Strip any whitespace-separated tokens beyond the first if single-word host
+    if (trimmed.find_first_of(" \t\r\n") != std::string::npos) {
+        return {};
+    }
+    bool has_dot = trimmed.find('.') != std::string::npos;
+    bool has_slash = trimmed.find('/') != std::string::npos;
+    bool has_colon = trimmed.find(':') != std::string::npos;
+    if (has_dot || has_slash || has_colon) {
+        return "https://" + trimmed;
+    }
+    return "https://www." + trimmed + ".com/";
+}
+
 static void
-execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_query)
+execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_query, bool open_in_new_tab = false)
 {
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
     if (!root || !ORION_IS_WINDOW(root)) return;
@@ -1219,7 +1251,7 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
     orion::gtk::WeakRefWrapper win_weak(win);
 
     global_core_api->get_setting(profile_id, orion::settings::search::search_engine,
-        [search_query, win_weak, profile_id](orion::GetSettingReply<orion::settings::SearchEngine> reply) {
+        [search_query, win_weak, profile_id, open_in_new_tab](orion::GetSettingReply<orion::settings::SearchEngine> reply) {
             VERIFY_LOG(reply.err);
 
             orion::settings::SearchEngine default_engine = reply.value;
@@ -1230,12 +1262,25 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
             };
 
             global_core_api->match_search_engines(query,
-                [default_engine, win_weak, search_query](orion::MatchSearchEnginesReply match_reply) {
+                [default_engine, win_weak, search_query, open_in_new_tab](orion::MatchSearchEnginesReply match_reply) {
                     VERIFY_LOG(match_reply.err);
 
                     auto win_strong = win_weak.lock();
                     if (!win_strong) return;
                     OrionWindow* w = ORION_WINDOW(win_strong.get());
+
+                    auto open_uri = [w, open_in_new_tab](const orion::Uri& uri) {
+                        if (open_in_new_tab) {
+                            if (OrionWebviewTabView* tab_view = orion_window_get_tab_view(w)) {
+                                OrionWebviewTabViewNewTabOptions opts{};
+                                opts.autoselect = true;
+                                opts.ignore_when_opening_setting = true;
+                                orion_webview_tab_view_new_tab_with_uri(tab_view, uri.uri().c_str(), opts);
+                                return;
+                            }
+                        }
+                        g_object_set(w, "uri", uri.uri().c_str(), NULL);
+                    };
 
                     if (match_reply.matches.empty()) {
                         if (default_engine == orion::settings::SearchEngine::none) {
@@ -1248,11 +1293,11 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
                         VERIFY_LOG(orion::get_search_engine_info(default_engine, &info));
 
                         orion::Uri uri = orion::get_search_uri(info.search_uri_template, search_query);
-                        g_object_set(w, "uri", uri.uri().c_str(), NULL);
+                        open_uri(uri);
                     } else {
                         const orion::SearchEngineMatch& match = match_reply.matches[0];
                         orion::Uri uri = orion::get_search_uri(match.search_url_template, match.search_query);
-                        g_object_set(w, "uri", uri.uri().c_str(), NULL);
+                        open_uri(uri);
                     }
                 });
         });
@@ -1261,17 +1306,17 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
 }
 
 static void
-execute_omnibox_item(OrionAddressEntry* self, const OmniboxSuggestion& item)
+execute_omnibox_item(OrionAddressEntry* self, const OmniboxSuggestion& item, bool open_in_new_tab = false)
 {
     switch (item.kind) {
         case OmniboxItemKind::ActionNavigate:
         case OmniboxItemKind::Bookmark:
         case OmniboxItemKind::History:
-            navigate_to_uri_and_unfocus(self, item.url);
+            navigate_to_uri_and_unfocus(self, item.url, open_in_new_tab);
             break;
         case OmniboxItemKind::ActionSearch:
         case OmniboxItemKind::SearchSuggestion:
-            execute_search_and_unfocus(self, item.query);
+            execute_search_and_unfocus(self, item.query, open_in_new_tab);
             break;
     }
 }
@@ -1994,14 +2039,54 @@ on_key_pressed(
         return GDK_EVENT_STOP;
     }
 
-    if (popover_open && !ctrl && !alt &&
-        (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)) {
-        GtkListBoxRow* selected = gtk_list_box_get_selected_row(self->omnibox_list);
-        int idx = selected ? gtk_list_box_row_get_index(selected) : 0;
-        if (idx >= 0 && static_cast<size_t>(idx) < self->state->presented_items.size()) {
-            OmniboxSuggestion chosen = self->state->presented_items[static_cast<size_t>(idx)];
-            execute_omnibox_item(self, chosen);
-            return GDK_EVENT_STOP;
+    if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter) {
+        // Chrome Ctrl+Enter: wrap bare word in https://www.<word>.com/ (combine with Alt for new tab)
+        if (ctrl) {
+            std::string raw_text = self->state->has_inline_completion && !self->state->raw_typed_text.empty()
+                ? self->state->raw_typed_text
+                : std::string(gtk_editable_get_text(GTK_EDITABLE(self)) ? gtk_editable_get_text(GTK_EDITABLE(self)) : "");
+            std::string ctrl_url = build_ctrl_enter_url(raw_text);
+            if (!ctrl_url.empty()) {
+                navigate_to_uri_and_unfocus(self, ctrl_url, alt);
+                return GDK_EVENT_STOP;
+            }
+        }
+
+        // Chrome Alt+Enter: open selected omnibox item or current entry in a new active tab
+        if (alt) {
+            if (popover_open) {
+                GtkListBoxRow* selected = gtk_list_box_get_selected_row(self->omnibox_list);
+                int idx = selected ? gtk_list_box_row_get_index(selected) : 0;
+                if (idx >= 0 && static_cast<size_t>(idx) < self->state->presented_items.size()) {
+                    OmniboxSuggestion chosen = self->state->presented_items[static_cast<size_t>(idx)];
+                    execute_omnibox_item(self, chosen, true);
+                    return GDK_EVENT_STOP;
+                }
+            }
+            if (self->state->has_inline_completion && !self->state->inline_completed_url.empty()) {
+                navigate_to_uri_and_unfocus(self, self->state->inline_completed_url, true);
+                return GDK_EVENT_STOP;
+            }
+            const gchar* raw = gtk_editable_get_text(GTK_EDITABLE(self));
+            std::string user_input = trim_whitespace(raw ? raw : "");
+            if (!user_input.empty()) {
+                if (orion::is_probably_url(user_input)) {
+                    navigate_to_uri_and_unfocus(self, user_input, true);
+                } else {
+                    execute_search_and_unfocus(self, user_input, true);
+                }
+                return GDK_EVENT_STOP;
+            }
+        }
+
+        if (popover_open && !ctrl && !alt) {
+            GtkListBoxRow* selected = gtk_list_box_get_selected_row(self->omnibox_list);
+            int idx = selected ? gtk_list_box_row_get_index(selected) : 0;
+            if (idx >= 0 && static_cast<size_t>(idx) < self->state->presented_items.size()) {
+                OmniboxSuggestion chosen = self->state->presented_items[static_cast<size_t>(idx)];
+                execute_omnibox_item(self, chosen, false);
+                return GDK_EVENT_STOP;
+            }
         }
     }
 
