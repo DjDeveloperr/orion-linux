@@ -34,6 +34,7 @@
 #include "window/main_window/main_window.h"
 #include "window/main_window/js_sidebar/js_sidebar.h"
 #include "window/main_window/header/bookmarks_bar.h"
+#include "window/orion_webview_tabview_widgets/orion_address_entry.h"
 
 #include "window/about_dialog.h"
 #include "window/reset_orion_dialog.h"
@@ -7688,7 +7689,11 @@ select_address_entry(GSimpleAction* self, GVariant* parameter, gpointer user_dat
     GtkEntry* address_entry = header_bar_get_address_entry(header_bar);
     if(address_entry)
     {
-        gtk_widget_grab_focus(GTK_WIDGET(address_entry));
+        if (ORION_IS_ADDRESS_ENTRY(address_entry)) {
+            orion_address_entry_focus_and_select(ORION_ADDRESS_ENTRY(address_entry));
+        } else {
+            gtk_widget_grab_focus(GTK_WIDGET(address_entry));
+        }
     }
 }
 

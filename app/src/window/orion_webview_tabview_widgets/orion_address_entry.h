@@ -22,4 +22,5 @@ typedef struct _OrionAddressEntryClass        OrionAddressEntryClass;
 
 G_END_DECLS
 
-OrionAddressEntry* orion_address_entry_new(gboolean editable);
+OrionAddressEntry* orion_address_entry_new(void);
+void orion_address_entry_focus_and_select(OrionAddressEntry* self);

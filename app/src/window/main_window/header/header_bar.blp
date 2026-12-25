@@ -217,7 +217,7 @@ template $HeaderBar : Box {
                 hexpand: true;
                 halign: fill;
                 name: "address-entry";
-                text: "https://kagi.com/";
+                text: "";
                 placeholder-text: _("Search or enter website name");
                 input-purpose:url;
                 xalign: 0;
@@ -284,6 +284,7 @@ template $HeaderBar : Box {
                   }
 
                   Button reader_mode_button {
+                    visible: false;
                     styles ["hidden-button", "opaque-background"]
                     tooltip-text: _("Show Reader Mode");
                     icon-name: "ph-book-symbolic";

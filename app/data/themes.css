@@ -1930,6 +1930,53 @@ dimming {
   color: var(--orion-text-secondary);
 }
 
+/* Chrome-style pitch-black omnibox autocomplete dropdown */
+popover.orion-omnibox-popover > contents {
+  padding: 6px;
+  margin-top: 4px;
+  border-radius: 12px;
+  background-color: #0b0b0b;
+  border: 1px solid #242424;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78), 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+list.orion-omnibox-list {
+  background: transparent;
+}
+
+list.orion-omnibox-list > row.orion-omnibox-row {
+  border-radius: 8px;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0;
+  margin: 1px 0;
+  transition: background-color 80ms ease-out;
+}
+
+list.orion-omnibox-list > row.orion-omnibox-row:hover {
+  background-color: #161616;
+}
+
+list.orion-omnibox-list > row.orion-omnibox-row:selected {
+  background-color: #1f1f1f;
+}
+
+.orion-omnibox-icon {
+  color: #888888;
+}
+
+.orion-omnibox-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #f4f4f4;
+}
+
+.orion-omnibox-url {
+  font-size: 11.5px;
+  color: #848484;
+}
+
 /* Address pill in the sidebar */
 #main-window .orion-address-host #address-entry {
   min-width: 0;

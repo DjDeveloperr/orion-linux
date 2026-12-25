@@ -17,7 +17,7 @@ SETTING_REALM(settings::general);
 SETTING_VALUE(settings::general, app_opens_with, AppOpensWith, AppOpensWith::all_non_private_windows_from_last_session);
 SETTING_VALUE(settings::general, new_windows_open_with, NewWindowsOpenWith, NewWindowsOpenWith::start_page);
 SETTING_VALUE(settings::general, new_tabs_open_with, NewTabsOpenWith, NewTabsOpenWith::start_page);
-SETTING_VALUE(settings::general, homepage, std::string, "https://kagi.com/");
+SETTING_VALUE(settings::general, homepage, std::string, "orion://newtab/");
 SETTING_VALUE(settings::general, file_download_location, FileDownloadLocation, FileDownloadLocation::ask_for_each_download);
 SETTING_VALUE(settings::general, file_download_custom_path, std::string, "");
 SETTING_VALUE(settings::general, remove_download_items_mode, RemoveDownloadItemsMode, RemoveDownloadItemsMode::manually);

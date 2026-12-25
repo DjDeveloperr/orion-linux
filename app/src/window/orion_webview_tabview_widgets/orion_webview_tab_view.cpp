@@ -36,6 +36,7 @@ namespace {
         orion::Uri uri;
         orion::gtk::WeakRefWrapper prev_selected_page_child_weak = orion::gtk::WeakRefWrapper(NULL);
         orion::TabId id_to_select = orion::TabId(0);
+        orion::TabId id_to_focus_address = orion::TabId(0);
     };
 }
 
@@ -1307,14 +1308,15 @@ orion_webview_tab_view_new_tab_with_uri(
         VERIFY_LOG(reply.err);
 
         if (focus_address_entry) {
-            // We must wait some time before trying to focus and select the entry.
-            // Too short delay will cuase the selection not to work correctly.
-            global_core_api->async_after(std::chrono::milliseconds(50), [win_weak]{        
+            if (auto view_strong = view_weak.lock()) {
+                ORION_WEBVIEW_TAB_VIEW(view_strong.get())->cpp_data.id_to_focus_address = reply.id;
+            }
+            // Fallback focus trigger in case the tab was already attached before the callback ran.
+            global_core_api->async_after(std::chrono::milliseconds(60), [win_weak] {
                 auto win_strong = win_weak.lock();
                 if (!win_strong) return;
-                MainWindow* win = MAIN_WINDOW(win_strong.get());
-
-                g_action_group_activate_action(G_ACTION_GROUP(win), "select-address-entry", NULL);
+                MainWindow* w = MAIN_WINDOW(win_strong.get());
+                g_action_group_activate_action(G_ACTION_GROUP(w), "select-address-entry", NULL);
             });
         }
         if(autoselect)
@@ -1403,7 +1405,7 @@ orion_webview_tab_view_new_tab(OrionWebviewTabView* view)
                                 }
                             }
                             orion_webview_tab_view_new_tab_with_uri(tv, target.c_str(), {
-                                .focus_address_entry = (target == "orion://newtab/"),
+                                .focus_address_entry = true,
                                 .autoselect = true,
                                 .ignore_when_opening_setting = true,
                             });
@@ -1630,14 +1632,26 @@ orion_webview_tab_view_handle_tab_change(OrionWebviewTabView* view, const orion:
             if(std::find(window_ids.begin(), window_ids.end(), tab_created.window_id) != window_ids.end())
             {
                 bool to_be_force_selected = tab_created.id == view->cpp_data.id_to_select;
+                bool to_focus_address = (tab_created.id == view->cpp_data.id_to_focus_address) ||
+                                        (to_be_force_selected && (tab_created.uri.empty() || tab_created.uri == "orion://newtab/"));
                 bool set_selected = to_be_force_selected;
-                // if (tab_created.uri == "orion://newtab/") {
-                //     set_selected = true;
-                // }
                 orion_webview_tab_view_load_tab_from_dto(view, tab_created, set_selected);
                 if(to_be_force_selected)
                 {
                     view->cpp_data.id_to_select = orion::TabId(0);
+                }
+                if (to_focus_address)
+                {
+                    view->cpp_data.id_to_focus_address = orion::TabId(0);
+                    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+                    if (root && MAIN_IS_WINDOW(root)) {
+                        MainWindow* main_win = MAIN_WINDOW(root);
+                        g_idle_add_once([](gpointer data) {
+                            MainWindow* w = MAIN_WINDOW(data);
+                            g_action_group_activate_action(G_ACTION_GROUP(w), "select-address-entry", NULL);
+                            g_object_unref(w);
+                        }, g_object_ref(main_win));
+                    }
                 }
             }
         }
