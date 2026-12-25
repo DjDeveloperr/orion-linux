@@ -1852,6 +1852,51 @@ template $SettingsDialog: Adw.Dialog {
                   clicked => $on_manage_passwords_clicked();
                 }
               }
+
+              Adw.PreferencesGroup icloud_keychain_group {
+                layout {
+                  row:5;
+                  column:0;
+                  column-span:2;
+                }
+                margin-top:24;
+                margin-bottom:24;
+                title:_("iCloud Keychain");
+                description:_("Read-only sync via local iCloud Keychain daemon");
+
+                Adw.ActionRow icloud_status_row {
+                  title:_("Connection");
+                  subtitle:_("Checking status…");
+                  subtitle-lines:2;
+
+                  [suffix]
+                  Button icloud_sync_now_button {
+                    label:_("Sync Now");
+                    valign:center;
+                    sensitive:false;
+                    clicked => $on_icloud_sync_now_clicked();
+                  }
+                }
+
+                Adw.SwitchRow icloud_require_auth_row {
+                  title:_("Require Authentication");
+                  subtitle:_("Verify your identity before autofilling or viewing iCloud passwords");
+                  sensitive:false;
+                }
+
+                Adw.ActionRow icloud_account_row {
+                  title:_("Apple Account");
+                  subtitle:_("Not connected");
+
+                  [suffix]
+                  Button icloud_manage_account_button {
+                    label:_("Sign In…");
+                    valign:center;
+                    sensitive:false;
+                    clicked => $on_icloud_manage_account_clicked();
+                  }
+                }
+              }
             }
           }
         };

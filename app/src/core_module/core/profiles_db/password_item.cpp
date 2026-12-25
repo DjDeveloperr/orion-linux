@@ -35,7 +35,7 @@ ProfilesDb::fill_verification_code(PasswordItemDto* item)
     RAISE_CHECK(item);
 
     if (item->verification_key.empty()) {
-        item->verification_code = "";
+        // Preserve pre-computed live verification_code supplied by an external keychain daemon.
         SUCCEED();
     }
 
@@ -130,7 +130,12 @@ ProfilesDb::get_password_item_ids(GetPasswordItemIdsQuery query, std::vector<Pas
     }
 
     std::vector<PasswordItemDto> items;
-    VERIFY(m_password_storage->get_password_items(m_app_id.c_str(), &items));
+    if (!query.authority.empty()) {
+        VERIFY(m_password_storage->get_password_items_by_authority(
+            m_app_id.c_str(), query.authority, &items));
+    } else {
+        VERIFY(m_password_storage->get_password_items(m_app_id.c_str(), &items));
+    }
 
     // sort by: profile_id ASC, id ASC
     std::sort(items.begin(), items.end(), [](const PasswordItemDto& a, const PasswordItemDto& b) {
@@ -214,7 +219,7 @@ ProfilesDb::get_password_items(const std::vector<PasswordItemId>& ids, std::vect
     RAISE_CHECK(items);
 
     std::vector<PasswordItemDto> all_items;
-    VERIFY(m_password_storage->get_password_items(m_app_id.c_str(), &all_items));
+    VERIFY(m_password_storage->get_password_items_by_ids(m_app_id.c_str(), ids, &all_items));
 
     std::set<PasswordItemId> id_set(ids.begin(), ids.end());
 
@@ -278,6 +283,9 @@ ProfilesDb::update_password_item(UpdatePasswordItemQuery query, PasswordItemsCha
 
     if (query.update_verification_key) {
         item.verification_key = query.verification_key;
+        if (item.verification_key.empty()) {
+            item.verification_code.clear();
+        }
     }
 
     if (query.update_verification_code) {
