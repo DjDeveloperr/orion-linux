@@ -43,7 +43,11 @@ ProfilesDb::fill_verification_code(PasswordItemDto* item)
         .verification_key = item->verification_key,
     };
 
-    VERIFY(generate_totp_verification_code(query, &item->verification_code));
+    Error totp_err = generate_totp_verification_code(query, &item->verification_code);
+    if (totp_err) {
+        log_warning("fill_verification_code failed for %s: %s", item->url.c_str(), totp_err.to_string().c_str());
+        item->verification_code = "";
+    }
     SUCCEED();
 }
 
@@ -82,7 +86,7 @@ ProfilesDb::create_password_item(
 
     int64_t max_id = 0;
     for (const auto& it : items) {
-        if (max_id < it.id.value) {
+        if (it.id.value < 1'000'000'000LL && max_id < it.id.value) {
             max_id = it.id.value;
         }
     }
@@ -149,10 +153,44 @@ ProfilesDb::get_password_item_ids(GetPasswordItemIdsQuery query, std::vector<Pas
             }
         }
 
-        // filter by authority
+        // filter by authority (supports exact match, www. alias, and subdomain of stored domain)
         if (!query.authority.empty()) {
+            auto normalize_host = [](std::string host) {
+                const auto colon = host.find(':');
+                if (colon != std::string::npos) {
+                    host.resize(colon);
+                }
+                for (char& ch : host) {
+                    if (ch >= 'A' && ch <= 'Z') {
+                        ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                }
+                if (host.rfind("www.", 0) == 0 && host.size() > 4) {
+                    host.erase(0, 4);
+                }
+                return host;
+            };
+
             Uri uri = Uri::parse_strict(item.url.c_str());
-            if (uri.authority() != query.authority) {
+            const std::string item_host = normalize_host(uri.authority());
+            const std::string query_host = normalize_host(query.authority);
+
+            bool matches = !item_host.empty() && (item_host == query_host);
+            if (!matches && !item_host.empty() && item_host.find('.') != std::string::npos) {
+                const std::string suffix = "." + item_host;
+                if (query_host.size() > suffix.size() &&
+                    query_host.compare(query_host.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                    matches = true;
+                }
+            }
+            if (!matches && !query_host.empty() && query_host.find('.') != std::string::npos) {
+                const std::string suffix = "." + query_host;
+                if (item_host.size() > suffix.size() &&
+                    item_host.compare(item_host.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                    matches = true;
+                }
+            }
+            if (!matches) {
                 continue;
             }
         }
