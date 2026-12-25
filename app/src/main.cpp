@@ -8,10 +8,12 @@
 #include <cmath>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <string_view>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
@@ -19,16 +21,14 @@ extern "C" {
 
 // On NVIDIA Linux DRM drivers, non-DRM-master clients get EPERM from DRM_IOCTL_WAIT_VBLANK,
 // causing WebKitGTK's DisplayVBlankMonitorDRM to fall back to a 60Hz timer even on 120Hz/240Hz
-// monitors. Pass through to real drmWaitVBlank on drivers that allow it (AMD/Intel/Asahi),
-// and pace cleanly to the active CRTC's real hardware refresh rate on EPERM.
+// monitors. Pass through to real drmWaitVBlank on drivers that allow it (AMD/Intel/Asahi DCP
+// ProMotion 120Hz VRR), and pace cleanly to the active CRTC's real hardware refresh rate on EPERM.
 __attribute__((visibility("default")))
 int drmWaitVBlank(int fd, drmVBlankPtr vbl)
 {
     using DrmWaitVBlankFn = int (*)(int, drmVBlankPtr);
-    static DrmWaitVBlankFn real_fn = nullptr;
-    if (!real_fn) {
-        real_fn = reinterpret_cast<DrmWaitVBlankFn>(dlsym(RTLD_NEXT, "drmWaitVBlank"));
-    }
+    static const DrmWaitVBlankFn real_fn =
+        reinterpret_cast<DrmWaitVBlankFn>(dlsym(RTLD_NEXT, "drmWaitVBlank"));
     const int ret = real_fn ? real_fn(fd, vbl) : -EPERM;
     if (ret == 0) {
         return 0;
@@ -188,31 +188,79 @@ static GSourceFuncs g_uv_source_funcs = {
     nullptr,
 };
 
-static void
-configure_nvidia_webkit_defaults()
+static bool
+is_apple_silicon_linux()
 {
     struct stat st{};
-    if (stat("/sys/module/nvidia_drm", &st) != 0) {
+    if (stat("/sys/bus/platform/drivers/apple-dcp", &st) == 0) {
+        return true;
+    }
+    const int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[512];
+    const ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    // /proc/device-tree/compatible contains NUL-separated compatible strings.
+    return std::string_view(buf, static_cast<size_t>(n)).find("apple,") != std::string_view::npos;
+}
+
+static void
+configure_platform_gpu_and_media_defaults()
+{
+    struct stat st{};
+
+    if (is_apple_silicon_linux()) {
+        // Apple Silicon Linux (Asahi / Borealis / DCP / Clearstem):
+        // Keep WebKitGTK DMABuf renderer, GStreamer DMABuf/GL sinks, and default GSK renderer
+        // enabled for zero-copy UMA + DCP overlay scanout and gtk4-clearstem GPU shaders.
+        // Boost direct GStreamer v4l2codecs (Apple AVD H.264/HEVC/VP9/AV1 & AVE H.264/HEVC)
+        // above va wrappers so WebKitGTK decodes/encodes directly with memory:DMABuf.
+        setenv(
+            "GST_PLUGIN_FEATURE_RANK",
+            "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,v4l2h264enc:260,v4l2h265enc:260",
+            0
+        );
         return;
     }
-    // GTK 4.24's GL renderer avoids multi-GPU Vulkan probing stalls on NVIDIA Wayland.
-    setenv("GSK_RENDERER", "gl", 0);
-    // WebKitGTK's GStreamer DMABuf + GL video sinks fail with GL_INVALID_OPERATION on NVIDIA EGL
-    // (rendering solid green/white boxes for HTML5 <video>, e.g. github.com hero).
-    setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", 0);
-    setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", 0);
-    // nvcodec fails CUDA init inside WebKit's bwrap sandbox, breaking AV1/H.265 fallback.
-    setenv(
-        "GST_PLUGIN_FEATURE_RANK",
-        "nvh265dec:0,nvh264dec:0,nvav1dec:0,nvvp8dec:0,nvvp9dec:0,nvmpeg2videodec:0,nvmpeg4videodec:0,nvmpegvideodec:0",
-        0
-    );
+
+    if (stat("/sys/module/nvidia_drm", &st) == 0) {
+        // On hybrid-GPU machines (e.g. NVIDIA dGPU + AMD/Intel iGPU), pin EGL/Vulkan ICDs to
+        // NVIDIA so WebKitWebProcess does not cross-load Mesa/Radeon alongside libEGL_nvidia.
+        constexpr const char* kNvidiaEglVendor = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
+        if (stat(kNvidiaEglVendor, &st) == 0) {
+            setenv("__EGL_VENDOR_LIBRARY_FILENAMES", kNvidiaEglVendor, 0);
+        }
+        constexpr const char* kNvidiaVulkanIcd = "/usr/share/vulkan/icd.d/nvidia_icd.json";
+        if (stat(kNvidiaVulkanIcd, &st) == 0) {
+            setenv("VK_DRIVER_FILES", kNvidiaVulkanIcd, 0);
+        }
+        // GTK 4.24's GL renderer avoids multi-GPU Vulkan probing stalls on NVIDIA Wayland.
+        setenv("GSK_RENDERER", "gl", 0);
+        // WebKitGTK's GStreamer DMABuf + GL video sinks fail with GL_INVALID_OPERATION on NVIDIA EGL
+        // (rendering solid green/white boxes for HTML5 <video>, e.g. github.com hero).
+        setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", 0);
+        setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", 0);
+        // nvcodec fails CUDA init inside WebKit's bwrap sandbox, breaking AV1/H.265 fallback.
+        setenv(
+            "GST_PLUGIN_FEATURE_RANK",
+            "nvh265dec:0,nvh264dec:0,nvav1dec:0,nvvp8dec:0,nvvp9dec:0,nvmpeg2videodec:0,nvmpeg4videodec:0,nvmpegvideodec:0",
+            0
+        );
+        return;
+    }
+
+    // AMD / Intel: leave Vulkan, DMABuf zero-copy, and VA-API enabled cleanly.
 }
 
 static orion::Error
 init(int argc, char** argv, char** envp, int* exit_status)
 {
-    configure_nvidia_webkit_defaults();
+    configure_platform_gpu_and_media_defaults();
 
     bool debug_mode = false;
     for (int i = 1; i < argc; ++i) {

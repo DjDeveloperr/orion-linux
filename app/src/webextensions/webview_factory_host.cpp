@@ -23,8 +23,17 @@
 #   include "window/orion_webview_tabview_widgets/orion_webkit_webview.h"
 #endif
 
-#include <map>
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <map>
+#include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <core/core_api.h>
 #include <core/webkit_bridge.h>
@@ -496,11 +505,89 @@ WebExtensionWebViewFactoryImpl::on_gresource_font_scheme_request(WebKitURIScheme
     }
 }
 
+static bool
+is_apple_silicon_linux()
+{
+    struct stat st{};
+    if (stat("/sys/bus/platform/drivers/apple-dcp", &st) == 0) {
+        return true;
+    }
+    const int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[512];
+    const ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    return std::string_view(buf, static_cast<size_t>(n)).find("apple,") != std::string_view::npos;
+}
+
+static void
+add_apple_silicon_v4l2_sandbox_paths(WebKitWebContext* context)
+{
+    if (!context || !is_apple_silicon_linux()) {
+        return;
+    }
+
+    if (DIR* dev_dir = opendir("/dev")) {
+        while (struct dirent* entry = readdir(dev_dir)) {
+            const char* name = entry->d_name;
+            if ((std::strncmp(name, "video", 5) == 0 || std::strncmp(name, "media", 5) == 0) &&
+                std::isdigit(static_cast<unsigned char>(name[5]))) {
+                std::string path = std::string("/dev/") + name;
+                webkit_web_context_add_path_to_sandbox(context, path.c_str(), FALSE);
+            }
+        }
+        closedir(dev_dir);
+    }
+
+    struct stat st{};
+    if (stat("/sys/class/video4linux", &st) == 0) {
+        webkit_web_context_add_path_to_sandbox(context, "/sys/class/video4linux", TRUE);
+    }
+}
+
+using MemoryPressureSettingsPtr =
+    UNIQUE_PTR(WebKitMemoryPressureSettings, webkit_memory_pressure_settings_free);
+
+static MemoryPressureSettingsPtr
+create_memory_pressure_settings(guint min_limit_mb, guint max_limit_mb, guint ram_divisor)
+{
+    guint limit_mb = min_limit_mb;
+    const long phys_pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (phys_pages > 0 && page_size > 0 && ram_divisor > 0) {
+        const uint64_t total_mb =
+            (static_cast<uint64_t>(phys_pages) * static_cast<uint64_t>(page_size)) / (1024ULL * 1024ULL);
+        const uint64_t scaled_mb = total_mb / static_cast<uint64_t>(ram_divisor);
+        limit_mb = static_cast<guint>(std::clamp<uint64_t>(scaled_mb, min_limit_mb, max_limit_mb));
+    }
+
+    MemoryPressureSettingsPtr settings(webkit_memory_pressure_settings_new());
+    webkit_memory_pressure_settings_set_memory_limit(settings.get(), limit_mb);
+    // Strict threshold must be raised before setting conservative threshold above the default 0.50 strict limit.
+    webkit_memory_pressure_settings_set_strict_threshold(settings.get(), 0.80);
+    webkit_memory_pressure_settings_set_conservative_threshold(settings.get(), 0.55);
+    // Disable hard kills so active tabs are never terminated under pressure.
+    webkit_memory_pressure_settings_set_kill_threshold(settings.get(), 0.0);
+    webkit_memory_pressure_settings_set_poll_interval(settings.get(), 10.0);
+    return settings;
+}
+
 WebKitWebContext*
 WebExtensionWebViewFactoryImpl::sync_web_context()
 {
     if(!m_context) {
-        m_context.reset(webkit_web_context_new());
+        auto web_memory_pressure = create_memory_pressure_settings(2048U, 4096U, 4U);
+        m_context.reset(WEBKIT_WEB_CONTEXT(g_object_new(
+            WEBKIT_TYPE_WEB_CONTEXT,
+            "memory-pressure-settings", web_memory_pressure.get(),
+            NULL
+        )));
+        add_apple_silicon_v4l2_sandbox_paths(m_context.get());
         register_schemes();
 
         // TODO: Should these gresource-font scheme registrations be made by calling
@@ -563,6 +650,13 @@ WebExtensionWebViewFactoryImpl::sync_network_session()
 
         std::vector<std::string> cache_dir = base_path;
         cache_dir.push_back("cache");
+
+        static bool s_network_memory_pressure_configured = false;
+        if (!s_network_memory_pressure_configured) {
+            auto network_memory_pressure = create_memory_pressure_settings(512U, 1024U, 16U);
+            webkit_network_session_set_memory_pressure_settings(network_memory_pressure.get());
+            s_network_memory_pressure_configured = true;
+        }
 
         m_network_session.reset(
             webkit_network_session_new(
@@ -651,19 +745,24 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
         //NOTE: specific known good user agent that avoids issues with cloudflare turnstile (https://www.scholarshipscanada.com/News/9/1415/Scholar-News) and also claude.ai
         //at time of writing, the "Ubuntu" substring seems to be freely replaceable while still passing these checks
         "user-agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
-        // Disable hardware acceleration by default to avoid issues with GPU on for example `claude.ai` page.
-        // Note: We cannot disable hardware acceleration because Speedometer 3.0 test relies on it.
+        // Keep GPU compositing and media/WebGL capabilities explicitly enabled across all platforms.
         "hardware-acceleration-policy", WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
-
-        // "enable-webaudio", TRUE,
-        // "enable-media-stream", TRUE,
-        // "enable-mediasource", TRUE,
-        // "enable-smooth-scrolling", TRUE,
+        "enable-smooth-scrolling", TRUE,
+        "enable-webgl", TRUE,
+        "enable-mediasource", TRUE,
+        "enable-webaudio", TRUE,
+        "enable-media-capabilities", TRUE,
+        "enable-encrypted-media", TRUE,
         "javascript-can-open-windows-automatically", TRUE,
-        // "enable-2d-canvas-acceleration", FALSE,
-        // "enable-webgl", FALSE,
         NULL
     );
+
+    const std::string default_font = orion::settings::appearance::default_font_family.default_value();
+    const std::string monospace_font = orion::settings::appearance::monospaced_font_family.default_value();
+    webkit_settings_set_default_font_family(settings, default_font.c_str());
+    webkit_settings_set_sans_serif_font_family(settings, default_font.c_str());
+    webkit_settings_set_serif_font_family(settings, "serif");
+    webkit_settings_set_monospace_font_family(settings, monospace_font.c_str());
 
     if (WebKitFeatureList* features = webkit_settings_get_all_features()) {
         if (WebKitFeature* near60 = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPS")) {

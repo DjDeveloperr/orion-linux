@@ -41,9 +41,9 @@ SETTING_VALUE(settings::appearance, display_web_application_indicator, bool, tru
 SETTING_VALUE(settings::appearance, bookmarks_bar_style, BookmarksBarStyle, BookmarksBarStyle::text_only);
 SETTING_VALUE(settings::appearance, auto_show_sidebar, bool, false);
 SETTING_VALUE(settings::appearance, auto_show_sidebar_in_fullscreen, bool, false);
-SETTING_VALUE(settings::appearance, default_font_family, std::string, "Times New Roman");
+SETTING_VALUE(settings::appearance, default_font_family, std::string, "sans-serif");
 SETTING_VALUE(settings::appearance, default_font_size, FontSize, 16);
-SETTING_VALUE(settings::appearance, monospaced_font_family, std::string, "Courier New");
+SETTING_VALUE(settings::appearance, monospaced_font_family, std::string, "monospace");
 SETTING_VALUE(settings::appearance, monospaced_font_size, FontSize, 13);
 SETTING_VALUE(settings::appearance, prefer_page_rendering_updates_near_120fps, bool, false);
 SETTING_VALUE(settings::appearance, disable_transparency_for_fullscreen_windows, bool, true);
