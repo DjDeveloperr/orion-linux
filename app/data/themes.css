@@ -1784,6 +1784,19 @@ dimming {
   box-shadow: none;
 }
 
+#main-window .orion-sidebar-resize-handle {
+  background: transparent;
+  transition: background-color 100ms ease-out;
+}
+
+#main-window .orion-sidebar-resize-handle:hover {
+  background: linear-gradient(to right, transparent 4px, #383838 4px);
+}
+
+#main-window .orion-sidebar-resize-handle.orion-resizing {
+  background: linear-gradient(to right, transparent 4px, #5c5c5c 4px);
+}
+
 #main-window.orion-sidebar-layout #sidebar listview,
 #main-window.orion-sidebar-layout #sidebar gridview {
   background: none;

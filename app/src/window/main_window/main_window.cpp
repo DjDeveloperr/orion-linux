@@ -173,6 +173,11 @@ struct _MainWindow
     FindBar* find_bar;
     AdwOverlaySplitView* overlay_split_view;
     Sidebar* sidebar;
+    GtkWidget* sidebar_resize_handle;
+    double sidebar_width;
+    double sidebar_drag_start_width;
+    double sidebar_drag_start_root_x;
+    double sidebar_drag_start_local_x;
     AdwOverlaySplitView* js_sidebar_split_view;
 
 
@@ -4648,6 +4653,144 @@ key_pressed_cb(GtkEventControllerKey* controller, guint keyval, guint keycode, G
 // note that when gtk_widget_init_template() is called, each child widget
 // is not a descendant of the main window yet, so the main window pointer
 // cannot be retrieved using gtk_widget_get_root() or similar in the child
+static constexpr double kSidebarWidthDefault = 240.0;
+static constexpr double kSidebarWidthMin = 160.0;
+static constexpr double kSidebarWidthMax = 520.0;
+
+static std::string
+sidebar_width_config_path()
+{
+    const char* cfg = g_get_user_config_dir();
+    std::string dir = (cfg && *cfg) ? (std::string(cfg) + "/orion-ui") : (std::string(g_get_home_dir()) + "/.config/orion-ui");
+    return dir + "/sidebar-width";
+}
+
+static double
+load_saved_sidebar_width()
+{
+    std::string path = sidebar_width_config_path();
+    gchar* contents = nullptr;
+    gsize len = 0;
+    if (g_file_get_contents(path.c_str(), &contents, &len, nullptr) && contents) {
+        double w = g_ascii_strtod(contents, nullptr);
+        g_free(contents);
+        if (w >= kSidebarWidthMin && w <= kSidebarWidthMax) {
+            return w;
+        }
+    }
+    return kSidebarWidthDefault;
+}
+
+static void
+save_sidebar_width(double width)
+{
+    std::string path = sidebar_width_config_path();
+    gchar* dir = g_path_get_dirname(path.c_str());
+    if (dir) {
+        g_mkdir_with_parents(dir, 0700);
+        g_free(dir);
+    }
+    char buf[32];
+    g_snprintf(buf, sizeof(buf), "%.0f\n", width);
+    g_file_set_contents(path.c_str(), buf, -1, nullptr);
+}
+
+static void
+main_window_apply_sidebar_width(MainWindow* self, double width)
+{
+    int win_w = gtk_widget_get_width(GTK_WIDGET(self));
+    double max_allowed = kSidebarWidthMax;
+    if (win_w > 0) {
+        max_allowed = std::min(kSidebarWidthMax, std::max(kSidebarWidthDefault, win_w * 0.5));
+    }
+    double clamped = std::clamp(width, kSidebarWidthMin, max_allowed);
+    self->sidebar_width = clamped;
+    adw_overlay_split_view_set_min_sidebar_width(self->overlay_split_view, clamped);
+    adw_overlay_split_view_set_max_sidebar_width(self->overlay_split_view, clamped);
+}
+
+static void
+on_sidebar_resize_drag_begin(GtkGestureDrag* gesture, gdouble start_x, gdouble start_y, gpointer user_data)
+{
+    MainWindow* self = MAIN_WINDOW(user_data);
+    int cur_w = gtk_widget_get_width(GTK_WIDGET(self->sidebar));
+    self->sidebar_drag_start_width = cur_w > 0 ? static_cast<double>(cur_w) : self->sidebar_width;
+    self->sidebar_drag_start_local_x = start_x;
+
+    graphene_point_t local_pt = GRAPHENE_POINT_INIT(static_cast<float>(start_x), static_cast<float>(start_y));
+    graphene_point_t root_pt {};
+    if (gtk_widget_compute_point(self->sidebar_resize_handle, GTK_WIDGET(self), &local_pt, &root_pt)) {
+        self->sidebar_drag_start_root_x = static_cast<double>(root_pt.x);
+    } else {
+        self->sidebar_drag_start_root_x = self->sidebar_drag_start_width;
+    }
+    gtk_widget_add_css_class(self->sidebar_resize_handle, "orion-resizing");
+}
+
+static void
+on_sidebar_resize_drag_update(GtkGestureDrag* gesture, gdouble offset_x, gdouble offset_y, gpointer user_data)
+{
+    MainWindow* self = MAIN_WINDOW(user_data);
+    graphene_point_t local_pt = GRAPHENE_POINT_INIT(
+        static_cast<float>(self->sidebar_drag_start_local_x + offset_x),
+        0.0f);
+    graphene_point_t root_pt {};
+    double delta = offset_x;
+    if (gtk_widget_compute_point(self->sidebar_resize_handle, GTK_WIDGET(self), &local_pt, &root_pt)) {
+        delta = static_cast<double>(root_pt.x) - self->sidebar_drag_start_root_x;
+    }
+    main_window_apply_sidebar_width(self, self->sidebar_drag_start_width + delta);
+}
+
+static void
+on_sidebar_resize_drag_end(GtkGestureDrag* gesture, gdouble offset_x, gdouble offset_y, gpointer user_data)
+{
+    MainWindow* self = MAIN_WINDOW(user_data);
+    gtk_widget_remove_css_class(self->sidebar_resize_handle, "orion-resizing");
+    save_sidebar_width(self->sidebar_width);
+}
+
+static void
+on_sidebar_resize_double_click(GtkGestureClick* gesture, gint n_press, gdouble x, gdouble y, gpointer user_data)
+{
+    if (n_press == 2) {
+        MainWindow* self = MAIN_WINDOW(user_data);
+        main_window_apply_sidebar_width(self, kSidebarWidthDefault);
+        save_sidebar_width(self->sidebar_width);
+    }
+}
+
+static void
+main_window_setup_sidebar_resize(MainWindow* self)
+{
+    self->sidebar_width = load_saved_sidebar_width();
+    main_window_apply_sidebar_width(self, self->sidebar_width);
+
+    if (!self->sidebar_resize_handle) {
+        return;
+    }
+    GdkCursor* cursor = gdk_cursor_new_from_name("col-resize", nullptr);
+    if (!cursor) {
+        cursor = gdk_cursor_new_from_name("ew-resize", nullptr);
+    }
+    if (cursor) {
+        gtk_widget_set_cursor(self->sidebar_resize_handle, cursor);
+        g_object_unref(cursor);
+    }
+
+    GtkGesture* drag = gtk_gesture_drag_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(on_sidebar_resize_drag_begin), self);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(on_sidebar_resize_drag_update), self);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(on_sidebar_resize_drag_end), self);
+    gtk_widget_add_controller(self->sidebar_resize_handle, GTK_EVENT_CONTROLLER(drag));
+
+    GtkGesture* dbl = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(dbl), GDK_BUTTON_PRIMARY);
+    g_signal_connect(dbl, "pressed", G_CALLBACK(on_sidebar_resize_double_click), self);
+    gtk_widget_add_controller(self->sidebar_resize_handle, GTK_EVENT_CONTROLLER(dbl));
+}
+
 static void
 main_window_constructed(GObject* object)
 {
@@ -4726,6 +4869,7 @@ main_window_constructed(GObject* object)
         G_CALLBACK(on_overlay_split_view_sidebar_state_changed), self);
     g_signal_connect(self->overlay_split_view, "notify::collapsed",
         G_CALLBACK(on_overlay_split_view_sidebar_state_changed), self);
+    main_window_setup_sidebar_resize(self);
 
     GtkEventController* motion_controller = gtk_event_controller_motion_new();
     g_signal_connect(motion_controller, "motion", G_CALLBACK(motion_evaluator), self);
@@ -5069,6 +5213,7 @@ main_window_class_init(MainWindowClass* klass)
 	// TODO: bind right-click context menu dynamically to Previous and Next page toolbar buttons
     gtk_widget_class_bind_template_child(widget_class, MainWindow, overlay_split_view);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, sidebar);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, sidebar_resize_handle);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, main_ui_revealer);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, link_overlay_revealer);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, link_label);

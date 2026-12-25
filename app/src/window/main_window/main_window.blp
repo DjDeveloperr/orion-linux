@@ -20,11 +20,23 @@ template $MainWindow: Adw.ApplicationWindow {
     child: Overlay {
       Adw.OverlaySplitView overlay_split_view {
         show-sidebar: false; // initial state (avoids flickering)
-        min-sidebar-width: 210;
-        max-sidebar-width: 260;
-        sidebar-width-fraction: 0.16;
+        min-sidebar-width: 240;
+        max-sidebar-width: 240;
+        sidebar-width-fraction: 0.25;
 
-        sidebar: $Sidebar sidebar {
+        sidebar: Gtk.Overlay sidebar_overlay {
+          child: $Sidebar sidebar {
+          };
+
+          [overlay]
+          Gtk.Box sidebar_resize_handle {
+            name: "sidebar-resize-handle";
+            halign: end;
+            valign: fill;
+            vexpand: true;
+            width-request: 6;
+            styles ["orion-sidebar-resize-handle"]
+          }
         };
 
         content: Adw.OverlaySplitView js_sidebar_split_view {
