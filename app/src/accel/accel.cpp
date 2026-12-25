@@ -20,7 +20,8 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.settings", {"<Control>comma"} },
 	{ "win.settings-for-current-page", {"<Control><Alt>comma"} },
 	{ "win.reset-orion", {"<Control><Shift>BackSpace"} },
-	{ "win.hide-orion", {"<Control>h"}, GTK_PHASE_CAPTURE },
+	// Freed <Control>h for Chrome-standard History (win.show-history)
+	{ "win.hide-orion", {} },
 	{ "win.hide-others", {"<Control><Alt>h"}, GTK_PHASE_CAPTURE },
 	{ "win.quit-orion", {"<Control>q"}, GTK_PHASE_CAPTURE },
 
@@ -35,7 +36,7 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.edit-current-window-group", {"<Control><Shift>s"} },
 	{ "win.close-current-window", {"<Control><Shift>w"}, GTK_PHASE_CAPTURE },
 	{ "win.close-all-windows", {"<Control><Alt><Shift>w"}, GTK_PHASE_CAPTURE },
-	{ "win.close-current-tab", {"<Control>w"}, GTK_PHASE_CAPTURE },
+	{ "win.close-current-tab", {"<Control>w", "<Control>F4"}, GTK_PHASE_CAPTURE },
 	{ "win.save-page", {"<Control>s"} },
 	{ "win.page-setup", {"<Control><Shift>p"} },
 	{ "win.print", {"<Control>p"} },
@@ -49,17 +50,18 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.copy-page-url", {"<Control><Shift>c"} },
 	{ "win.copy-url-as-markdown", {"<Control><Alt><Shift>c"} },
 	{ "win.paste-and-match-style", {"<Control><Alt><Shift>v"} },
-	{ "win.find", {"<Control>f"} },
-	{ "win.find-next", {"F3"} },
-	{ "win.find-previous", {"<Shift>F3"} },
+	{ "win.find", {"<Control>f"}, GTK_PHASE_CAPTURE },
+	{ "win.find-next", {"F3", "<Control>g"}, GTK_PHASE_CAPTURE },
+	{ "win.find-previous", {"<Shift>F3", "<Control><Shift>g"}, GTK_PHASE_CAPTURE },
 	{ "win.use-selection-for-find", {"<Control>e"} },
-	{ "win.jump-to-selection", {"<Control>j"} },
+	// Freed <Control>j for Chrome-standard Downloads (win.show-downloads)
+	{ "win.jump-to-selection", {} },
 	{ "win.show-spelling-and-grammar", {"<Control>colon"} },
 	{ "win.check-document-now", {"<Control>semicolon"} },
 	// TODO: Emoji & Symbols: fn E
 
 	// Main Menu: View
-	{ "win.bookmarks-bar-visibility", {"<Control><Shift>b"} },
+	{ "win.bookmarks-bar-visibility", {"<Control><Shift>b"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-sidebar", {"<Control><Alt>s"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-windows-sidebar", {"<Control><Alt>1"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-vertical-tabs-sidebar", {"<Control><Alt>2"}, GTK_PHASE_CAPTURE },
@@ -67,39 +69,42 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.toggle-reading-list-sidebar", {"<Control><Alt>4"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-reader", {"<Shift><Super>r"}, GTK_PHASE_CAPTURE }, // Show Reader menu item
 	{ "win.show-tab-overview", {"<Control><Super>t"}, GTK_PHASE_CAPTURE }, // cannot use "overview.open" action directly here
-	{ "win.show-downloads", {"<Alt><Super>l"} },
+	{ "win.show-downloads", {"<Control>j"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-focus-mode", {"<Shift><Super>f"} },
 	{ "win.stop", {"Escape"} },
 	{ "win.reload-this-page", {"<Control>r", "F5"}, GTK_PHASE_CAPTURE },
-	{ "win.reload-current-page-bypass-cache", {"<Control>F5"}, GTK_PHASE_CAPTURE },
+	{ "win.reload-current-page-bypass-cache", {"<Control><Shift>r", "<Control>F5"}, GTK_PHASE_CAPTURE },
 	{ "win.reload-all-tabs-in-window", {"<Control><Alt>r"}, GTK_PHASE_CAPTURE },
 	{ "win.show-picture-in-picture-video", {"<Shift><Super>p"} },
-	{ "win.reset-zoom", {"<Control>0"} },
-	{ "win.zoom-in", {"<Control>equal", "<Control>KP_Add"} },
-	{ "win.zoom-out", {"<Control>minus", "<Control>KP_Subtract"} },
+	{ "win.reset-zoom", {"<Control>0", "<Control>KP_0"}, GTK_PHASE_CAPTURE },
+	{ "win.zoom-in", {"<Control>equal", "<Control>plus", "<Control><Shift>plus", "<Control>KP_Add"}, GTK_PHASE_CAPTURE },
+	{ "win.zoom-out", {"<Control>minus", "<Control>KP_Subtract"}, GTK_PHASE_CAPTURE },
     { "win.toggle-full-screen", {"F11"}, GTK_PHASE_CAPTURE },
 
 	// Main Menu: History
-	{ "win.show-history", {"<Control>y"}, GTK_PHASE_CAPTURE },
-	{ "win.back", {"<Control>bracketleft"} },
-	{ "win.forward", {"<Control>bracketright"} },
+	{ "win.show-history", {"<Control>h"}, GTK_PHASE_CAPTURE },
+	{ "win.back", {"<Alt>Left", "Back", "<Control>bracketleft"}, GTK_PHASE_CAPTURE },
+	{ "win.forward", {"<Alt>Right", "Forward", "<Control>bracketright"}, GTK_PHASE_CAPTURE },
 	{ "win.home", {"<Control><Shift>h"} },
 	{ "win.reopen-last-closed-tab", {"<Control><Shift>t"}, GTK_PHASE_CAPTURE },
 
 	// Main Menu: Bookmarks
-	{ "win.show-bookmarks", {"<Control><Shift>b"}, GTK_PHASE_CAPTURE },
+	{ "win.show-bookmarks", {"<Control><Shift>o"}, GTK_PHASE_CAPTURE },
 	{ "win.show-reading-list", {"<Alt><Shift>b"}, GTK_PHASE_CAPTURE },
-	{ "win.add-bookmark", {"<Control>d"} },
+	{ "win.add-bookmark", {"<Control>d"}, GTK_PHASE_CAPTURE },
 	//{ "win.add-to-reading-list", {"<Control><Shift>d"} },
 
 	// Main Menu: Tools
-	{ "win.passwords", {"<Control><Shift>o"}, GTK_PHASE_CAPTURE },
+	// Moved off <Control><Shift>o so Chrome-standard Bookmarks Manager owns <Control><Shift>o
+	{ "win.passwords", {"<Control><Alt><Shift>o"}, GTK_PHASE_CAPTURE },
 	{ "win.notes", {"<Control><Super>i"}, GTK_PHASE_CAPTURE },
 	{ "win.enable-compatibility-mode", {"<Control><Shift>e"}, GTK_PHASE_CAPTURE },
 	{ "win.show-fonts", {"<Control><Alt><Shift>f"} },
 
 	// Main Menu: Develop
-	{ "win.toggle-web-inspector", {"F12", "<Control><Shift>i"}, GTK_PHASE_CAPTURE },
+	// Note: open_console and view_source are unregistered TODO stubs in action_map.cpp;
+	// <Control><Shift>j opens Web Inspector alongside F12 and <Control><Shift>i.
+	{ "win.toggle-web-inspector", {"F12", "<Control><Shift>i", "<Control><Shift>j"}, GTK_PHASE_CAPTURE },
 	{ "win.show-design-tools", {"<Control><Alt><Shift>d"}, GTK_PHASE_CAPTURE },
 	{ "win.enter-responsive-design-mode", {"<Control><Super>r"} },
 	{ "win.open-console", {"<Alt><Super>c"}, GTK_PHASE_CAPTURE },
@@ -125,15 +130,17 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.move-top-and-bottom", {} }, // TODO: Control+Shift+fn+Up
 	{ "win.move-bottom-and-top", {} }, // TODO: Control+Shift+fn+Down
 	{ "win.move-return-to-previous-size", {} }, // TODO: Control+fn+R
-	{ "win.show-previous-tab-accelerator", {"<Control><Shift>Tab"}, GTK_PHASE_CAPTURE },
+	{ "win.show-previous-tab-accelerator", {"<Control><Shift>Tab", "<Control><Shift>ISO_Left_Tab"}, GTK_PHASE_CAPTURE },
 	{ "win.show-next-tab-accelerator", {"<Control>Tab"}, GTK_PHASE_CAPTURE },
+	{ "win.show-previous-tab", {"<Control>Page_Up"}, GTK_PHASE_CAPTURE },
+	{ "win.show-next-tab", {"<Control>Page_Down"}, GTK_PHASE_CAPTURE },
 	{ "win.go-to-previous-tab-group", {"<Shift><Super>Up"}, GTK_PHASE_CAPTURE },
 	{ "win.go-to-next-tab-group", {"<Shift><Super>Down"}, GTK_PHASE_CAPTURE },
 	{ "win.pin-tab", {"<Shift><Super>i"}, GTK_PHASE_CAPTURE },
 	{ "win.suspend-current-tab", {"<Control><Shift><Super>s"}, GTK_PHASE_CAPTURE },
 
     // Other action accels
-    { "win.select-address-entry", {"<Control>l", "F6"}, GTK_PHASE_CAPTURE },
+    { "win.select-address-entry", {"<Control>l", "<Alt>d", "F6"}, GTK_PHASE_CAPTURE },
 #ifndef NDEBUG
     { "win.test-action", {"<Control><Alt><Shift>t"}, GTK_PHASE_CAPTURE }, //exists to wire up to whatever code you may need for testing
 #endif
@@ -169,7 +176,7 @@ register_ctrl_num_accels(OrionApp* app)
     for (int i = 1; i <= 9; i++) {
         std::string action_name = "win.handle-ctrl-num-" + std::to_string(i);
         std::string accel = "<Control>" + std::to_string(i);
-        set_accel_for_action(app, action_name.c_str(), std::vector<std::string>{accel}, GTK_PHASE_BUBBLE);
+        set_accel_for_action(app, action_name.c_str(), std::vector<std::string>{accel}, GTK_PHASE_CAPTURE);
     }
 }
 

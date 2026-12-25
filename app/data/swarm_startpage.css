@@ -1,0 +1,200 @@
+/* ==========================================================================
+   Minimal Pitch-Black Instant Start Page (orion://newtab/)
+   Swarm refinement layer — designed to pair with app/data/themes.css
+   ========================================================================== */
+
+#search-recommendations.sp-root {
+  background-color: var(--orion-page-surface, #000000);
+  color: var(--orion-text-primary, #f4f4f4);
+}
+
+#main-window.orion-dark #search-recommendations.sp-root,
+#main-window.orion-dark #search-recommendations.sp-bg-solid {
+  background-color: #000000;
+  background-image: none;
+}
+
+#search-recommendations.sp-comfortable .sp-outer {
+  padding: 36px 36px 64px 36px;
+}
+
+#search-recommendations.sp-comfortable .sp-section {
+  margin-top: 24px;
+}
+
+/* Crisp tabular clock & quiet date/greeting */
+#search-recommendations .sp-clock-section {
+  margin-bottom: 18px;
+}
+
+#search-recommendations .sp-clock {
+  font-size: 52px;
+  font-weight: 200;
+  letter-spacing: -1.8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--orion-text-primary, #f4f4f4);
+}
+
+#search-recommendations .sp-greeting {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.1px;
+  color: var(--orion-text-tertiary, #7a7a7a);
+}
+
+/* Minimal pitch-black quick search bar */
+#main-window.orion-dark #search-recommendations .sp-search-bar {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background-color: #0b0b0b;
+  border: 1px solid #1e1e1e;
+  box-shadow: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+#main-window.orion-dark #search-recommendations .sp-search-bar:hover {
+  background-color: #101010;
+  border-color: #2a2a2a;
+}
+
+#main-window.orion-dark #search-recommendations .sp-search-bar:focus-within {
+  background-color: #121212;
+  border-color: #3f3f3f;
+}
+
+#main-window.orion-dark #search-recommendations .sp-search-icon {
+  color: #6e6e6e;
+  opacity: 1;
+}
+
+#main-window.orion-dark #search-recommendations .sp-search-entry {
+  color: #f4f4f4;
+  caret-color: #f4f4f4;
+}
+
+#main-window.orion-dark #search-recommendations .sp-engine-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background-color: #141414;
+  border: 1px solid #222222;
+  color: #7c7c7c;
+}
+
+/* Clean micro section headings */
+#main-window.orion-dark #search-recommendations .sp-section-heading {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.75px;
+  text-transform: uppercase;
+  color: #666666;
+}
+
+#main-window.orion-dark #search-recommendations .sp-section-action {
+  color: #7a7a7a;
+}
+
+#main-window.orion-dark #search-recommendations .sp-section-action:hover {
+  color: #e6e6e6;
+  background-color: #141414;
+}
+
+/* Matte pitch-black favorite & top-site tiles */
+#main-window.orion-dark #search-recommendations .sp-tile {
+  padding: 8px 6px;
+  border-radius: 12px;
+  background-color: transparent;
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile-icon-box {
+  background-color: #0c0c0c;
+  border: 1px solid #1d1d1d;
+  box-shadow: none;
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile:hover .sp-tile-icon-box {
+  background-color: #151515;
+  border-color: #303030;
+}
+
+#main-window.orion-dark #search-recommendations .sp-add-tile-icon-box {
+  background-color: transparent;
+  border: 1px dashed #242424;
+  color: #6e6e6e;
+  opacity: 0.55;
+}
+
+#main-window.orion-dark #search-recommendations .sp-add-tile:hover .sp-add-tile-icon-box {
+  background-color: #0f0f0f;
+  border-color: #383838;
+  color: #e0e0e0;
+  opacity: 1;
+}
+
+#main-window.orion-dark #search-recommendations .sp-monogram {
+  color: #ececec;
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile-label {
+  font-size: 12px;
+  font-weight: 400;
+  color: #a6a6a6;
+}
+
+#main-window.orion-dark #search-recommendations .sp-tile:hover .sp-tile-label {
+  color: #f0f0f0;
+}
+
+/* Subtle icon-only Customize Start Page button (bottom-right) */
+#search-recommendations .sp-customize-btn.sp-customize-icon-btn {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: var(--orion-chrome-fill, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--orion-chrome-stroke, rgba(255, 255, 255, 0.10));
+  color: var(--orion-text-tertiary, #888888);
+  box-shadow: none;
+  opacity: 0.72;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out;
+}
+
+#search-recommendations .sp-customize-btn.sp-customize-icon-btn:hover {
+  background-color: var(--orion-chrome-fill-hover, #181818);
+  border-color: var(--orion-tile-open-stroke, #2e2e2e);
+  color: var(--orion-text-primary, #f4f4f4);
+  opacity: 1;
+}
+
+#main-window.orion-dark #search-recommendations .sp-customize-btn.sp-customize-icon-btn {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid #1a1a1a;
+  color: #777777;
+  opacity: 0.70;
+}
+
+#main-window.orion-dark #search-recommendations .sp-customize-btn.sp-customize-icon-btn:hover,
+#main-window.orion-dark #search-recommendations .sp-customize-btn.sp-customize-icon-btn:active {
+  background-color: #141414;
+  border-color: #2e2e2e;
+  color: #f0f0f0;
+  opacity: 1;
+}
+
+/* High-contrast accessibility guard */
+#main-window.orion-hc #search-recommendations .sp-customize-btn.sp-customize-icon-btn {
+  opacity: 1;
+  background-color: var(--window-bg-color);
+  border: 1px solid var(--window-fg-color);
+  color: var(--window-fg-color);
+}

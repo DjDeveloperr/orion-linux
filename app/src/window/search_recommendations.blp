@@ -5,27 +5,35 @@ template $SearchRecommendations: Gtk.Box {
   orientation: vertical;
   hexpand: true;
   vexpand: true;
+  focusable: false;
   name: "search-recommendations";
   styles ["sp-root", "sp-bg-solid", "sp-comfortable", "sp-tile-md"]
 
   Overlay {
     hexpand: true;
     vexpand: true;
+    focusable: false;
 
     // Base background layer (image + blur/dim scrim)
     Box bg_layer {
       hexpand: true;
       vexpand: true;
       can-target: false;
+      can-focus: false;
+      focusable: false;
 
       Overlay {
         hexpand: true;
         vexpand: true;
+        can-focus: false;
+        focusable: false;
 
         Picture sp_bg_picture {
           hexpand: true;
           vexpand: true;
           can-shrink: true;
+          can-focus: false;
+          focusable: false;
           content-fit: cover;
           visible: false;
           styles ["sp-bg-picture"]
@@ -36,6 +44,8 @@ template $SearchRecommendations: Gtk.Box {
           hexpand: true;
           vexpand: true;
           can-target: false;
+          can-focus: false;
+          focusable: false;
           visible: false;
           styles ["sp-bg-scrim"]
         }
@@ -49,6 +59,7 @@ template $SearchRecommendations: Gtk.Box {
       vscrollbar-policy: automatic;
       hexpand: true;
       vexpand: true;
+      focusable: false;
 
       Box sp_outer_box {
         orientation: vertical;
@@ -56,6 +67,7 @@ template $SearchRecommendations: Gtk.Box {
         valign: center;
         hexpand: true;
         vexpand: true;
+        focusable: false;
         styles ["sp-outer"]
 
         Adw.Clamp sp_content_clamp {
@@ -63,10 +75,12 @@ template $SearchRecommendations: Gtk.Box {
           tightening-threshold: 640;
           hexpand: true;
           halign: fill;
+          focusable: false;
 
           child: Box sp_sections_box {
             orientation: vertical;
             hexpand: true;
+            focusable: false;
             styles ["sp-sections"]
 
             // Private browsing notice (only visible in Private Windows)
@@ -74,6 +88,8 @@ template $SearchRecommendations: Gtk.Box {
               visible: false;
               hexpand: true;
               halign: fill;
+              can-focus: false;
+              focusable: false;
               orientation: vertical;
               spacing: 6;
               styles ["sp-private-banner"]
@@ -105,6 +121,8 @@ template $SearchRecommendations: Gtk.Box {
             Box clock_section {
               orientation: vertical;
               halign: center;
+              can-focus: false;
+              focusable: false;
               spacing: 4;
               styles ["sp-clock-section"]
 
@@ -174,6 +192,7 @@ template $SearchRecommendations: Gtk.Box {
                 }
 
                 Button add_favorite_button {
+                  focus-on-click: false;
                   styles ["flat", "sp-section-action"]
                   tooltip-text: _("Add Favorite");
                   clicked => $on_add_favorite_clicked();
@@ -195,15 +214,18 @@ template $SearchRecommendations: Gtk.Box {
                 row-spacing: 14;
                 halign: fill;
                 hexpand: true;
+                focusable: false;
                 styles ["sp-tiles-flowbox"]
               }
             }
 
-            // Frequently Visited / Top Sites section
+            // Frequently Visited / Top Sites section (auto-hidden when empty)
             Box frequently_visited_section {
+              visible: false;
               orientation: vertical;
               spacing: 12;
               hexpand: true;
+              focusable: false;
               styles ["sp-section"]
 
               Label {
@@ -221,6 +243,7 @@ template $SearchRecommendations: Gtk.Box {
                 row-spacing: 14;
                 halign: fill;
                 hexpand: true;
+                focusable: false;
                 styles ["sp-tiles-flowbox"]
               }
 
@@ -232,11 +255,13 @@ template $SearchRecommendations: Gtk.Box {
               }
             }
 
-            // Reading List section
+            // Reading List section (hidden by default for minimal Start Page)
             Box reading_list_section {
+              visible: false;
               orientation: vertical;
               spacing: 12;
               hexpand: true;
+              focusable: false;
               styles ["sp-section"]
 
               Label {
@@ -254,6 +279,7 @@ template $SearchRecommendations: Gtk.Box {
                 row-spacing: 12;
                 halign: fill;
                 hexpand: true;
+                focusable: false;
                 styles ["sp-reading-flowbox"]
               }
 
@@ -265,8 +291,11 @@ template $SearchRecommendations: Gtk.Box {
               }
             }
 
-            // Privacy / Blocked Trackers Summary section
+            // Privacy / Blocked Trackers Summary section (hidden by default for minimal Start Page)
             Box privacy_section {
+              visible: false;
+              can-focus: false;
+              focusable: false;
               orientation: vertical;
               spacing: 10;
               hexpand: true;
@@ -355,30 +384,21 @@ template $SearchRecommendations: Gtk.Box {
       }
     }
 
-    // Bottom-right floating Customize Start Page button
+    // Bottom-right subtle icon-only Customize Start Page button
     [overlay]
     Box overlay_box {
       halign: end;
       valign: end;
-      margin-end: 18;
-      margin-bottom: 18;
+      margin-end: 16;
+      margin-bottom: 16;
+      focusable: false;
 
       Button customize_button {
+        icon-name: "ph-sliders-horizontal-symbolic";
         tooltip-text: _("Customize Start Page");
-        styles ["sp-customize-btn"]
+        focus-on-click: false;
+        styles ["flat", "circular", "sp-customize-btn", "sp-customize-icon-btn"]
         clicked => $on_show_preferences_popover_button_clicked();
-        child: Box {
-          orientation: horizontal;
-          spacing: 6;
-          Image {
-            icon-name: "sliders-horizontal-symbolic";
-            pixel-size: 16;
-          }
-          Label {
-            label: _("Customize");
-            styles ["sp-customize-label"]
-          }
-        };
       }
     }
   }

@@ -41,8 +41,8 @@ struct StartPageState {
     bool show_search_bar = true;
     bool show_favorites = true;
     bool show_frequently_visited = true;
-    bool show_reading_list = true;
-    bool show_privacy_summary = true;
+    bool show_reading_list = false;
+    bool show_privacy_summary = false;
     orion::settings::StartPageBackgroundStyle background_style = orion::settings::StartPageBackgroundStyle::solid;
     std::string background_image_path;
     int64_t background_blur = 0;
@@ -62,6 +62,7 @@ struct CppData {
     StartPageState state;
     std::string instance_css_class;
     std::string loaded_bg_image_path;
+    bool has_top_sites = false;
 
     orion::ObserverId settings_observer{};
     orion::ObserverId bookmarks_observer{};
@@ -75,6 +76,10 @@ struct CppData {
 };
 
 std::atomic<uint64_t> g_instance_counter{0};
+// Keep Reading List and Privacy Report off by default (without modifying core/settings.h)
+// so new tabs stay minimal and avoid reading-list DB & WebKit ITP queries unless explicitly opted in.
+std::set<orion::ProfileId> g_reading_list_explicit_profiles;
+std::set<orion::ProfileId> g_privacy_summary_explicit_profiles;
 
 const char*
 search_engine_display_name(orion::settings::SearchEngine engine)
@@ -364,7 +369,11 @@ apply_layout_and_visibility(SearchRecommendations* self)
     gtk_widget_set_visible(GTK_WIDGET(self->clock_section), !popover && st.show_clock);
     gtk_widget_set_visible(GTK_WIDGET(self->search_section), !popover && st.show_search_bar);
     gtk_widget_set_visible(GTK_WIDGET(self->favorites_section), st.show_favorites);
-    gtk_widget_set_visible(GTK_WIDGET(self->frequently_visited_section), st.show_frequently_visited);
+    gtk_widget_set_visible(
+        GTK_WIDGET(self->frequently_visited_section),
+        st.show_frequently_visited && self->cpp_data.has_top_sites
+    );
+    gtk_widget_set_visible(GTK_WIDGET(self->top_sites_empty_label), FALSE);
     gtk_widget_set_visible(GTK_WIDGET(self->reading_list_section), !popover && st.show_reading_list);
     gtk_widget_set_visible(GTK_WIDGET(self->privacy_section), !popover && st.show_privacy_summary);
     gtk_widget_set_visible(GTK_WIDGET(self->add_favorite_button), !popover);
@@ -857,6 +866,7 @@ build_site_tile(
     const std::string& tooltip)
 {
     GtkWidget* btn = gtk_button_new();
+    gtk_widget_set_focus_on_click(btn, FALSE);
     gtk_widget_add_css_class(btn, "flat");
     gtk_widget_add_css_class(btn, "sp-tile");
     gtk_widget_set_tooltip_text(btn, tooltip.empty() ? url.c_str() : tooltip.c_str());
@@ -929,6 +939,7 @@ static GtkWidget*
 build_add_favorite_tile(SearchRecommendations* self)
 {
     GtkWidget* btn = gtk_button_new();
+    gtk_widget_set_focus_on_click(btn, FALSE);
     gtk_widget_add_css_class(btn, "flat");
     gtk_widget_add_css_class(btn, "sp-tile");
     gtk_widget_add_css_class(btn, "sp-add-tile");
@@ -976,6 +987,7 @@ static void
 refresh_favorites(SearchRecommendations* self)
 {
     if (self->cpp_data.profile_id == orion::ProfileId(0)) return;
+    if (!self->cpp_data.state.show_favorites) return;
     uint64_t gen = ++self->cpp_data.favorites_gen;
     orion::gtk::WeakRefWrapper weak(self);
 
@@ -1007,6 +1019,7 @@ static void
 refresh_top_sites(SearchRecommendations* self)
 {
     if (self->cpp_data.profile_id == orion::ProfileId(0)) return;
+    if (!self->cpp_data.state.show_frequently_visited) return;
     uint64_t gen = ++self->cpp_data.top_sites_gen;
     orion::gtk::WeakRefWrapper weak(self);
 
@@ -1076,8 +1089,13 @@ refresh_top_sites(SearchRecommendations* self)
                 ++shown;
             }
 
-            gtk_widget_set_visible(GTK_WIDGET(s->top_sites_empty_label), shown == 0);
+            s->cpp_data.has_top_sites = (shown > 0);
+            gtk_widget_set_visible(GTK_WIDGET(s->top_sites_empty_label), FALSE);
             gtk_widget_set_visible(GTK_WIDGET(s->top_sites_flowbox), shown > 0);
+            gtk_widget_set_visible(
+                GTK_WIDGET(s->frequently_visited_section),
+                s->cpp_data.state.show_frequently_visited && shown > 0
+            );
         }
     );
 }
@@ -1086,6 +1104,7 @@ static void
 refresh_reading_list(SearchRecommendations* self)
 {
     if (self->cpp_data.profile_id == orion::ProfileId(0)) return;
+    if (self->compact_popover_mode || !self->cpp_data.state.show_reading_list) return;
     uint64_t gen = ++self->cpp_data.reading_list_gen;
     orion::gtk::WeakRefWrapper weak(self);
 
@@ -1191,7 +1210,7 @@ refresh_reading_list(SearchRecommendations* self)
                 ++shown;
             }
 
-            gtk_widget_set_visible(GTK_WIDGET(s->reading_list_empty_label), shown == 0);
+            gtk_widget_set_visible(GTK_WIDGET(s->reading_list_empty_label), FALSE);
             gtk_widget_set_visible(GTK_WIDGET(s->reading_list_flowbox), shown > 0);
         }
     );
@@ -1307,6 +1326,7 @@ on_itp_summary_loaded(GObject* source, GAsyncResult* result, gpointer user_data)
 static void
 refresh_privacy_report(SearchRecommendations* self)
 {
+    if (self->compact_popover_mode || !self->cpp_data.state.show_privacy_summary) return;
     uint64_t gen = ++self->cpp_data.privacy_gen;
 
     gtk_label_set_label(
@@ -1345,29 +1365,83 @@ refresh_privacy_report(SearchRecommendations* self)
 //------------------------------------------------------------------------------
 
 static void
+load_privacy_settings_and_refresh(SearchRecommendations* self)
+{
+    orion::ProfileId profile_id = self->cpp_data.profile_id;
+    if (profile_id == orion::ProfileId(0)) return;
+    if (self->compact_popover_mode || !self->cpp_data.state.show_privacy_summary) return;
+
+    orion::gtk::WeakRefWrapper weak(self);
+
+    global_core_api->get_setting(profile_id, orion::settings::websites::content_blockers_setting_for_all_websites,
+        [weak](orion::GetSettingReply<orion::settings::ContentBlockersWebsiteSetting> reply) {
+            VERIFY_LOG(reply.err);
+            auto strong = weak.lock();
+            if (!strong) return;
+            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            s->cpp_data.state.content_blockers_enabled =
+                (reply.value != orion::settings::ContentBlockersWebsiteSetting::off);
+            refresh_privacy_report(s);
+        }
+    );
+
+    global_core_api->get_setting(profile_id, orion::settings::websites::tracking_prevention_setting_for_all_websites,
+        [weak](orion::GetSettingReply<orion::settings::TrackingPreventionWebsiteSetting> reply) {
+            VERIFY_LOG(reply.err);
+            auto strong = weak.lock();
+            if (!strong) return;
+            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            s->cpp_data.state.tracking_prevention_enabled =
+                (reply.value != orion::settings::TrackingPreventionWebsiteSetting::off);
+            refresh_privacy_report(s);
+        }
+    );
+}
+
+static void
 load_all_settings(SearchRecommendations* self)
 {
     orion::ProfileId profile_id = self->cpp_data.profile_id;
     if (profile_id == orion::ProfileId(0)) return;
     orion::gtk::WeakRefWrapper weak(self);
 
-    auto get_bool = [profile_id, weak](auto setting, bool StartPageState::* field) {
-        global_core_api->get_setting(profile_id, setting, [weak, field](orion::GetSettingReply<bool> reply) {
+    auto get_bool = [profile_id, weak](auto setting, bool StartPageState::* field, void (*on_enabled)(SearchRecommendations*) = nullptr) {
+        global_core_api->get_setting(profile_id, setting, [weak, field, on_enabled](orion::GetSettingReply<bool> reply) {
             VERIFY_LOG(reply.err);
             auto strong = weak.lock();
             if (!strong) return;
             SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            bool was_enabled = s->cpp_data.state.*field;
             s->cpp_data.state.*field = reply.value;
             apply_layout_and_visibility(s);
+            if (!was_enabled && reply.value && on_enabled) {
+                on_enabled(s);
+            }
         });
     };
 
     get_bool(orion::settings::start_page::show_clock, &StartPageState::show_clock);
     get_bool(orion::settings::start_page::show_search_bar, &StartPageState::show_search_bar);
-    get_bool(orion::settings::start_page::show_favorites, &StartPageState::show_favorites);
-    get_bool(orion::settings::start_page::show_frequently_visited, &StartPageState::show_frequently_visited);
-    get_bool(orion::settings::start_page::show_reading_list, &StartPageState::show_reading_list);
-    get_bool(orion::settings::start_page::show_privacy_summary, &StartPageState::show_privacy_summary);
+    get_bool(orion::settings::start_page::show_favorites, &StartPageState::show_favorites, refresh_favorites);
+    get_bool(orion::settings::start_page::show_frequently_visited, &StartPageState::show_frequently_visited, refresh_top_sites);
+
+    // Keep Reading List & Privacy Report hidden by default to keep orion://newtab/ instant and clutter-free;
+    // honor explicit toggles made by the user in Customize Start Page.
+    if (g_reading_list_explicit_profiles.contains(profile_id)) {
+        get_bool(orion::settings::start_page::show_reading_list, &StartPageState::show_reading_list, refresh_reading_list);
+    } else {
+        self->cpp_data.state.show_reading_list = false;
+    }
+
+    if (g_privacy_summary_explicit_profiles.contains(profile_id)) {
+        get_bool(
+            orion::settings::start_page::show_privacy_summary,
+            &StartPageState::show_privacy_summary,
+            load_privacy_settings_and_refresh
+        );
+    } else {
+        self->cpp_data.state.show_privacy_summary = false;
+    }
 
     global_core_api->get_setting(profile_id, orion::settings::start_page::background_style,
         [weak](orion::GetSettingReply<orion::settings::StartPageBackgroundStyle> reply) {
@@ -1477,29 +1551,9 @@ load_all_settings(SearchRecommendations* self)
         }
     );
 
-    global_core_api->get_setting(profile_id, orion::settings::websites::content_blockers_setting_for_all_websites,
-        [weak](orion::GetSettingReply<orion::settings::ContentBlockersWebsiteSetting> reply) {
-            VERIFY_LOG(reply.err);
-            auto strong = weak.lock();
-            if (!strong) return;
-            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
-            s->cpp_data.state.content_blockers_enabled =
-                (reply.value != orion::settings::ContentBlockersWebsiteSetting::off);
-            refresh_privacy_report(s);
-        }
-    );
-
-    global_core_api->get_setting(profile_id, orion::settings::websites::tracking_prevention_setting_for_all_websites,
-        [weak](orion::GetSettingReply<orion::settings::TrackingPreventionWebsiteSetting> reply) {
-            VERIFY_LOG(reply.err);
-            auto strong = weak.lock();
-            if (!strong) return;
-            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
-            s->cpp_data.state.tracking_prevention_enabled =
-                (reply.value != orion::settings::TrackingPreventionWebsiteSetting::off);
-            refresh_privacy_report(s);
-        }
-    );
+    if (self->cpp_data.state.show_privacy_summary && !self->compact_popover_mode) {
+        load_privacy_settings_and_refresh(self);
+    }
 }
 
 static void
@@ -1518,12 +1572,17 @@ attach_observers(SearchRecommendations* self)
             bool reload_sp = false;
             for (const auto& upd : change.updated) {
                 if (upd.profile_id != s->cpp_data.profile_id) continue;
+                if (upd.key == orion::settings::start_page::show_reading_list.key()) {
+                    g_reading_list_explicit_profiles.insert(s->cpp_data.profile_id);
+                }
+                if (upd.key == orion::settings::start_page::show_privacy_summary.key()) {
+                    g_privacy_summary_explicit_profiles.insert(s->cpp_data.profile_id);
+                }
                 if (upd.realm == "settings::start_page"
                     || upd.key == orion::settings::search::search_engine.key()
                     || upd.key == orion::settings::websites::content_blockers_setting_for_all_websites.key()
                     || upd.key == orion::settings::websites::tracking_prevention_setting_for_all_websites.key()) {
                     reload_sp = true;
-                    break;
                 }
             }
             if (reload_sp) {
@@ -1536,7 +1595,10 @@ attach_observers(SearchRecommendations* self)
         [weak](const orion::BookmarksChange&) {
             auto strong = weak.lock();
             if (!strong) return;
-            refresh_favorites(SEARCH_RECOMMENDATIONS(strong.get()));
+            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            if (s->cpp_data.state.show_favorites) {
+                refresh_favorites(s);
+            }
         }
     );
 
@@ -1544,7 +1606,10 @@ attach_observers(SearchRecommendations* self)
         [weak](const orion::HistoryEntriesChange&) {
             auto strong = weak.lock();
             if (!strong) return;
-            refresh_top_sites(SEARCH_RECOMMENDATIONS(strong.get()));
+            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            if (s->cpp_data.state.show_frequently_visited) {
+                refresh_top_sites(s);
+            }
         }
     );
 
@@ -1552,7 +1617,10 @@ attach_observers(SearchRecommendations* self)
         [weak](const orion::ReadingListEntriesChange&) {
             auto strong = weak.lock();
             if (!strong) return;
-            refresh_reading_list(SEARCH_RECOMMENDATIONS(strong.get()));
+            SearchRecommendations* s = SEARCH_RECOMMENDATIONS(strong.get());
+            if (!s->compact_popover_mode && s->cpp_data.state.show_reading_list) {
+                refresh_reading_list(s);
+            }
         }
     );
 }
@@ -1674,12 +1742,36 @@ search_recommendations_root(GtkWidget* widget)
         gtk_widget_set_visible(GTK_WIDGET(s->private_browsing_info_box), reply.windows.at(0).is_private);
     });
 
+    apply_layout_and_visibility(self);
     attach_observers(self);
     load_all_settings(self);
     refresh_favorites(self);
     refresh_top_sites(self);
-    refresh_reading_list(self);
-    refresh_privacy_report(self);
+    if (!self->compact_popover_mode && self->cpp_data.state.show_reading_list) {
+        refresh_reading_list(self);
+    }
+    if (!self->compact_popover_mode && self->cpp_data.state.show_privacy_summary) {
+        refresh_privacy_report(self);
+    }
+}
+
+static gboolean
+search_recommendations_grab_focus(GtkWidget* widget)
+{
+    (void)widget;
+    // Never steal keyboard focus from #address-entry when a new tab opens.
+    return FALSE;
+}
+
+static gboolean
+search_recommendations_focus(GtkWidget* widget, GtkDirectionType direction)
+{
+    // Refuse automatic focus traversal from outside (e.g. tab switch / initial map)
+    // so #address-entry keeps focus. Allow internal navigation once explicitly clicked.
+    if (gtk_widget_get_focus_child(widget) == nullptr) {
+        return FALSE;
+    }
+    return GTK_WIDGET_CLASS(search_recommendations_parent_class)->focus(widget, direction);
 }
 
 static void
@@ -1735,6 +1827,7 @@ search_recommendations_init(SearchRecommendations* self)
     self->observers_attached = FALSE;
 
     gtk_widget_init_template(GTK_WIDGET(self));
+    gtk_widget_set_focusable(GTK_WIDGET(self), FALSE);
 
     uint64_t id = ++g_instance_counter;
     self->cpp_data.instance_css_class = std::format("sp-inst-{}", id);
@@ -1749,6 +1842,7 @@ search_recommendations_init(SearchRecommendations* self)
         );
     }
 
+    apply_layout_and_visibility(self);
     update_clock_display(self);
     self->clock_timer_id = g_timeout_add_seconds(15, on_clock_tick, self);
 }
@@ -1761,6 +1855,8 @@ search_recommendations_class_init(SearchRecommendationsClass* klass)
     G_OBJECT_CLASS(klass)->dispose = search_recommendations_dispose;
     G_OBJECT_CLASS(klass)->finalize = search_recommendations_finalize;
     widget_class->root = search_recommendations_root;
+    widget_class->grab_focus = search_recommendations_grab_focus;
+    widget_class->focus = search_recommendations_focus;
 
     gtk_widget_class_set_template_from_resource(
         widget_class, GRESOURCE_PREFIX "/src/window/search_recommendations.ui");
