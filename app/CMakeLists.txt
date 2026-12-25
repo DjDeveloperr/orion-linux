@@ -237,12 +237,14 @@ add_executable(${APPLICATION_COMMAND}
   src/window/visit_unsecure_website_dialog.cpp
   src/window/submit_non_secure_form_dialog.cpp
   src/window/orion_webview_tabview_widgets/context_menu_helper.cpp
+  src/window/orion_webview_tabview_widgets/webauthn_helper.cpp
   src/window/orion_webview_tabview_widgets/permission_handler.cpp
   src/window/main_menu/main_menu.cpp
   src/window/fill_password_dialog.cpp
   src/window/orion_webview_tabview_widgets/scripts/safeguard_scripts.cpp
   src/window/orion_webview_tabview_widgets/scripts/page_tweaks_scripts.cpp
   src/window/orion_webview_tabview_widgets/scripts/autofill_scripts.cpp
+  src/window/orion_webview_tabview_widgets/scripts/webauthn_scripts.cpp
   src/window/orion_webview_tabview_widgets/scripts/console_redirect_scripts.cpp
   src/window/orion_webview_tabview_widgets/scripts/find_selection_scripts.cpp
   src/window/orion_webview_tabview_widgets/scripts/certificate_warning_scripts.cpp
