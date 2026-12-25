@@ -1195,8 +1195,8 @@ navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri,
 
     orion::Uri uri = orion::Uri::parse_user_input(raw_uri.c_str());
     if (!uri.uri().empty()) {
-        if (open_in_new_tab) {
-            if (OrionWebviewTabView* tab_view = orion_window_get_tab_view(win)) {
+        if (open_in_new_tab && MAIN_IS_WINDOW(win)) {
+            if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(MAIN_WINDOW(win))) {
                 OrionWebviewTabViewNewTabOptions opts{};
                 opts.autoselect = true;
                 opts.ignore_when_opening_setting = true;
@@ -1270,8 +1270,8 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
                     OrionWindow* w = ORION_WINDOW(win_strong.get());
 
                     auto open_uri = [w, open_in_new_tab](const orion::Uri& uri) {
-                        if (open_in_new_tab) {
-                            if (OrionWebviewTabView* tab_view = orion_window_get_tab_view(w)) {
+                        if (open_in_new_tab && MAIN_IS_WINDOW(w)) {
+                            if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(MAIN_WINDOW(w))) {
                                 OrionWebviewTabViewNewTabOptions opts{};
                                 opts.autoselect = true;
                                 opts.ignore_when_opening_setting = true;
