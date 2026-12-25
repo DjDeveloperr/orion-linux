@@ -252,6 +252,8 @@ add_executable(${APPLICATION_COMMAND}
 
   src/window/tab_switcher.cpp
   src/window/set_default_search_engine_dialog.cpp
+  src/window/icloud_account_dialog.cpp
+  src/platform/icp/icp_client.cpp
   src/window/scaled_container/popover_listview_container.cpp
   src/content_block/embedded_filter_lists.cpp
   src/content_block/filter_store.cpp

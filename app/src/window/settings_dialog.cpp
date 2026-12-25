@@ -13,6 +13,9 @@
 #include <common/src/format_util.h>
 
 #include "app.h"
+#include "app_password_storage.h"
+#include "platform/icp/icp_client.h"
+#include "window/icloud_account_dialog.h"
 #include "window/main_window/main_window.h"
 
 #include "settings_dialog.h"
@@ -60,6 +63,16 @@ struct _SettingsDialog
     GtkLabel* content_blocker_active_rules_label;
     GtkLabel* content_blocker_active_lists_label;
     bool content_blocker_update_pending;
+
+    AdwPreferencesGroup* icloud_keychain_group;
+    AdwActionRow* icloud_status_row;
+    GtkButton* icloud_sync_now_button;
+    AdwSwitchRow* icloud_require_auth_row;
+    AdwActionRow* icloud_account_row;
+    GtkButton* icloud_manage_account_button;
+    orion::icp::Status icloud_status;
+    bool icloud_updating_ui;
+    bool icloud_sync_pending;
 };
 
 G_DEFINE_TYPE(SettingsDialog, settings_dialog, ADW_TYPE_DIALOG)
@@ -1423,6 +1436,219 @@ on_websites_settings_sidebar_row_selected(GtkListBox* sidebar, GtkListBoxRow* ro
 }
 
 static void
+settings_dialog_apply_icloud_status(SettingsDialog* self, const orion::icp::Status& status)
+{
+    if (!self || !ADW_IS_ACTION_ROW(self->icloud_status_row)) {
+        return;
+    }
+
+    self->icloud_status = status;
+    self->icloud_sync_pending = status.syncing;
+
+    const std::string summary = orion::gtk::format_icloud_status_summary(status);
+    adw_action_row_set_subtitle(self->icloud_status_row, summary.c_str());
+
+    const gboolean can_sync = status.connected && status.logged_in && !status.syncing;
+    gtk_button_set_label(self->icloud_sync_now_button, status.syncing ? _("Syncing…") : _("Sync Now"));
+    gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_sync_now_button), can_sync);
+
+    self->icloud_updating_ui = true;
+    adw_switch_row_set_active(self->icloud_require_auth_row, status.require_auth ? TRUE : FALSE);
+    gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_require_auth_row), status.connected ? TRUE : FALSE);
+    self->icloud_updating_ui = false;
+
+    if (!status.connected) {
+        adw_action_row_set_subtitle(self->icloud_account_row, _("Daemon not running"));
+        gtk_button_set_label(self->icloud_manage_account_button, _("Sign In…"));
+        gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_manage_account_button), FALSE);
+    } else if (status.logged_in) {
+        adw_action_row_set_subtitle(
+            self->icloud_account_row,
+            status.account.empty() ? _("Signed in") : status.account.c_str()
+        );
+        gtk_button_set_label(self->icloud_manage_account_button, _("Manage Account…"));
+        gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_manage_account_button), TRUE);
+    } else {
+        adw_action_row_set_subtitle(self->icloud_account_row, _("Not signed in"));
+        gtk_button_set_label(self->icloud_manage_account_button, _("Sign In…"));
+        gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_manage_account_button), TRUE);
+    }
+}
+
+struct IcloudTaskData {
+    orion::gtk::WeakRefWrapper dialog_weak;
+    bool require_auth = false;
+    int32_t auto_sync_minutes = 15;
+    orion::icp::Status result = {};
+    bool invalidate_cache = false;
+};
+
+static void
+settings_dialog_refresh_icloud_status_async(SettingsDialog* self)
+{
+    auto* data = new IcloudTaskData{
+        .dialog_weak = orion::gtk::WeakRefWrapper(self),
+        .require_auth = false,
+        .auto_sync_minutes = 15,
+        .result = {},
+        .invalidate_cache = false,
+    };
+    GTask* task = g_task_new(
+        nullptr,
+        nullptr,
+        +[](GObject*, GAsyncResult* res, gpointer) {
+            auto* d = static_cast<IcloudTaskData*>(g_task_propagate_pointer(G_TASK(res), nullptr));
+            if (!d) {
+                return;
+            }
+            std::unique_ptr<IcloudTaskData> guard(d);
+            auto strong = d->dialog_weak.lock();
+            if (!strong) {
+                return;
+            }
+            settings_dialog_apply_icloud_status(SETTINGS_DIALOG(strong.get()), d->result);
+        },
+        nullptr
+    );
+    g_task_set_task_data(task, data, nullptr);
+    g_task_run_in_thread(
+        task,
+        +[](GTask* t, gpointer, gpointer task_data, GCancellable*) {
+            auto* d = static_cast<IcloudTaskData*>(task_data);
+            d->result = orion::icp::get_status();
+            g_task_return_pointer(t, d, nullptr);
+        }
+    );
+    g_object_unref(task);
+}
+
+static void
+on_icloud_keychain_group_map(GtkWidget*, gpointer user_data)
+{
+    SettingsDialog* self = SETTINGS_DIALOG(user_data);
+    settings_dialog_refresh_icloud_status_async(self);
+}
+
+static void
+on_icloud_sync_now_clicked(GtkButton*, gpointer user_data)
+{
+    SettingsDialog* self = SETTINGS_DIALOG(user_data);
+    if (self->icloud_sync_pending) {
+        return;
+    }
+    self->icloud_sync_pending = true;
+    gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_sync_now_button), FALSE);
+    gtk_button_set_label(self->icloud_sync_now_button, _("Syncing…"));
+    adw_action_row_set_subtitle(self->icloud_status_row, _("Connected · Syncing…"));
+
+    auto* data = new IcloudTaskData{
+        .dialog_weak = orion::gtk::WeakRefWrapper(self),
+        .require_auth = false,
+        .auto_sync_minutes = 15,
+        .result = {},
+        .invalidate_cache = true,
+    };
+    GTask* task = g_task_new(
+        nullptr,
+        nullptr,
+        +[](GObject*, GAsyncResult* res, gpointer) {
+            auto* d = static_cast<IcloudTaskData*>(g_task_propagate_pointer(G_TASK(res), nullptr));
+            if (!d) {
+                return;
+            }
+            std::unique_ptr<IcloudTaskData> guard(d);
+            if (d->invalidate_cache) {
+                orion::invalidate_icp_password_cache();
+            }
+            auto strong = d->dialog_weak.lock();
+            if (!strong) {
+                return;
+            }
+            settings_dialog_apply_icloud_status(SETTINGS_DIALOG(strong.get()), d->result);
+        },
+        nullptr
+    );
+    g_task_set_task_data(task, data, nullptr);
+    g_task_run_in_thread(
+        task,
+        +[](GTask* t, gpointer, gpointer task_data, GCancellable*) {
+            auto* d = static_cast<IcloudTaskData*>(task_data);
+            d->result = orion::icp::sync_now();
+            g_task_return_pointer(t, d, nullptr);
+        }
+    );
+    g_object_unref(task);
+}
+
+static void
+on_icloud_require_auth_notify_active(GObject*, GParamSpec*, gpointer user_data)
+{
+    SettingsDialog* self = SETTINGS_DIALOG(user_data);
+    if (self->icloud_updating_ui) {
+        return;
+    }
+
+    const bool desired = adw_switch_row_get_active(self->icloud_require_auth_row) != FALSE;
+    const int32_t auto_sync = self->icloud_status.auto_sync_minutes > 0
+        ? self->icloud_status.auto_sync_minutes
+        : 15;
+    gtk_widget_set_sensitive(GTK_WIDGET(self->icloud_require_auth_row), FALSE);
+
+    auto* data = new IcloudTaskData{
+        .dialog_weak = orion::gtk::WeakRefWrapper(self),
+        .require_auth = desired,
+        .auto_sync_minutes = auto_sync,
+        .result = {},
+        .invalidate_cache = false,
+    };
+    GTask* task = g_task_new(
+        nullptr,
+        nullptr,
+        +[](GObject*, GAsyncResult* res, gpointer) {
+            auto* d = static_cast<IcloudTaskData*>(g_task_propagate_pointer(G_TASK(res), nullptr));
+            if (!d) {
+                return;
+            }
+            std::unique_ptr<IcloudTaskData> guard(d);
+            auto strong = d->dialog_weak.lock();
+            if (!strong) {
+                return;
+            }
+            settings_dialog_apply_icloud_status(SETTINGS_DIALOG(strong.get()), d->result);
+        },
+        nullptr
+    );
+    g_task_set_task_data(task, data, nullptr);
+    g_task_run_in_thread(
+        task,
+        +[](GTask* t, gpointer, gpointer task_data, GCancellable*) {
+            auto* d = static_cast<IcloudTaskData*>(task_data);
+            d->result = orion::icp::set_config(d->require_auth, d->auto_sync_minutes);
+            g_task_return_pointer(t, d, nullptr);
+        }
+    );
+    g_object_unref(task);
+}
+
+static void
+on_icloud_manage_account_clicked(GtkButton*, gpointer user_data)
+{
+    SettingsDialog* self = SETTINGS_DIALOG(user_data);
+    orion::gtk::WeakRefWrapper weak_self(self);
+    orion::gtk::icloud_account_dialog_present(
+        GTK_WIDGET(self),
+        self->icloud_status,
+        [weak_self](const orion::icp::Status& updated) {
+            auto strong = weak_self.lock();
+            if (!strong) {
+                return;
+            }
+            settings_dialog_apply_icloud_status(SETTINGS_DIALOG(strong.get()), updated);
+        }
+    );
+}
+
+static void
 settings_dialog_finalize(GObject* object)
 {
     SettingsDialog* self = SETTINGS_DIALOG(object);
@@ -1430,6 +1656,7 @@ settings_dialog_finalize(GObject* object)
     std::destroy_at(&self->filter_lists_observer_id);
     std::destroy_at(&self->filter_lists_sync_observer_id);
     std::destroy_at(&self->websites_settings_observer_id);
+    std::destroy_at(&self->icloud_status);
 
     G_OBJECT_CLASS(settings_dialog_parent_class)->finalize(object); // call up
 }
@@ -1442,6 +1669,9 @@ settings_dialog_init(SettingsDialog* win)
     std::construct_at(&win->filter_lists_observer_id);
     std::construct_at(&win->filter_lists_sync_observer_id);
     std::construct_at(&win->websites_settings_observer_id);
+    std::construct_at(&win->icloud_status);
+    win->icloud_updating_ui = false;
+    win->icloud_sync_pending = false;
     
 	gtk_widget_init_template(GTK_WIDGET(win));
 
@@ -1452,6 +1682,8 @@ settings_dialog_init(SettingsDialog* win)
     g_signal_connect(win->content_blocker_update_now_button, "clicked", G_CALLBACK(on_content_blocker_update_now_clicked), win);
     g_signal_connect(win->content_blocker_last_updated_label, "map", G_CALLBACK(on_content_blocker_information_map), win);
     g_signal_connect(win->configured_websites_list_view, "map", G_CALLBACK(on_configured_websites_list_view_map), win);
+    g_signal_connect(win->icloud_keychain_group, "map", G_CALLBACK(on_icloud_keychain_group_map), win);
+    g_signal_connect(win->icloud_require_auth_row, "notify::active", G_CALLBACK(on_icloud_require_auth_notify_active), win);
 
     GtkSelectionModel* selection = gtk_stack_get_pages(win->stack);
     defer([selection]{ g_object_unref(selection); });
@@ -1488,12 +1720,20 @@ settings_dialog_class_init(SettingsDialogClass* klass)
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, content_blocker_last_updated_label);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, content_blocker_active_rules_label);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, content_blocker_active_lists_label);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_keychain_group);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_status_row);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_sync_now_button);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_require_auth_row);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_account_row);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, icloud_manage_account_button);
 
 
     gtk_widget_class_bind_template_callback(widget_class, on_manage_search_engines_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_manage_website_data_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_manage_profiles_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_manage_passwords_clicked);
+    gtk_widget_class_bind_template_callback(widget_class, on_icloud_sync_now_clicked);
+    gtk_widget_class_bind_template_callback(widget_class, on_icloud_manage_account_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_reset_orion_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_manage_extensions_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_password_provider_help_clicked);
