@@ -696,10 +696,9 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
         //NOTE: specific known good user agent that avoids issues with cloudflare turnstile (https://www.scholarshipscanada.com/News/9/1415/Scholar-News) and also claude.ai
         //at time of writing, the "Ubuntu" substring seems to be freely replaceable while still passing these checks
         "user-agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
-        // Keep GPU compositing, 2D canvas, bfcache, DNS prefetch, and media/WebGL/WebRTC explicitly enabled.
+        // Keep GPU compositing, 2D canvas, bfcache, and media/WebGL/WebRTC explicitly enabled.
         "hardware-acceleration-policy", WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
         "enable-2d-canvas-acceleration", TRUE,
-        "enable-dns-prefetching", TRUE,
         "enable-page-cache", TRUE,
         "enable-smooth-scrolling", TRUE,
         "enable-webgl", TRUE,
