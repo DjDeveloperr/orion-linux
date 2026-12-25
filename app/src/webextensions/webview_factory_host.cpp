@@ -24,15 +24,9 @@
 #endif
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
-#include <cstring>
-#include <dirent.h>
-#include <fcntl.h>
 #include <map>
-#include <string_view>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <core/core_api.h>
@@ -505,51 +499,6 @@ WebExtensionWebViewFactoryImpl::on_gresource_font_scheme_request(WebKitURIScheme
     }
 }
 
-static bool
-is_apple_silicon_linux()
-{
-    struct stat st{};
-    if (stat("/sys/bus/platform/drivers/apple-dcp", &st) == 0) {
-        return true;
-    }
-    const int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return false;
-    }
-    char buf[512];
-    const ssize_t n = read(fd, buf, sizeof(buf));
-    close(fd);
-    if (n <= 0) {
-        return false;
-    }
-    return std::string_view(buf, static_cast<size_t>(n)).find("apple,") != std::string_view::npos;
-}
-
-static void
-add_apple_silicon_v4l2_sandbox_paths(WebKitWebContext* context)
-{
-    if (!context || !is_apple_silicon_linux()) {
-        return;
-    }
-
-    if (DIR* dev_dir = opendir("/dev")) {
-        while (struct dirent* entry = readdir(dev_dir)) {
-            const char* name = entry->d_name;
-            if ((std::strncmp(name, "video", 5) == 0 || std::strncmp(name, "media", 5) == 0) &&
-                std::isdigit(static_cast<unsigned char>(name[5]))) {
-                std::string path = std::string("/dev/") + name;
-                webkit_web_context_add_path_to_sandbox(context, path.c_str(), FALSE);
-            }
-        }
-        closedir(dev_dir);
-    }
-
-    struct stat st{};
-    if (stat("/sys/class/video4linux", &st) == 0) {
-        webkit_web_context_add_path_to_sandbox(context, "/sys/class/video4linux", TRUE);
-    }
-}
-
 using MemoryPressureSettingsPtr =
     UNIQUE_PTR(WebKitMemoryPressureSettings, webkit_memory_pressure_settings_free);
 
@@ -587,7 +536,8 @@ WebExtensionWebViewFactoryImpl::sync_web_context()
             "memory-pressure-settings", web_memory_pressure.get(),
             NULL
         )));
-        add_apple_silicon_v4l2_sandbox_paths(m_context.get());
+        // Note: WebKitGTK rejects /dev/* and /sys/* in webkit_web_context_add_path_to_sandbox()
+        // with g_critical; BubblewrapLauncher manages V4L2/DRM device bindings internally.
         register_schemes();
 
         // TODO: Should these gresource-font scheme registrations be made by calling

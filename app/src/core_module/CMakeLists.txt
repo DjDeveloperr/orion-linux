@@ -8,7 +8,12 @@ option(ORION_USE_SYSTEM_DEPS "Use system/vcpkg-provided dependencies instead of 
 # Intentionally use two separate options which can be useful in the future
 option(ORION_NET_USE_CURL "Use libcurl library as backend for network operations" ON)
 option(ORION_NET_USE_SOUP "Use libsoup library as backend for network operations" OFF)
-option(ORION_COMMON_USE_GLIB "Use glib library for orion_common" OFF)
+if (UNIX AND NOT APPLE)
+  set(ORION_COMMON_USE_GLIB_DEFAULT ON)
+else()
+  set(ORION_COMMON_USE_GLIB_DEFAULT OFF)
+endif()
+option(ORION_COMMON_USE_GLIB "Use glib library for orion_common" ${ORION_COMMON_USE_GLIB_DEFAULT})
 IF (WIN32)
   # For Windows use vcpkg to build curl + openssl
   add_subdirectory(cmake/windows_deps)
