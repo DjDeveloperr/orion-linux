@@ -467,6 +467,9 @@ void
 header_bar_set_sidebar_button_visible(HeaderBar* self, gboolean visible)
 {
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_button), visible);
+    if (self->sidebar_button_box) {
+        gtk_widget_set_visible(GTK_WIDGET(self->sidebar_button_box), visible);
+    }
 }
 
 GtkButton*
@@ -2743,9 +2746,9 @@ header_bar_realize(GtkWidget* widget)
 }
 
 static gboolean
-window_controls_start_should_be_visible(HeaderBar* self, gboolean controls_empty)
+window_controls_start_should_be_visible(HeaderBar* self, gboolean show_sidebar, gboolean controls_empty)
 {
-    return !controls_empty;
+    return !show_sidebar && !controls_empty;
 }
 
 static void
@@ -2761,28 +2764,36 @@ header_bar_root(GtkWidget* widget)
         return;
     }
 
-    GtkExpression* visibility_params[] = {
-        gtk_property_expression_new(
-            GTK_TYPE_WINDOW_CONTROLS,
-            gtk_object_expression_new(G_OBJECT(self->window_controls_start)),
-            "empty"
-        ),
-    };
-    GtkExpression* visibility_expression = gtk_cclosure_expression_new(
-        G_TYPE_BOOLEAN,
-        NULL,
-        G_N_ELEMENTS(visibility_params),
-        visibility_params,
-        G_CALLBACK(window_controls_start_should_be_visible),
-        NULL,
-        NULL
-    );
-    gtk_expression_bind(
-        visibility_expression,
-        self->window_controls_start,
-        "visible",
-        self
-    );
+    GtkWidget* overlay_split_view = gtk_widget_get_ancestor(widget, ADW_TYPE_OVERLAY_SPLIT_VIEW);
+    if (overlay_split_view) {
+        GtkExpression* visibility_params[] = {
+            gtk_property_expression_new(
+                ADW_TYPE_OVERLAY_SPLIT_VIEW,
+                gtk_object_expression_new(G_OBJECT(overlay_split_view)),
+                "show-sidebar"
+            ),
+            gtk_property_expression_new(
+                GTK_TYPE_WINDOW_CONTROLS,
+                gtk_object_expression_new(G_OBJECT(self->window_controls_start)),
+                "empty"
+            ),
+        };
+        GtkExpression* visibility_expression = gtk_cclosure_expression_new(
+            G_TYPE_BOOLEAN,
+            NULL,
+            G_N_ELEMENTS(visibility_params),
+            visibility_params,
+            G_CALLBACK(window_controls_start_should_be_visible),
+            NULL,
+            NULL
+        );
+        gtk_expression_bind(
+            visibility_expression,
+            self->window_controls_start,
+            "visible",
+            self
+        );
+    }
 
     g_signal_connect(win, "notify::profile-id", G_CALLBACK(on_profile_id_notify), self);
     header_bar_reload_profile(self);

@@ -18,66 +18,66 @@ template $MainWindow: Adw.ApplicationWindow {
     create-tab => $on_create_tab();
 
     child: Overlay {
-      Adw.ToolbarView main_toolbar_view {
-        // If the toolbar is in auto-show mode, we want to display
-        // it on top of the content (z-axis), not above it (y-axis).
-        extend-content-to-top-edge: true;
+      Adw.OverlaySplitView overlay_split_view {
+        show-sidebar: false; // initial state (avoids flickering)
+        min-sidebar-width: 210;
+        max-sidebar-width: 260;
+        sidebar-width-fraction: 0.16;
 
-        [top]
-        Gtk.Overlay top_bar_overlay {
-          [overlay]
-          Gtk.Revealer main_ui_revealer {
-            // this CSS class is important to avoid transparent background in the top header bar
-            styles ["window-bg-color-background"]
-            transition-type: slide_down;
-            transition-duration: 500; // milliseconds
-            reveal-child: true;
+        sidebar: $Sidebar sidebar {
+        };
 
-            child: Gtk.Box main_box {
-              orientation: vertical;
-              spacing: 0;
-              $HeaderBar header_bar {halign:fill; hexpand:true;}
-              $BookmarksBar bookmarks_bar {}
-              
-              $TabBar tab_bar {
-                hexpand: true;
-                halign: fill;
-                visible: true;
-              }
-              
-              $EraseElementsBar erase_elements_bar {
-                hexpand:true;
-                halign: center;
-                visible: false;
-              }
-              
-              $FindBar find_bar {}
+        content: Adw.OverlaySplitView js_sidebar_split_view {
+          show-sidebar: false;
+          sidebar-position: end;
 
-              //NOTE: only for debugging, shows current window id
-              Label {
-                label: bind ($get_window_id_label(template.window-id)) as <string>;
-                visible: false;
-              }
-            };
-          }
-        }
+          sidebar: $JsSidebar js_sidebar {
 
-        content: Adw.OverlaySplitView overlay_split_view {
-          show-sidebar: false; // initial state (avoids flickering)
-          min-sidebar-width: 196;
-          max-sidebar-width: 248;
-          sidebar-width-fraction: 0.17;
-
-          sidebar: $Sidebar sidebar {
           };
 
-          content: Adw.OverlaySplitView js_sidebar_split_view {
-            show-sidebar: false;
-            sidebar-position: end;
+          content: Adw.ToolbarView main_toolbar_view {
+            // If the toolbar is in auto-show mode, we want to display
+            // it on top of the content (z-axis), not above it (y-axis).
+            extend-content-to-top-edge: true;
 
-            sidebar: $JsSidebar js_sidebar {
+            [top]
+            Gtk.Overlay top_bar_overlay {
+              [overlay]
+              Gtk.Revealer main_ui_revealer {
+                // this CSS class is important to avoid transparent background in the top header bar
+                styles ["window-bg-color-background"]
+                transition-type: slide_down;
+                transition-duration: 500; // milliseconds
+                reveal-child: true;
 
-            };
+                child: Gtk.Box main_box {
+                  orientation: vertical;
+                  spacing: 0;
+                  $HeaderBar header_bar {halign:fill; hexpand:true;}
+                  $BookmarksBar bookmarks_bar {}
+
+                  $TabBar tab_bar {
+                    hexpand: true;
+                    halign: fill;
+                    visible: true;
+                  }
+
+                  $EraseElementsBar erase_elements_bar {
+                    hexpand:true;
+                    halign: center;
+                    visible: false;
+                  }
+
+                  $FindBar find_bar {}
+
+                  //NOTE: only for debugging, shows current window id
+                  Label {
+                    label: bind ($get_window_id_label(template.window-id)) as <string>;
+                    visible: false;
+                  }
+                };
+              }
+            }
 
             content: Box page_content_box {
               vexpand: true;
@@ -101,7 +101,7 @@ template $MainWindow: Adw.ApplicationWindow {
                   reveal-child: false;
                   Box {
                     halign: start;
-                    valign: end; 
+                    valign: end;
                     styles ["gray-background"]
 
                     Label link_label{}

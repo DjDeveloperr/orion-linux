@@ -523,7 +523,8 @@ favorites_show(Sidebar* sidebar, const std::vector<FavoriteSite>& sites)
         }
     }
 
-    gtk_widget_set_visible(grid, !sites.empty());
+    // Chrome-style vertical tabs mode does not show the 4x2 favorites tile grid
+    gtk_widget_set_visible(grid, FALSE);
     favorites_release_stale_tabs(sidebar);
     favorites_refresh_states(sidebar);
 }

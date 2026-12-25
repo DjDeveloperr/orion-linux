@@ -285,16 +285,11 @@ sidebar_set_sidebar_layout(Sidebar* self, gboolean enabled)
         gtk_widget_set_visible(widget, !enabled);
     }
 
-    // Chrome-style vertical tabs: hide Arc header/favorites/footer/divider; show only tabs + New Tab
-    GtkWidget* always_hidden_in_vertical[] = {
-        GTK_WIDGET(self->sidebar_layout_header),
-        GTK_WIDGET(self->today_divider),
-        GTK_WIDGET(self->sidebar_layout_footer),
-    };
-    for (GtkWidget* widget : always_hidden_in_vertical) {
-        gtk_widget_set_visible(widget, FALSE);
-    }
+    // Chrome-style full-height vertical tabs: top toggle/new-tab header + tabs + inline New Tab
+    gtk_widget_set_visible(GTK_WIDGET(self->sidebar_layout_header), enabled);
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_inline_new_tab_button), enabled);
+    gtk_widget_set_visible(GTK_WIDGET(self->today_divider), FALSE);
+    gtk_widget_set_visible(GTK_WIDGET(self->sidebar_layout_footer), FALSE);
 
     // Pinned tabs: titled rows in the sidebar layout, a 6-column icon grid otherwise. Change the bound
     // that does not conflict first (min must not exceed max).

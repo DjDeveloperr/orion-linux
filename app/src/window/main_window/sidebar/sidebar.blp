@@ -42,18 +42,18 @@ template $Sidebar: Box {
       }
     }
   }
-  // Sidebar layout (Tab Layout "vertical"): window controls, sidebar toggle and Back/Forward on top,
-  // then the address bar and the favourite tiles. The header bar's address bar and Back/Forward
-  // buttons are moved into address_host and nav_host (see header_bar_set_sidebar_hosts).
+  // Full-height vertical tabs header strip (matches titlebar height on the right):
+  // window controls (when start-aligned), sidebar collapse toggle, and quick New Tab button.
   Box sidebar_layout_header {
     orientation: vertical;
     visible: false;
-    spacing: 8;
-    margin-bottom: 4;
+    spacing: 0;
+    styles ["orion-sidebar-topbar"]
 
     WindowHandle {
       Box {
-        spacing: 2;
+        spacing: 4;
+        valign: center;
 
         WindowControls {
           side: start;
@@ -62,7 +62,7 @@ template $Sidebar: Box {
 
         Button sidebar_layout_toggle_button {
           icon-name: "ph-sidebar-symbolic";
-          tooltip-text: _("Hide Sidebar");
+          tooltip-text: _("Hide Vertical Tabs");
           valign: center;
           styles ["orion-chrome-icon-button"]
           clicked => $on_sidebar_button_clicked();
@@ -72,7 +72,16 @@ template $Sidebar: Box {
           hexpand: true;
         }
 
+        Button sidebar_header_new_tab_button {
+          icon-name: "ph-plus-symbolic";
+          tooltip-text: _("New Tab");
+          action-name: "win.new-tab";
+          valign: center;
+          styles ["orion-chrome-icon-button"]
+        }
+
         Box nav_host {
+          visible: false;
           valign: center;
           styles ["orion-nav-host"]
         }
@@ -80,20 +89,16 @@ template $Sidebar: Box {
     }
 
     Box address_host {
-      margin-start: 4;
-      margin-end: 4;
+      visible: false;
       styles ["orion-address-host"]
     }
 
-    // 4x2 grid of favourite tiles, filled by sidebar_layout_sections.cpp
+    // Kept hidden in Chrome-style vertical tabs mode (template child binding preserved)
     Grid favorites_grid {
       visible: false;
       column-homogeneous: true;
       column-spacing: 6;
       row-spacing: 6;
-      margin-start: 4;
-      margin-end: 4;
-      margin-top: 2;
     }
   }
 
@@ -411,13 +416,13 @@ template $Sidebar: Box {
                         formats: "AdwTabPage";
                         actions: move;
                       }
-                      hexpand:true;
-                      spacing: 6;
+                      hexpand: true;
+                      spacing: 8;
+                      styles ["hover-container"]
                       Expander {
                         margin-start: bind ($indent_to_margin(template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.indent)) as <int>;
                         expanded: bind ($get_tab_expander_expanded(template.item)) as <bool>;
-                        //visible: bind ($get_tab_expander_visible(template.child as <Widget>.root as <$MainWindow>.profile-id as <int>)) as <bool>;
-                        opacity: bind ($bool_to_float(template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.nested-tabs-expandable)) as <float>;
+                        visible: bind template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.nested-tabs-expandable;
                         sensitive: bind template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.nested-tabs-expandable;
                         notify::expanded => $on_tab_expander_notify_expanded();
                         notify::root => $on_tab_expander_notify_root();

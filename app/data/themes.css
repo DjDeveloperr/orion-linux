@@ -433,27 +433,28 @@ dimming {
 #main-window #header-bar-box #address-entry,
 #main-window .orion-address-host #address-entry {
   min-width: var(--address-entry-min-width);
-  padding-right: 34px; /* room for reload page button */
+  padding: 0 38px 0 36px; /* clean clearance for padlock (left) and reload (right) */
   margin-left: 0;
   margin-right: 0;
 }
 
 #main-window #header-bar-box #address-entry text,
 #main-window .orion-address-host #address-entry text {
-  padding-left: 24px; /* room for the padlock (certificate) button */
+  padding-left: 0;
+  color: var(--orion-text-primary);
 }
 
 /* extra room reserved only while the tab audio icon is actually shown, so the text isn't
    shortened when there's nothing playing and the icon is hidden */
 #main-window #header-bar-box #address-entry.has-audio-icon,
 #main-window .orion-address-host #address-entry.has-audio-icon {
-  padding-right: 62px;
+  padding-right: 66px;
 }
 
 #main-window #header-bar-box .overlay,
 #main-window .orion-address-host .overlay {
-  margin-left: 5px;
-  margin-right: 5px;
+  margin-left: 6px;
+  margin-right: 6px;
 }
 
 #main-window #header-bar-box .address-entry-container button,
@@ -462,7 +463,7 @@ dimming {
   padding: 0;
   min-height: 26px;
   min-width: 26px;
-  border-radius: 6px;
+  border-radius: 9999px;
   background: none;
   box-shadow: none;
   color: var(--orion-text-secondary);
@@ -1666,41 +1667,43 @@ dimming {
 
 #main-window.orion-dark {
   --window-bg-color: #000000;
-  --window-fg-color: #f0f0f0;
+  --window-fg-color: #f2f2f2;
   --view-bg-color: #000000;
-  --view-fg-color: #f0f0f0;
+  --view-fg-color: #f2f2f2;
   --headerbar-bg-color: #000000;
-  --headerbar-fg-color: #f0f0f0;
+  --headerbar-fg-color: #f2f2f2;
   --headerbar-backdrop-color: #000000;
-  --headerbar-border-color: #181818;
-  --sidebar-bg-color: #000000;
-  --sidebar-fg-color: #f0f0f0;
-  --sidebar-backdrop-color: #000000;
-  --sidebar-border-color: #181818;
-  --card-bg-color: #0e0e0e;
-  --popover-bg-color: #0e0e0e;
+  --headerbar-border-color: #1c1c1c;
+  --sidebar-bg-color: #050505;
+  --sidebar-fg-color: #f2f2f2;
+  --sidebar-backdrop-color: #050505;
+  --sidebar-border-color: #1c1c1c;
+  --card-bg-color: #111111;
+  --popover-bg-color: #111111;
   --orion-window-base: #000000;
-  --orion-chrome-fill: #0e0e0e;
-  --orion-chrome-fill-hover: #151515;
-  --orion-chrome-stroke: #1f1f1f;
-  --orion-chrome-stroke-focus: #333333;
-  --orion-tile-fill: #0e0e0e;
-  --orion-tile-hover-overlay: rgba(255, 255, 255, 0.05);
-  --orion-tile-pressed-overlay: rgba(255, 255, 255, 0.09);
-  --orion-tile-open-fill: #141414;
-  --orion-tile-open-stroke: #242424;
-  --orion-tile-active-fill: #1c1c1c;
-  --orion-tile-active-stroke: #303030;
-  --orion-row-hover: #121212;
-  --orion-row-pressed: #191919;
-  --orion-row-selected: #181818;
-  --orion-row-selected-stroke: #282828;
-  --orion-divider: #181818;
-  --orion-frame-stroke: #181818;
+  --orion-sidebar-surface: #050505;
+  --orion-chrome-fill: #131313;
+  --orion-chrome-fill-hover: #1a1a1a;
+  --orion-chrome-stroke: #242424;
+  --orion-chrome-stroke-focus: #424242;
+  --orion-tile-fill: #111111;
+  --orion-tile-hover-overlay: rgba(255, 255, 255, 0.06);
+  --orion-tile-pressed-overlay: rgba(255, 255, 255, 0.11);
+  --orion-tile-open-fill: #161616;
+  --orion-tile-open-stroke: #282828;
+  --orion-tile-active-fill: #1e1e1e;
+  --orion-tile-active-stroke: #343434;
+  --orion-row-hover: #141414;
+  --orion-row-pressed: #1d1d1d;
+  --orion-row-selected: #1c1c1c;
+  --orion-divider: #1c1c1c;
+  --orion-frame-stroke: #1c1c1c;
   --orion-page-surface: #000000;
-  --orion-text-primary: #f2f2f2;
-  --orion-text-secondary: #9c9c9c;
-  --orion-text-tertiary: #6e6e6e;
+  --orion-text-primary: #f4f4f4;
+  --orion-text-secondary: #b8b8b8;
+  --orion-text-tertiary: #848484;
+  --orion-icon-default: #cccccc;
+  --orion-icon-disabled: #555555;
   --orion-window-tint: #000000;
 }
 
@@ -1737,13 +1740,17 @@ dimming {
 .orion-space-4 { --orion-space-color: #e06c9f; } /* pink */
 .orion-space-5 { --orion-space-color: #c9a83a; } /* gold */
 
-/* Chrome-style vertical tabs: pitch-black/clean topbar + vertical tab rail + flush page */
+/* Chrome-style full-height vertical tabs on left + titlebar/omnibox beside it above page */
 #main-window.orion-sidebar-layout,
-#main-window.orion-sidebar-layout .sidebar-pane,
 #main-window.orion-sidebar-layout .window-bg-color-background,
-#main-window.orion-sidebar-layout #header-bar,
-#main-window.orion-sidebar-layout #sidebar {
+#main-window.orion-sidebar-layout #header-bar {
   background-color: var(--orion-window-tint);
+  box-shadow: none;
+}
+
+#main-window.orion-sidebar-layout .sidebar-pane,
+#main-window.orion-sidebar-layout #sidebar {
+  background-color: var(--orion-sidebar-surface, var(--orion-window-tint));
   box-shadow: none;
 }
 
@@ -1751,13 +1758,25 @@ dimming {
   border-bottom: 1px solid var(--orion-divider);
 }
 
-#main-window.orion-sidebar-layout #header-bar-box {
-  padding: 5px 8px;
-  min-height: 40px;
+#main-window.orion-sidebar-layout #header-bar-box,
+#main-window.orion-sidebar-layout #header-bar-box.mini-toolbar-header-bar-box {
+  padding: 6px 10px;
+  min-height: 46px;
 }
 
 #main-window.orion-sidebar-layout #sidebar {
-  padding: 6px;
+  padding: 0 8px 8px 8px;
+}
+
+#main-window.orion-sidebar-layout .orion-sidebar-topbar {
+  min-height: 46px;
+  padding: 6px 2px;
+  margin-bottom: 0;
+}
+
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar {
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 #main-window.orion-sidebar-layout .sidebar-pane {
@@ -1787,20 +1806,26 @@ dimming {
   box-shadow: none;
 }
 
-/* Flat icon button for chrome on the window background (OrionChromeIconButtonStyle), every tab layout */
+/* Flat circular icon buttons for chrome (Chrome-style toolbar & sidebar rail) */
 #main-window .orion-chrome-icon-button,
 #main-window .orion-nav-host .toolbar-button,
 #main-window #header-bar-box .toolbar-button,
 #main-window #header-bar-box .toolbar-button > button {
-  min-width: 30px;
-  min-height: 30px;
+  min-width: 32px;
+  min-height: 32px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 9999px;
   background: none;
   box-shadow: none;
-  color: var(--orion-text-secondary);
+  color: var(--orion-icon-default, var(--orion-text-secondary));
   -gtk-icon-size: 16px;
   transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+#main-window .orion-chrome-icon-button:backdrop,
+#main-window #header-bar-box .toolbar-button:backdrop,
+#main-window #header-bar-box .toolbar-button > button:backdrop {
+  color: var(--orion-text-secondary);
 }
 
 #main-window .orion-chrome-icon-button:hover,
@@ -1820,38 +1845,71 @@ dimming {
 }
 
 #main-window .orion-chrome-icon-button:disabled,
-#main-window .orion-nav-host .toolbar-button:disabled {
-  opacity: 0.4;
+#main-window .orion-nav-host .toolbar-button:disabled,
+#main-window #header-bar-box .toolbar-button:disabled,
+#main-window #header-bar-box .toolbar-button > button:disabled,
+#main-window #header-bar-box .toolbar-button:disabled image,
+#main-window #header-bar-box .toolbar-button > button:disabled image {
+  color: #6e6e6e;
+  opacity: 1;
 }
 
-/* Page title in the top strip (the address lives in the sidebar) */
+/* Page title in the top strip (unused while omnibox stays in HeaderBar) */
 #main-window .orion-page-title {
   font-size: 12.5px;
   color: var(--orion-text-tertiary);
   margin: 0 12px 0 4px;
 }
 
-/* Address pill in the toolbar (Chrome-style omnibox) */
+/* Chrome-style capsule pill omnibox in the toolbar */
 #main-window #header-bar-box .address-entry-container {
-  margin-left: 8px;
-  margin-right: 8px;
+  margin-left: 10px;
+  margin-right: 10px;
 }
 
-#main-window #header-bar-box #address-entry {
-  min-height: 32px;
-  border-radius: 10px;
+#main-window #header-bar-box #address-entry,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry {
+  min-height: 34px;
+  padding: 0 38px 0 36px;
+  border-radius: 9999px;
+  font-size: 13.5px;
   background-color: var(--orion-chrome-fill);
   box-shadow: inset 0 0 0 1px var(--orion-chrome-stroke);
   color: var(--orion-text-primary);
 }
 
-#main-window #header-bar-box #address-entry:hover {
+#main-window #header-bar-box #address-entry:backdrop,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry:backdrop {
+  color: var(--orion-text-primary);
+}
+
+#main-window #header-bar-box #address-entry text,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry text {
+  padding-left: 0;
+  color: var(--orion-text-primary);
+}
+
+#main-window #header-bar-box #address-entry:backdrop text {
+  color: var(--orion-text-secondary);
+}
+
+#main-window #header-bar-box #address-entry:hover,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry:hover {
   background-color: var(--orion-chrome-fill-hover);
 }
 
-#main-window #header-bar-box #address-entry:focus-within {
+#main-window #header-bar-box #address-entry:focus-within,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
   background-color: var(--orion-chrome-fill-hover);
   box-shadow: inset 0 0 0 1px var(--orion-chrome-stroke-focus, var(--orion-chrome-stroke));
+}
+
+#main-window #header-bar-box .address-entry-container button {
+  color: var(--orion-icon-default, var(--orion-text-secondary));
+}
+
+#main-window #header-bar-box .address-entry-container button:backdrop {
+  color: var(--orion-text-secondary);
 }
 
 /* Address pill in the sidebar */
@@ -1884,14 +1942,31 @@ dimming {
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row,
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child,
 #main-window .orion-sidebar-row {
-  min-height: 32px;
+  min-height: 34px;
   margin: 1px 0;
-  padding: 0 6px 0 8px;
+  padding: 0 8px 0 10px;
   border-radius: 8px;
+  border: none;
+  outline: none;
   background: none;
   box-shadow: none;
   color: var(--orion-text-secondary);
   font-size: 13px;
+  transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:focus,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:focus-visible,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child:focus,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child:focus-visible {
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
+
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:backdrop,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child:backdrop {
+  color: var(--orion-text-secondary);
 }
 
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:hover,
@@ -1910,13 +1985,92 @@ dimming {
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:selected,
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child:selected {
   background-color: var(--orion-row-selected);
-  box-shadow: inset 0 0 0 1px var(--orion-row-selected-stroke, transparent);
+  border: none;
+  outline: none;
+  box-shadow: none;
   color: var(--orion-text-primary);
   font-weight: 500;
 }
 
+/* Close button on vertical tabs: only reveal on hover or on the active tab */
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row .show-on-hover {
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:hover .show-on-hover,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:selected .show-on-hover {
+  opacity: 0.72;
+}
+
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row .show-on-hover:hover {
+  opacity: 1;
+}
+
 #main-window .orion-sidebar-row {
-  padding: 0 8px;
+  padding: 0 10px;
+  font-weight: 400;
+}
+
+/* Native user verification dialog (PAM / fprintd / FIDO hardware key) */
+.orion-auth-dialog {
+  background-color: #0b0b0b;
+  color: #f4f4f4;
+}
+
+.orion-auth-icon {
+  color: #e8e8e8;
+  opacity: 0.92;
+}
+
+.orion-auth-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #f4f4f4;
+}
+
+.orion-auth-subtitle {
+  font-size: 13px;
+  color: #9a9a9a;
+}
+
+.orion-auth-chip {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: #141414;
+  border: 1px solid #262626;
+  color: #e0e0e0;
+  font-size: 13px;
+}
+
+.orion-auth-chip-active {
+  background-color: #151c17;
+  border-color: #2c4a35;
+  color: #d7f5de;
+}
+
+.orion-auth-chip-pair {
+  background-color: #161822;
+  border-color: #2f3a5c;
+  color: #dce4ff;
+}
+
+.orion-auth-error {
+  color: #ff6b6b;
+  font-size: 12.5px;
+}
+
+.orion-auth-entry {
+  min-height: 38px;
+  border-radius: 10px;
+  background-color: #131313;
+  border: 1px solid #2a2a2a;
+  color: #f4f4f4;
+}
+
+.orion-auth-entry:focus-within {
+  border-color: #4f4f4f;
+  background-color: #181818;
 }
 
 #main-window .orion-new-tab-row {

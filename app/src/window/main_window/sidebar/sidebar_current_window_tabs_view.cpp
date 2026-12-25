@@ -872,6 +872,18 @@ on_tab_favicon_notify_root(GtkImage* favicon, GParamSpec* pspec, gpointer user_d
     }
 }
 
+static gboolean
+tab_title_or_fallback_transform(GBinding* binding, const GValue* from_value, GValue* to_value, gpointer user_data)
+{
+    const char* title = g_value_get_string(from_value);
+    if (!title || title[0] == '\0') {
+        g_value_set_static_string(to_value, _("New Tab"));
+    } else {
+        g_value_set_string(to_value, title);
+    }
+    return TRUE;
+}
+
 void
 on_tab_title_notify_root(GtkLabel* label, GParamSpec* pspec, gpointer user_data)
 {
@@ -897,7 +909,7 @@ on_tab_title_notify_root(GtkLabel* label, GParamSpec* pspec, gpointer user_data)
         container, "tab-title",
         label, "label",
         GBindingFlags(G_BINDING_DEFAULT | G_BINDING_SYNC_CREATE), // SYNC_CREATE is needed to work correctly
-        orion::gtk::string_transform_to,
+        tab_title_or_fallback_transform,
         NULL, // no "from" transform
         NULL, // user data
         NULL  // destroy notify

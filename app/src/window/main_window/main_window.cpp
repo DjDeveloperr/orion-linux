@@ -1329,8 +1329,8 @@ change_sidebar_visibility(MainWindow* self, gboolean is_visible)
 
     gboolean auto_show_sidebar = main_window_get_auto_show_sidebar_in_current_screen_mode(self);
 
-    // Keep the top-bar sidebar toggle visible in Chrome-style vertical tabs layout (sidebar has no duplicate header)
-    header_bar_set_sidebar_button_visible(self->header_bar, self->sidebar_layout || auto_show_sidebar || !is_visible);
+    // Show the top-bar sidebar button only when the full-height sidebar is collapsed (or in auto-show mode)
+    header_bar_set_sidebar_button_visible(self->header_bar, auto_show_sidebar || !is_visible);
 }
 
 // Persists the setting
@@ -1584,7 +1584,7 @@ main_window_apply_sidebar_layout(MainWindow* self, gboolean enabled)
 
     gboolean is_visible = adw_overlay_split_view_get_show_sidebar(self->overlay_split_view);
     gboolean auto_show_sidebar = main_window_get_auto_show_sidebar_in_current_screen_mode(self);
-    header_bar_set_sidebar_button_visible(self->header_bar, enabled || auto_show_sidebar || !is_visible);
+    header_bar_set_sidebar_button_visible(self->header_bar, auto_show_sidebar || !is_visible);
 
     main_window_update_sidebar_hosts(self);
 }
