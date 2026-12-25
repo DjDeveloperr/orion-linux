@@ -109,6 +109,12 @@ public:
     // after which the on-stop callback has already fired — do not pump again.
     bool pump();
 
+    int backend_fd() const { return uv_backend_fd(&m_loop); }
+    int backend_timeout() {
+        uv_update_time(&m_loop);
+        return uv_backend_timeout(&m_loop);
+    }
+
     Error request_stop_main(std::function<void()> cb);
 
     void dispatch(std::shared_ptr<Job> job);

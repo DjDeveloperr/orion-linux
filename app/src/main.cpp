@@ -5,7 +5,115 @@
 #include <gtk/gtk.h>
 #include <signal.h>
 #include <atomic>
+#include <cmath>
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdint.h>
 #include <string_view>
+#include <sys/stat.h>
+#include <time.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+
+extern "C" {
+
+// On NVIDIA Linux DRM drivers, non-DRM-master clients get EPERM from DRM_IOCTL_WAIT_VBLANK,
+// causing WebKitGTK's DisplayVBlankMonitorDRM to fall back to a 60Hz timer even on 120Hz/240Hz
+// monitors. Pass through to real drmWaitVBlank on drivers that allow it (AMD/Intel/Asahi),
+// and pace cleanly to the active CRTC's real hardware refresh rate on EPERM.
+__attribute__((visibility("default")))
+int drmWaitVBlank(int fd, drmVBlankPtr vbl)
+{
+    using DrmWaitVBlankFn = int (*)(int, drmVBlankPtr);
+    static DrmWaitVBlankFn real_fn = nullptr;
+    if (!real_fn) {
+        real_fn = reinterpret_cast<DrmWaitVBlankFn>(dlsym(RTLD_NEXT, "drmWaitVBlank"));
+    }
+    const int ret = real_fn ? real_fn(fd, vbl) : -EPERM;
+    if (ret == 0) {
+        return 0;
+    }
+    if (ret != -EPERM && !(ret == -1 && errno == EPERM)) {
+        return ret;
+    }
+
+    static thread_local uint64_t next_ns = 0;
+    static thread_local uint64_t last_probe_ns = 0;
+    static thread_local double cached_hz = 0.0;
+
+    struct timespec now_ts{};
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
+    const uint64_t now_ns =
+        static_cast<uint64_t>(now_ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(now_ts.tv_nsec);
+
+    // Re-probe active CRTC refresh rate every 2s so live Hyprland mode switches (120Hz <-> 240Hz) apply automatically.
+    if (cached_hz <= 0.0 || now_ns - last_probe_ns > 2000000000ULL) {
+        double detected_hz = 0.0;
+        drmModeRes* res = drmModeGetResources(fd);
+        if (res) {
+            uint32_t req_crtc = 0;
+            if (vbl) {
+                const uint32_t t = static_cast<uint32_t>(vbl->request.type);
+                if (t & DRM_VBLANK_HIGH_CRTC_MASK) {
+                    req_crtc = (t & DRM_VBLANK_HIGH_CRTC_MASK) >> DRM_VBLANK_HIGH_CRTC_SHIFT;
+                } else if (t & DRM_VBLANK_SECONDARY) {
+                    req_crtc = 1;
+                }
+            }
+            auto extract_hz = [](drmModeCrtc* crtc) -> double {
+                if (!crtc || !crtc->mode_valid) {
+                    return 0.0;
+                }
+                if (crtc->mode.clock > 0 && crtc->mode.htotal > 0 && crtc->mode.vtotal > 0) {
+                    return (static_cast<double>(crtc->mode.clock) * 1000.0) /
+                        (static_cast<double>(crtc->mode.htotal) * static_cast<double>(crtc->mode.vtotal));
+                }
+                if (crtc->mode.vrefresh > 0) {
+                    return static_cast<double>(crtc->mode.vrefresh);
+                }
+                return 0.0;
+            };
+            if (static_cast<int>(req_crtc) < res->count_crtcs) {
+                drmModeCrtc* crtc = drmModeGetCrtc(fd, res->crtcs[req_crtc]);
+                detected_hz = extract_hz(crtc);
+                if (crtc) {
+                    drmModeFreeCrtc(crtc);
+                }
+            }
+            if (detected_hz <= 0.0) {
+                for (int i = 0; i < res->count_crtcs; ++i) {
+                    drmModeCrtc* crtc = drmModeGetCrtc(fd, res->crtcs[i]);
+                    detected_hz = extract_hz(crtc);
+                    if (crtc) {
+                        drmModeFreeCrtc(crtc);
+                    }
+                    if (detected_hz > 0.0) {
+                        break;
+                    }
+                }
+            }
+            drmModeFreeResources(res);
+        }
+        cached_hz = (detected_hz >= 30.0 && detected_hz <= 1000.0) ? detected_hz : 120.0;
+        last_probe_ns = now_ns;
+    }
+
+    const uint32_t seq = vbl ? vbl->request.sequence : 0;
+    if (seq > 0) {
+        const uint64_t period_ns = static_cast<uint64_t>(std::llround(1000000000.0 / cached_hz));
+        if (next_ns == 0 || now_ns > next_ns + period_ns * 2) {
+            next_ns = now_ns;
+        }
+        next_ns += period_ns * static_cast<uint64_t>(seq);
+        struct timespec target_ts{};
+        target_ts.tv_sec = static_cast<time_t>(next_ns / 1000000000ULL);
+        target_ts.tv_nsec = static_cast<long>(next_ns % 1000000000ULL);
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_ts, nullptr);
+    }
+    return 0;
+}
+
+} // extern "C"
 
 #include "app.h"
 #include "app_downloader.h"
@@ -20,37 +128,92 @@
 #include <common/src/file_system.h>
 #include <common/src/defer.h>
 #include <common/src/uri.h>
+#include <common/src/run_loop.h>
 
-struct IterationData {
-    GMainContext* context;
-    GApplication* app;
+struct UvGSource {
+    GSource base;
+    orion::RunLoop* run_loop;
+    GMainLoop* main_loop;
+    gpointer fd_tag;
+    gint wakeup_pending;
 };
 
-static bool
-iteration_cb(void* user_data)
+static gboolean
+uv_source_prepare(GSource* source, gint* timeout)
 {
-    //log_verbatim("iteration_cb()");
-    auto data = static_cast<IterationData*>(user_data);
+    auto* s = reinterpret_cast<UvGSource*>(source);
+    if (g_atomic_int_get(&s->wakeup_pending)) {
+        *timeout = 0;
+        return TRUE;
+    }
+    const int t = s->run_loop->backend_timeout();
+    *timeout = t;
+    return t == 0 ? TRUE : FALSE;
+}
 
-    int n = 0;
-
-    // The iteration step must not block, this would break core run loop functionality
-    // eg., timer watchers would not work correctly
-    while (g_main_context_pending(data->context)) {
-        g_main_context_iteration(data->context, false);
-        n++;
-        if (n > 20) {
-            // Safety measure to avoid some latency issues where this loop could steal execution time
-            break;
+static gboolean
+uv_source_check(GSource* source)
+{
+    auto* s = reinterpret_cast<UvGSource*>(source);
+    if (g_atomic_int_get(&s->wakeup_pending)) {
+        return TRUE;
+    }
+    if (s->fd_tag != nullptr) {
+        const GIOCondition revents = g_source_query_unix_fd(source, s->fd_tag);
+        if (revents != 0) {
+            return TRUE;
         }
     }
+    return s->run_loop->backend_timeout() == 0 ? TRUE : FALSE;
+}
 
-    return orion_app_is_running(ORION_APP(data->app));
+static gboolean
+uv_source_dispatch(GSource* source, GSourceFunc, gpointer)
+{
+    auto* s = reinterpret_cast<UvGSource*>(source);
+    g_atomic_int_set(&s->wakeup_pending, 0);
+    if (!s->run_loop->pump()) {
+        g_main_loop_quit(s->main_loop);
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static GSourceFuncs g_uv_source_funcs = {
+    uv_source_prepare,
+    uv_source_check,
+    uv_source_dispatch,
+    nullptr,
+    nullptr,
+    nullptr,
+};
+
+static void
+configure_nvidia_webkit_defaults()
+{
+    struct stat st{};
+    if (stat("/sys/module/nvidia_drm", &st) != 0) {
+        return;
+    }
+    // GTK 4.24's GL renderer avoids multi-GPU Vulkan probing stalls on NVIDIA Wayland.
+    setenv("GSK_RENDERER", "gl", 0);
+    // WebKitGTK's GStreamer DMABuf + GL video sinks fail with GL_INVALID_OPERATION on NVIDIA EGL
+    // (rendering solid green/white boxes for HTML5 <video>, e.g. github.com hero).
+    setenv("WEBKIT_GST_DMABUF_SINK_DISABLED", "1", 0);
+    setenv("WEBKIT_GST_DISABLE_GL_SINK", "1", 0);
+    // nvcodec fails CUDA init inside WebKit's bwrap sandbox, breaking AV1/H.265 fallback.
+    setenv(
+        "GST_PLUGIN_FEATURE_RANK",
+        "nvh265dec:0,nvh264dec:0,nvav1dec:0,nvvp8dec:0,nvvp9dec:0,nvmpeg2videodec:0,nvmpeg4videodec:0,nvmpegvideodec:0",
+        0
+    );
 }
 
 static orion::Error
 init(int argc, char** argv, char** envp, int* exit_status)
 {
+    configure_nvidia_webkit_defaults();
+
     bool debug_mode = false;
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--debug") {
@@ -228,16 +391,45 @@ init(int argc, char** argv, char** envp, int* exit_status)
             *exit_status = EXIT_SUCCESS; // hard-coded at the moment
         }
 
-        // Get the default GMainContext. There should be no need to destroy it, from documentation:
-        // "The data is owned by the called function."
+        // Drive libuv natively inside GLib's GMainLoop via its epoll fd + wakeup hook.
+        // This eliminates the 1ms polling timer and preserves native Wayland frame pacing.
         GMainContext* context = g_main_context_default();
+        GMainLoop* main_loop = g_main_loop_new(context, FALSE);
+        orion::RunLoop* run_loop = orion::tls_run_loop();
 
-        IterationData data{};
-        data.context = context;
-        data.app = app;
+        auto* uv_source = reinterpret_cast<UvGSource*>(
+            g_source_new(&g_uv_source_funcs, sizeof(UvGSource)));
+        uv_source->run_loop = run_loop;
+        uv_source->main_loop = main_loop;
+        uv_source->fd_tag = nullptr;
+        g_atomic_int_set(&uv_source->wakeup_pending, 1);
 
-        core_api->set_iteration(iteration_cb, &data, std::chrono::milliseconds{1});
-        core_api->start_run_loop();
+        const int uv_fd = run_loop->backend_fd();
+        if (uv_fd >= 0) {
+            uv_source->fd_tag = g_source_add_unix_fd(
+                &uv_source->base,
+                uv_fd,
+                static_cast<GIOCondition>(G_IO_IN | G_IO_OUT | G_IO_ERR | G_IO_HUP));
+        }
+
+        run_loop->set_wakeup_hook([uv_source, context]() {
+            g_atomic_int_set(&uv_source->wakeup_pending, 1);
+            g_main_context_wakeup(context);
+        });
+
+        g_source_attach(&uv_source->base, context);
+        core_api->prepare_run_loop();
+
+        g_main_loop_run(main_loop);
+
+        run_loop->set_wakeup_hook(nullptr);
+        g_source_destroy(&uv_source->base);
+        g_source_unref(&uv_source->base);
+
+        while (g_main_context_pending(context)) {
+            g_main_context_iteration(context, FALSE);
+        }
+        g_main_loop_unref(main_loop);
 
         orion_app_cleanup(ORION_APP(app));
     }

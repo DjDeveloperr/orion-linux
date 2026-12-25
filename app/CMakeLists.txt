@@ -293,6 +293,7 @@ pkg_check_modules(LIBADWAITA1 REQUIRED IMPORTED_TARGET libadwaita-1>=1.7)
 pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(PANGOFC REQUIRED IMPORTED_TARGET pangofc)
+pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 
 
 set(LIBBACKTRACE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/core_module/third_party/libbacktrace)
@@ -331,7 +332,13 @@ target_link_libraries(${APPLICATION_COMMAND}
     PRIVATE PkgConfig::LIBSECRET
     PRIVATE PkgConfig::FONTCONFIG
     PRIVATE PkgConfig::PANGOFC
+    PRIVATE PkgConfig::LIBDRM
+    PRIVATE ${CMAKE_DL_LIBS}
     orion_core
+)
+
+target_link_options(${APPLICATION_COMMAND}
+    PRIVATE -Wl,--export-dynamic-symbol=drmWaitVBlank
 )
 
 set_target_properties(${APPLICATION_COMMAND} PROPERTIES

@@ -621,6 +621,13 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
         NULL
     );
 
+    if (WebKitFeatureList* features = webkit_settings_get_all_features()) {
+        if (WebKitFeature* near60 = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPS")) {
+            webkit_settings_set_feature_enabled(settings, near60, FALSE);
+        }
+        webkit_feature_list_unref(features);
+    }
+
     WebKitUserContentManager* user_content_manager = webkit_user_content_manager_new();
     OrionWebkitWebview* orion_webkit_webview = NULL;
     if(!related_view)
