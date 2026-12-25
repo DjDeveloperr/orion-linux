@@ -45,12 +45,12 @@ template $HeaderBar : Box {
       Box toolbar_box {
         hexpand: true;
         halign: fill;
-        ScrolledWindow {
-          vscrollbar-policy: never;
+        Box {
           hexpand: true;
-          Box {
-            Box start_box { // the original HeaderBarStart
-              halign: fill;
+          halign: fill;
+          Box start_box { // the original HeaderBarStart
+            hexpand: false;
+            halign: fill;
 
               // Sidebar Button with label
               Box sidebar_button_box {
@@ -110,6 +110,15 @@ template $HeaderBar : Box {
                       pressed => $claim_sequence();
                       released => $on_forward_button_secondary_released(forward_button);
                     }
+                  }
+
+                  Button reload_page_button {
+                    name: "reload";
+                    tooltip-text: _("Reload Page");
+                    margin-start: 2;
+                    valign: center;
+                    styles ["toolbar-button"]
+                    icon-name: "ph-arrow-clockwise-symbolic";
                   }
                 }
 
@@ -254,10 +263,6 @@ template $HeaderBar : Box {
                   visible: bind template.root as <$MainWindow>.tab-view as <$OrionWebviewTabView>.any-tab-playing-audio;
                   styles ["bland-background"]
                   clicked => $on_tab_audio_button_clicked();
-                }
-                Button reload_page_button {
-                  tooltip-text: _("Reload Page");
-                  icon-name: "ph-arrow-clockwise-symbolic";
                 }
               }
 
@@ -475,8 +480,7 @@ template $HeaderBar : Box {
                 }
               }
             } // end of end-widget
-          } // child box of ScrolledWindow
-        } // ScrolledWindow
+        } // direct toolbar items box
 
         // Static box with Main Menu button and window controls (minimize, maximize, close)
         Box static_box {

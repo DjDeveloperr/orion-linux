@@ -108,15 +108,23 @@ template $MainWindow: Adw.ApplicationWindow {
 
                 [overlay]
                 Gtk.Revealer link_overlay_revealer {
+                  name: "link-overlay-revealer";
                   can-target: false; //To prevent this overlay from blocking mouse inputs
+                  halign: start;
+                  valign: end;
                   transition-type: crossfade;
                   reveal-child: false;
                   Box {
                     halign: start;
                     valign: end;
-                    styles ["gray-background"]
+                    styles ["orion-link-pill"]
 
-                    Label link_label{}
+                    Label link_label {
+                      xalign: 0;
+                      ellipsize: middle;
+                      max-width-chars: 80;
+                      styles ["orion-link-pill-label"]
+                    }
                   }
                 }
               }

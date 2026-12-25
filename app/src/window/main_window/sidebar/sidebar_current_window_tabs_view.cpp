@@ -262,6 +262,10 @@ on_pinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer 
 gboolean
 on_pinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
+    if (GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data))) {
+        gtk_widget_remove_css_class(row_widget, "dnd-highlight-whole");
+    }
+
     //relies on existing in the same address space as all other windows
     GdkDrag* drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(self));
     GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source");
@@ -421,6 +425,10 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
 gboolean
 on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
+    if (GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data))) {
+        gtk_widget_remove_css_class(row_widget, "dnd-highlight-whole");
+    }
+
     //relies on existing in the same address space as all other windows
     GdkDrag* drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(self));
     GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-tab-page-dnd-source");
@@ -516,29 +524,16 @@ on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble
     return FALSE;
 }
 
-struct StringAndNullTerm {
-    const char* string;
-    const char* term = NULL;
-};
-
 GdkDragAction
 on_tab_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer user_data)
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
-
-
     GtkWidget* widget = gtk_list_item_get_child(listitem);
     graphene_rect_t row_rectangle;
 
-    StringAndNullTerm css_class;
-
-    if(gtk_widget_compute_bounds(widget, widget, &row_rectangle))
-    {
-        css_class.string = "dnd-highlight-whole";
+    if (widget && gtk_widget_compute_bounds(widget, widget, &row_rectangle)) {
+        gtk_widget_add_css_class(widget, "dnd-highlight-whole");
     }
-
-    //uses the fact that StringAndNullTerm* is equivalent to a 2 element array of const char*, last one being a NULL terminator
-    gtk_widget_set_css_classes(widget, reinterpret_cast<const char**>(&css_class));
 
     return GDK_ACTION_MOVE;
 }
@@ -547,10 +542,11 @@ GdkDragAction
 on_tab_drop_target_leave(GtkDropTarget* self, gdouble x, gdouble y, gpointer user_data)
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
+    GtkWidget* widget = gtk_list_item_get_child(listitem);
 
-    const char* empty_string_array[1] = {NULL};
-
-    gtk_widget_set_css_classes(gtk_list_item_get_child(listitem), empty_string_array);
+    if (widget) {
+        gtk_widget_remove_css_class(widget, "dnd-highlight-whole");
+    }
 
     return GDK_ACTION_MOVE;
 }
@@ -610,6 +606,16 @@ on_tab_event_controller_motion_enter(GtkListItem* item)
     GtkWidget* box = gtk_list_item_get_child(item);
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(box)));
     if(!win) return;
+
+    // Chrome-style vertical tabs: suppress flickering tab_preview popovers and use native tooltip
+    GtkWidget* sidebar_widget = gtk_widget_get_ancestor(box, APP_SIDEBAR_TYPE);
+    if (sidebar_widget && sidebar_get_sidebar_layout(APP_SIDEBAR(sidebar_widget))) {
+        AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
+        const char* title = page ? adw_tab_page_get_title(page) : NULL;
+        gtk_widget_set_tooltip_text(box, (title && title[0] != '\0') ? title : NULL);
+        return;
+    }
+    gtk_widget_set_tooltip_text(box, NULL);
 
     GAction* setting = g_action_map_lookup_action(G_ACTION_MAP(win), "show-tab-preview-on-hover");
     GVariant* var = g_action_get_state(setting);

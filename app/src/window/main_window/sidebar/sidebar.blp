@@ -73,6 +73,7 @@ template $Sidebar: Box {
         }
 
         Button sidebar_header_new_tab_button {
+          visible: false;
           icon-name: "ph-plus-symbolic";
           tooltip-text: _("New Tab");
           action-name: "win.new-tab";
@@ -266,9 +267,25 @@ template $Sidebar: Box {
                     orientation: horizontal;
                     margin-start: 0; // fixes alignment issue of icon image
                     Overlay {
-                      Image {
-                        gicon: bind (template.item as <Adw.TabPage>).icon as <Gio.Icon>;
-                        pixel-size: 16;
+                      Box {
+                        valign: center;
+                        halign: center;
+                        Spinner {
+                          width-request: 14;
+                          height-request: 14;
+                          margin-start: 1;
+                          margin-end: 1;
+                          halign: center;
+                          valign: center;
+                          visible: bind template.item as <Adw.TabPage>.loading as <bool>;
+                          spinning: bind template.item as <Adw.TabPage>.loading as <bool>;
+                          styles ["orion-tab-spinner"]
+                        }
+                        Image {
+                          gicon: bind (template.item as <Adw.TabPage>).icon as <Gio.Icon>;
+                          pixel-size: 16;
+                          visible: bind ($invert_bool(template.item as <Adw.TabPage>.loading)) as <bool>;
+                        }
                       }
                       [overlay]
                       Button {
@@ -429,11 +446,31 @@ template $Sidebar: Box {
                         resize-toplevel: false;
                         valign:center;
                       }
-                      Image {
-                        gicon: bind (template.item as <Adw.TabPage>).icon as <Gio.Icon>;
-                        pixel-size: 16;
-                        //visible: bind ($get_tab_icon_visible(template.item)) as <bool>;
-                        notify::root => $on_tab_favicon_notify_root();
+                      Box {
+                        valign: center;
+                        halign: center;
+                        Spinner {
+                          width-request: 14;
+                          height-request: 14;
+                          margin-start: 1;
+                          margin-end: 1;
+                          halign: center;
+                          valign: center;
+                          visible: bind template.item as <Adw.TabPage>.loading as <bool>;
+                          spinning: bind template.item as <Adw.TabPage>.loading as <bool>;
+                          styles ["orion-tab-spinner"]
+                        }
+                        Box {
+                          valign: center;
+                          halign: center;
+                          visible: bind ($invert_bool(template.item as <Adw.TabPage>.loading)) as <bool>;
+                          Image {
+                            gicon: bind (template.item as <Adw.TabPage>).icon as <Gio.Icon>;
+                            pixel-size: 16;
+                            //visible: bind ($get_tab_icon_visible(template.item)) as <bool>;
+                            notify::root => $on_tab_favicon_notify_root();
+                          }
+                        }
                       }
                       Label {
                         ellipsize: end;

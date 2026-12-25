@@ -155,6 +155,20 @@ clear_box_or_grid(GtkWidget* container)
     }
 }
 
+// True when widget itself or any ancestor inside sidebar is explicitly hidden.
+// Works even before sidebar itself is mapped/shown by AdwOverlaySplitView.
+bool
+is_container_hidden_in_sidebar(GtkWidget* widget, GtkWidget* sidebar)
+{
+    if (!widget) return true;
+    for (GtkWidget* w = widget; w && w != sidebar; w = gtk_widget_get_parent(w)) {
+        if (!gtk_widget_get_visible(w)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string
 page_url(AdwTabPage* page)
 {
@@ -538,6 +552,11 @@ favorites_reload(Sidebar* sidebar)
     MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(sidebar));
     if (!state || !win) return;
 
+    SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
+    if (is_container_hidden_in_sidebar(GTK_WIDGET(widgets.favorites_grid), GTK_WIDGET(sidebar))) {
+        return;
+    }
+
     uint64_t generation = state->favorites_generation = next_generation();
     orion::gtk::WeakRefWrapper sidebar_weak(sidebar);
     orion::favorites::load(main_window_get_current_profile_id(win),
@@ -643,6 +662,11 @@ space_dots_reload(Sidebar* sidebar)
     SidebarLayoutState* state = get_state(sidebar);
     MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(sidebar));
     if (!state || !win) return;
+
+    SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
+    if (is_container_hidden_in_sidebar(GTK_WIDGET(widgets.space_dots_box), GTK_WIDGET(sidebar))) {
+        return;
+    }
 
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
     uint64_t generation = state->space_dots_generation = next_generation();
@@ -814,10 +838,20 @@ sidebar_layout_sections_attach(Sidebar* sidebar)
         orion::log_debug("sidebar_layout_sections_attach: sidebar is not in a main window yet");
         return;
     }
+
+    SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
+    const bool want_favorites = !is_container_hidden_in_sidebar(GTK_WIDGET(widgets.favorites_grid), GTK_WIDGET(sidebar));
+    const bool want_space_dots = !is_container_hidden_in_sidebar(GTK_WIDGET(widgets.space_dots_box), GTK_WIDGET(sidebar));
+
     if (get_state(sidebar)) {
-        // Already attached: just refresh (eg. the layout was re-applied)
-        favorites_reload(sidebar);
-        space_dots_reload(sidebar);
+        // Already attached: only refresh visible sections (eg. the layout was re-applied)
+        if (want_favorites) {
+            favorites_reload(sidebar);
+        }
+        if (want_space_dots) {
+            space_dots_reload(sidebar);
+        }
+        pinned_label_update(sidebar);
         return;
     }
 
@@ -825,46 +859,53 @@ sidebar_layout_sections_attach(Sidebar* sidebar)
     g_object_set_data_full(G_OBJECT(sidebar), k_state_key, state, state_free);
     orion::gtk::WeakRefWrapper sidebar_weak(sidebar);
 
-    state->bookmarks_observer = global_core_api->bookmarks_change().add_observer(
-        [sidebar_weak](const orion::BookmarksChange& change) {
-            auto sidebar_strong = sidebar_weak.lock();
-            if (!sidebar_strong) return;
-            favorites_reload(APP_SIDEBAR(sidebar_strong.get()));
-        });
-
-    state->windows_observer = global_core_api->windows_change().add_observer(
-        [sidebar_weak](const orion::WindowsChange& change) {
-            auto sidebar_strong = sidebar_weak.lock();
-            if (!sidebar_strong) return;
-            space_dots_reload(APP_SIDEBAR(sidebar_strong.get()));
-        });
-
-    g_weak_ref_set(&state->window, win);
-    g_signal_connect_object(win, "notify::window-id", G_CALLBACK(on_window_id_changed), sidebar, G_CONNECT_AFTER);
+    if (want_favorites) {
+        state->bookmarks_observer = global_core_api->bookmarks_change().add_observer(
+            [sidebar_weak](const orion::BookmarksChange& change) {
+                auto sidebar_strong = sidebar_weak.lock();
+                if (!sidebar_strong) return;
+                favorites_reload(APP_SIDEBAR(sidebar_strong.get()));
+            });
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-    {
-        WebExtensionWebViewFactory& factory = orion_window_get_webview_factory(ORION_WINDOW(win));
-        WebKitNetworkSession* session = reinterpret_cast<WebKitNetworkSession*>(factory.network_session());
-        WebKitFaviconDatabase* db = session
-            ? webkit_website_data_manager_get_favicon_database(
-                webkit_network_session_get_website_data_manager(session))
-            : nullptr;
-        if (db) {
-            g_weak_ref_set(&state->favicon_db, db);
-            g_signal_connect_object(db, "favicon-changed", G_CALLBACK(on_webkit_favicon_changed), sidebar, G_CONNECT_AFTER);
+        {
+            WebExtensionWebViewFactory& factory = orion_window_get_webview_factory(ORION_WINDOW(win));
+            WebKitNetworkSession* session = reinterpret_cast<WebKitNetworkSession*>(factory.network_session());
+            WebKitFaviconDatabase* db = session
+                ? webkit_website_data_manager_get_favicon_database(
+                    webkit_network_session_get_website_data_manager(session))
+                : nullptr;
+            if (db) {
+                g_weak_ref_set(&state->favicon_db, db);
+                g_signal_connect_object(db, "favicon-changed", G_CALLBACK(on_webkit_favicon_changed), sidebar, G_CONNECT_AFTER);
+            }
         }
-    }
 #endif
+    }
 
-    SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
+    if (want_space_dots) {
+        state->windows_observer = global_core_api->windows_change().add_observer(
+            [sidebar_weak](const orion::WindowsChange& change) {
+                auto sidebar_strong = sidebar_weak.lock();
+                if (!sidebar_strong) return;
+                space_dots_reload(APP_SIDEBAR(sidebar_strong.get()));
+            });
+
+        g_weak_ref_set(&state->window, win);
+        g_signal_connect_object(win, "notify::window-id", G_CALLBACK(on_window_id_changed), sidebar, G_CONNECT_AFTER);
+    }
+
     g_signal_connect_object(widgets.pinned_tabs_grid_view, "notify::model",
         G_CALLBACK(on_pinned_grid_model_changed), sidebar, G_CONNECT_AFTER);
     observe_pinned_model(sidebar);
 
-    observe_tab_view(sidebar, current_adw_tab_view(sidebar));
-    favorites_reload(sidebar);
-    space_dots_reload(sidebar);
+    if (want_favorites) {
+        observe_tab_view(sidebar, current_adw_tab_view(sidebar));
+        favorites_reload(sidebar);
+    }
+    if (want_space_dots) {
+        space_dots_reload(sidebar);
+    }
 }
 
 void
@@ -913,6 +954,10 @@ void
 sidebar_layout_sections_on_tab_view_changed(Sidebar* sidebar, OrionWebviewTabView* tab_view)
 {
     if (!get_state(sidebar)) return;
+    SidebarLayoutWidgets widgets = sidebar_get_layout_widgets(sidebar);
+    if (is_container_hidden_in_sidebar(GTK_WIDGET(widgets.favorites_grid), GTK_WIDGET(sidebar))) {
+        return;
+    }
     observe_tab_view(sidebar, tab_view ? orion_webview_tab_view_get_actual_view(tab_view) : nullptr);
 }
 

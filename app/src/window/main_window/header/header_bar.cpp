@@ -542,6 +542,7 @@ header_bar_set_mini_toolbar_enabled(HeaderBar* self, bool enabled)
     add_or_remove_func(GTK_WIDGET(self->sidebar_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->back_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->forward_button), "mini-toolbar-icon-button");
+    add_or_remove_func(GTK_WIDGET(self->reload_page_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->privacy_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->page_tweaks_button), "mini-toolbar-icon-button");
     add_or_remove_func(GTK_WIDGET(self->website_settings_button), "mini-toolbar-icon-button");
@@ -785,7 +786,8 @@ update_toolbar_item_label_visibility(HeaderBar* self)
     VERIFY_LOG(orion::str::try_parse_int64(toolbar_item_style_str, &toolbar_item_style_num));
     orion::settings::ToolbarItemStyle toolbar_item_style = orion::settings::ToolbarItemStyle(toolbar_item_style_num);
 
-    gboolean show_sidebar_label = !show_sidebar && toolbar_item_style == orion::settings::ToolbarItemStyle::icon_and_text;
+    gboolean show_sidebar_label = !self->sidebar_layout && !show_sidebar &&
+        toolbar_item_style == orion::settings::ToolbarItemStyle::icon_and_text;
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_label), show_sidebar_label);
 
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
@@ -830,6 +832,7 @@ update_toolbar_item_label_visibility(HeaderBar* self)
         };
 
         gboolean show_label =
+            !self->sidebar_layout &&
             !is_compact_tab_layout &&
             toolbar_item_style == orion::settings::ToolbarItemStyle::icon_and_text;
 
@@ -1732,8 +1735,54 @@ header_bar_place_hosted_items(HeaderBar* self)
     }
 
     gtk_widget_set_visible(GTK_WIDGET(self->page_title_label), hosting);
-    // Keep end_box compact in Chrome-style vertical tabs layout so the URL bar fills the center
-    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !hosting && !self->sidebar_layout);
+
+    if (self->sidebar_layout) {
+        gtk_widget_set_hexpand(GTK_WIDGET(self->start_box), FALSE);
+        gtk_widget_set_hexpand(GTK_WIDGET(self->middle_box), !hosting);
+        gtk_widget_set_halign(GTK_WIDGET(self->middle_box), GTK_ALIGN_FILL);
+        gtk_widget_set_visible(GTK_WIDGET(self->middle_box), !hosting);
+        gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), FALSE);
+        gtk_widget_set_visible(GTK_WIDGET(self->end_box), TRUE);
+
+        // Deterministic Chrome end_box items: Bookmark star, Extensions, Downloads
+        gtk_widget_set_visible(GTK_WIDGET(self->add_page_to_box), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->extension_box), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->downloads_box), !hosting);
+
+        // static_box: hide settings_button in sidebar_layout (keep menu_button + window_controls_end)
+        gtk_widget_set_visible(GTK_WIDGET(self->settings_button), FALSE);
+
+        // Hide legacy/clutter toolbar items in Chrome-style vertical tabs layout
+        GtkWidget* hidden_in_sidebar_layout[] = {
+            GTK_WIDGET(self->overflow_menu_box),
+            GTK_WIDGET(self->privacy_box),
+            GTK_WIDGET(self->page_tweaks_box),
+            GTK_WIDGET(self->website_settings_box),
+            GTK_WIDGET(self->share_box),
+            GTK_WIDGET(self->tab_overview_box),
+            GTK_WIDGET(self->new_tab_box),
+            GTK_WIDGET(self->history_box),
+            GTK_WIDGET(self->tab_groups_box),
+        };
+        for (GtkWidget* widget : hidden_in_sidebar_layout) {
+            gtk_widget_set_visible(widget, FALSE);
+        }
+        return;
+    }
+
+    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), !hosting);
+
+    GtkWidget* classic_restored[] = {
+        GTK_WIDGET(self->overflow_menu_box),
+        GTK_WIDGET(self->privacy_box),
+        GTK_WIDGET(self->page_tweaks_box),
+        GTK_WIDGET(self->website_settings_box),
+        GTK_WIDGET(self->share_box),
+        GTK_WIDGET(self->tab_groups_box),
+    };
+    for (GtkWidget* widget : classic_restored) {
+        gtk_widget_set_visible(widget, TRUE);
+    }
 
     GtkWidget* shown_in_sidebar[] = {
         GTK_WIDGET(self->settings_button),
@@ -1745,6 +1794,44 @@ header_bar_place_hosted_items(HeaderBar* self)
     for (GtkWidget* widget : shown_in_sidebar) {
         gtk_widget_set_visible(widget, !hosting);
     }
+}
+
+static void
+header_bar_apply_chrome_sidebar_slots(HeaderBar* self)
+{
+    header_bar_reclaim_hosted_items(self);
+
+    destroy_dynamic_widgets_in_box(self->start_box);
+    destroy_dynamic_widgets_in_box(self->middle_box);
+    destroy_dynamic_widgets_in_box(self->end_box);
+    destroy_dynamic_widgets_in_box(self->available_box);
+
+    orion::gtk::move_all_children_from_box_to_box(self->start_box, self->available_box);
+    orion::gtk::move_all_children_from_box_to_box(self->middle_box, self->available_box);
+    orion::gtk::move_all_children_from_box_to_box(self->end_box, self->available_box);
+
+    // start_box (hexpand: false): sidebar toggle (only visible when collapsed) + [← → ↻]
+    gtk_widget_set_hexpand(GTK_WIDGET(self->start_box), FALSE);
+    gtk_widget_set_visible(GTK_WIDGET(self->start_box), TRUE);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->sidebar_button_box), self->start_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->back_forward_box), self->start_box);
+    gtk_widget_set_visible(GTK_WIDGET(self->back_forward_box), TRUE);
+
+    // middle_box (hexpand: true, halign: fill): clean full-width capsule omnibox
+    gtk_widget_set_hexpand(GTK_WIDGET(self->middle_box), TRUE);
+    gtk_widget_set_halign(GTK_WIDGET(self->middle_box), GTK_ALIGN_FILL);
+    gtk_widget_set_visible(GTK_WIDGET(self->middle_box), TRUE);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->address_entry_overlay), self->middle_box);
+    gtk_widget_set_visible(GTK_WIDGET(self->address_entry_overlay), TRUE);
+
+    // end_box (hexpand: false): Bookmark star + Extensions + Downloads
+    gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), FALSE);
+    gtk_widget_set_visible(GTK_WIDGET(self->end_box), TRUE);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->add_page_to_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->extension_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->downloads_box), self->end_box);
+
+    header_bar_place_hosted_items(self);
 }
 
 static void
@@ -1813,6 +1900,20 @@ header_bar_process_toolbar_items(HeaderBar* self, bool is_compact_tab_layout, co
         {orion::ToolbarItemType::toggle_reader, GTK_WIDGET(self->show_reader_mode_box)},
         {orion::ToolbarItemType::kagi_privacy_pass, GTK_WIDGET(self->kagi_privacy_pass_box)},
     };
+
+    if (self->sidebar_layout) {
+        // Keep metadata/context menus synced with DB items, then enforce deterministic Chrome slots
+        for (const orion::ToolbarItemDto& dto : reply.items) {
+            auto it = item_type_to_widget_map.find(dto.item_type);
+            if (it == item_type_to_widget_map.end()) continue;
+            GtkWidget* widget = GTK_WIDGET(it->second);
+            set_widget_toolbar_item_id(widget, dto.id);
+            set_widget_toolbar_item_type(widget, dto.item_type);
+            header_bar_setup_context_menu_for_toolbar_item(self, dto.item_type, dto.id);
+        }
+        header_bar_apply_chrome_sidebar_slots(self);
+        return;
+    }
 
     // Hosted widgets join the others in available_box so the customisation below can place them;
     // header_bar_place_hosted_items moves them back to the sidebar afterwards.
@@ -2018,6 +2119,10 @@ header_bar_set_sidebar_layout(HeaderBar* self, gboolean enabled)
     if (self->manage_bookmarks_button) {
         gtk_widget_set_visible(GTK_WIDGET(self->manage_bookmarks_button), FALSE);
     }
+    if (enabled) {
+        header_bar_apply_chrome_sidebar_slots(self);
+    }
+    update_toolbar_item_label_visibility(self);
     header_bar_sync_toolbar_items_in_toolbar(self);
 }
 

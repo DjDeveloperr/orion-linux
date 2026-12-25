@@ -102,6 +102,7 @@ struct _Sidebar {
     // Sidebar layout (see sidebar_set_sidebar_layout)
     gboolean sidebar_layout;
     GtkBox* sidebar_layout_header;
+    GtkButton* sidebar_header_new_tab_button;
     GtkBox* nav_host;
     GtkBox* address_host;
     GtkGrid* favorites_grid;
@@ -285,8 +286,9 @@ sidebar_set_sidebar_layout(Sidebar* self, gboolean enabled)
         gtk_widget_set_visible(widget, !enabled);
     }
 
-    // Chrome-style full-height vertical tabs: top toggle/new-tab header + tabs + inline New Tab
+    // Chrome-style full-height vertical tabs: top toggle header + tabs + ONE inline "+ New Tab" row
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_layout_header), enabled);
+    gtk_widget_set_visible(GTK_WIDGET(self->sidebar_header_new_tab_button), FALSE);
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_inline_new_tab_button), enabled);
     gtk_widget_set_visible(GTK_WIDGET(self->today_divider), FALSE);
     gtk_widget_set_visible(GTK_WIDGET(self->sidebar_layout_footer), FALSE);
@@ -1017,6 +1019,7 @@ sidebar_class_init(SidebarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, Sidebar, tab_groups_separator);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, tabs_label_row);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_layout_header);
+    gtk_widget_class_bind_template_child(widget_class, Sidebar, sidebar_header_new_tab_button);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, nav_host);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, address_host);
     gtk_widget_class_bind_template_child(widget_class, Sidebar, favorites_grid);
