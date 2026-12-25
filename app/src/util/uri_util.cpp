@@ -311,6 +311,8 @@ strip_tracking_data_internal(std::string_view uri_str)
     std::string_view query = uri_str.substr(query_begin, frag_start - query_begin); 
 
 
+    bool stripped_any = false;
+
     if(query.size())
     {
         //orion::log_verbose("trip_tracking_data(): analysing query %s", std::string(query).c_str());
@@ -324,12 +326,17 @@ strip_tracking_data_internal(std::string_view uri_str)
             std::string_view param = std::string_view(query).substr(start, end-start); //substr clamps in the standard library
 
             std::optional<std::string_view> key = extract_param_key_and_validate(param);
+            bool strip = key.has_value() && should_strip_parameter(key.value());
 
-            if(key.has_value() && !should_strip_parameter(key.value()))
+            if(!strip)
             {
                 if(!first) result.push_back('&');
                 result.append(param);
                 first = false;
+            }
+            else
+            {
+                stripped_any = true;
             }
 
             //overflow from npos to 0 is safe as it will be caught at the end condition
@@ -339,6 +346,11 @@ strip_tracking_data_internal(std::string_view uri_str)
             start = end + 1;
         }
         while(end != std::string_view::npos);
+    }
+
+    if(!stripped_any)
+    {
+        return std::string(uri_str);
     }
 
 
@@ -366,6 +378,11 @@ static_assert(
     strip_tracking_data_internal("https://www.badgoogleadservices.com?msclkid=dsa#xdd") ==
     "https://www.badgoogleadservices.com?#xdd",
         "uri_util.cpp::strip_tracking_data() probably filtered out non subdomain"
+);
+static_assert(
+    strip_tracking_data_internal("https://x.com/i/flow/login?redirect_after_login=https://x.com/home?a=1&tok=abc==") ==
+    "https://x.com/i/flow/login?redirect_after_login=https://x.com/home?a=1&tok=abc==",
+        "uri_util.cpp::strip_tracking_data() must preserve non-tracking query parameters verbatim"
 );
 
 

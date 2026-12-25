@@ -42,7 +42,7 @@ struct StartPageState {
     bool show_favorites = true;
     bool show_frequently_visited = true;
     bool show_reading_list = false;
-    bool show_privacy_summary = false;
+    bool show_privacy_summary = true;
     orion::settings::StartPageBackgroundStyle background_style = orion::settings::StartPageBackgroundStyle::solid;
     std::string background_image_path;
     int64_t background_blur = 0;
@@ -1425,23 +1425,18 @@ load_all_settings(SearchRecommendations* self)
     get_bool(orion::settings::start_page::show_favorites, &StartPageState::show_favorites, refresh_favorites);
     get_bool(orion::settings::start_page::show_frequently_visited, &StartPageState::show_frequently_visited, refresh_top_sites);
 
-    // Keep Reading List & Privacy Report hidden by default to keep orion://newtab/ instant and clutter-free;
-    // honor explicit toggles made by the user in Customize Start Page.
+    // Keep Reading List hidden by default unless explicitly enabled; show Safari-style Privacy Report by default.
     if (g_reading_list_explicit_profiles.contains(profile_id)) {
         get_bool(orion::settings::start_page::show_reading_list, &StartPageState::show_reading_list, refresh_reading_list);
     } else {
         self->cpp_data.state.show_reading_list = false;
     }
 
-    if (g_privacy_summary_explicit_profiles.contains(profile_id)) {
-        get_bool(
-            orion::settings::start_page::show_privacy_summary,
-            &StartPageState::show_privacy_summary,
-            load_privacy_settings_and_refresh
-        );
-    } else {
-        self->cpp_data.state.show_privacy_summary = false;
-    }
+    get_bool(
+        orion::settings::start_page::show_privacy_summary,
+        &StartPageState::show_privacy_summary,
+        load_privacy_settings_and_refresh
+    );
 
     global_core_api->get_setting(profile_id, orion::settings::start_page::background_style,
         [weak](orion::GetSettingReply<orion::settings::StartPageBackgroundStyle> reply) {

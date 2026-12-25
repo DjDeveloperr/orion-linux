@@ -20,6 +20,9 @@ template $MainWindow: Adw.ApplicationWindow {
     child: Overlay {
       Adw.OverlaySplitView overlay_split_view {
         show-sidebar: false; // initial state (avoids flickering)
+        pin-sidebar: true;
+        enable-show-gesture: false;
+        enable-hide-gesture: false;
         min-sidebar-width: 240;
         max-sidebar-width: 240;
         sidebar-width-fraction: 0.25;
@@ -41,6 +44,8 @@ template $MainWindow: Adw.ApplicationWindow {
 
         content: Adw.OverlaySplitView js_sidebar_split_view {
           show-sidebar: false;
+          enable-show-gesture: false;
+          enable-hide-gesture: false;
           sidebar-position: end;
 
           sidebar: $JsSidebar js_sidebar {
@@ -96,8 +101,8 @@ template $MainWindow: Adw.ApplicationWindow {
               hexpand: true;
               orientation: vertical;
 
-              // orion-page-frame: page container (flush in Chrome-style vertical tabs layout)
-              styles ["gray-background", "orion-page-frame"]
+              // orion-page-frame: page container (flush against vertical tab bar with zero gap)
+              styles ["orion-page-frame"]
 
               Overlay {
                 Box page_tabview_box {

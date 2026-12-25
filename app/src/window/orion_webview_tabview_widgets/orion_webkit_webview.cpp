@@ -76,6 +76,7 @@ namespace {
         orion::gtk::WeakRefWrapper last_profile_data_holder;
 
         std::string page_tweaks_epoch;
+        bool sticky_headers_disabled_on_page = false;
 
         orion::PrivateMode private_mode;
     };
@@ -720,11 +721,29 @@ use_policy_decision_with_autoplay(OrionWebkitWebview* self, WebKitPolicyDecision
 
             bool is_safe_nav_type = false;
 
+            const char* frame_name = webkit_navigation_action_get_frame_name(nav_action);
+            const bool is_subframe_target = (frame_name != NULL && frame_name[0] != '\0');
+            const char* current_uri = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(self));
+            const bool has_loaded_web_page =
+                current_uri != NULL &&
+                current_uri[0] != '\0' &&
+                !g_str_has_prefix(current_uri, "about:") &&
+                !g_str_has_prefix(current_uri, "orion:");
+
             switch(nav_type) {
                 case WEBKIT_NAVIGATION_TYPE_LINK_CLICKED:
+                    // Only strip tracking params on main-frame user link clicks; never let a subframe hijack the top-level view.
+                    is_safe_nav_type = !is_subframe_target && webkit_navigation_action_is_user_gesture(nav_action);
+                    break;
                 case WEBKIT_NAVIGATION_TYPE_RELOAD:
-                case WEBKIT_NAVIGATION_TYPE_OTHER: //this should be a uri sourced from ui process
-                    is_safe_nav_type = true;
+                    is_safe_nav_type = !is_subframe_target;
+                    break;
+                case WEBKIT_NAVIGATION_TYPE_OTHER:
+                    // WEBKIT_NAVIGATION_TYPE_OTHER also fires for every <iframe> / background frame load.
+                    // Never hijack an already-loaded page with webkit_web_view_load_request() on a non-user OTHER navigation.
+                    is_safe_nav_type = !is_subframe_target &&
+                        !webkit_navigation_action_is_redirect(nav_action) &&
+                        (!has_loaded_web_page || webkit_navigation_action_is_user_gesture(nav_action));
                     break;
                 case WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED:
                 case WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED:
@@ -791,7 +810,8 @@ apply_user_agent_and_continue(
     std::shared_ptr<WebKitPolicyDecision> decision_guard,
     const std::string& uri_str,
     const std::string& wanted_ua,
-    WebKitNavigationType nav_type)
+    WebKitNavigationType nav_type,
+    bool is_main_frame_candidate)
 {
     auto strong = webview_weak.lock();
     if (!strong) {
@@ -800,7 +820,7 @@ apply_user_agent_and_continue(
     WebKitWebView* webview = WEBKIT_WEB_VIEW(strong.get());
     OrionWebkitWebview* orion_webview = ORION_WEBKIT_WEBVIEW(strong.get());
 
-    if (wanted_ua != orion_webview->cpp_data.current_ua_override) {
+    if (is_main_frame_candidate && wanted_ua != orion_webview->cpp_data.current_ua_override) {
         orion_webview->cpp_data.current_ua_override = wanted_ua;
         WebKitSettings* settings = webkit_web_view_get_settings(webview);
         webkit_settings_set_user_agent(
@@ -811,7 +831,7 @@ apply_user_agent_and_continue(
         webkit_policy_decision_ignore(decision_guard.get());
         webkit_web_view_load_uri(webview, uri_str.c_str());
         // decision_guard destructs at end of scope → g_object_unref
-    } else if (ua_nav_needs_password_scrape(nav_type)) {
+    } else if (is_main_frame_candidate && ua_nav_needs_password_scrape(nav_type)) {
         // UA correct, user-initiated navigation — scrape credentials before allowing.
         // Add one ref so that on_scrape_username_password_finish can unref via defer,
         // and decision_guard can also unref at end of this scope.
@@ -1033,11 +1053,25 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
     orion::gtk::WeakRefWrapper webview_weak(self);
     std::string uri_str(new_uri);
 
+    const char* frame_name = webkit_navigation_action_get_frame_name(nav_action);
+    const bool is_subframe_target = (frame_name != NULL && frame_name[0] != '\0');
+    const bool has_loaded_web_page =
+        current_uri != NULL &&
+        current_uri[0] != '\0' &&
+        !g_str_has_prefix(current_uri, "about:") &&
+        !g_str_has_prefix(current_uri, "orion:");
+    const bool is_main_frame_candidate =
+        !is_subframe_target &&
+        (nav_type != WEBKIT_NAVIGATION_TYPE_OTHER ||
+         webkit_navigation_action_is_user_gesture(nav_action) ||
+         !has_loaded_web_page ||
+         g_strcmp0(current_uri, new_uri) == 0);
+
     // Step 1: read global default autoplay policy (fallback for per-site setting).
     global_core_api->get_setting(profile_id,
         orion::settings::websites::autoplay_default_setting_for_all_websites,
         [webview_weak, decision_guard, profile_id,
-         site_key, site_realm, site_autoplay_key, uri_str, nav_type]
+         site_key, site_realm, site_autoplay_key, uri_str, nav_type, is_main_frame_candidate]
     (orion::GetSettingReply<orion::settings::AutoplayWebsiteSetting> global_autoplay_reply)
     {
         VERIFY_LOG(global_autoplay_reply.err);
@@ -1054,7 +1088,7 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
         // Step 2: read per-site autoplay, falling back to global default.
         global_core_api->get_setting_raw(autoplay_query,
             [webview_weak, decision_guard, profile_id,
-             site_key, site_realm, uri_str, nav_type]
+             site_key, site_realm, uri_str, nav_type, is_main_frame_candidate]
             (orion::GetSettingReply<std::string> autoplay_reply)
         {
             VERIFY_LOG(autoplay_reply.err);
@@ -1071,7 +1105,7 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
             global_core_api->get_setting(profile_id,
                 orion::settings::websites::user_agent_default_setting_for_all_websites,
                 [webview_weak, decision_guard, profile_id,
-                 site_key, site_realm, uri_str, nav_type]
+                 site_key, site_realm, uri_str, nav_type, is_main_frame_candidate]
                 (orion::GetSettingReply<orion::settings::UserAgentWebsiteSetting> global_reply)
             {
                 VERIFY_LOG(global_reply.err);
@@ -1086,7 +1120,7 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
 
                 // Step 4: read per-site UA, falling back to the global default.
                 global_core_api->get_setting_raw(query,
-                    [webview_weak, decision_guard, profile_id, uri_str, nav_type]
+                    [webview_weak, decision_guard, profile_id, uri_str, nav_type, is_main_frame_candidate]
                     (orion::GetSettingReply<std::string> per_site_reply)
                 {
                     VERIFY_LOG(per_site_reply.err);
@@ -1097,18 +1131,18 @@ orion_webkit_webview_decide_policy_navigation(WebKitWebView* self, WebKitPolicyD
                         // Step 5 (custom only): fetch the user-defined UA string.
                         global_core_api->get_setting(profile_id,
                             orion::settings::privacy::custom_user_agent,
-                            [webview_weak, decision_guard, resolved, uri_str, nav_type]
+                            [webview_weak, decision_guard, resolved, uri_str, nav_type, is_main_frame_candidate]
                             (orion::GetSettingReply<std::string> custom_reply)
                         {
                             VERIFY_LOG(custom_reply.err);
                             apply_user_agent_and_continue(
                                 webview_weak, decision_guard, uri_str,
-                                resolve_ua_string(resolved, custom_reply.value), nav_type);
+                                resolve_ua_string(resolved, custom_reply.value), nav_type, is_main_frame_candidate);
                         });
                     } else {
                         apply_user_agent_and_continue(
                             webview_weak, decision_guard, uri_str,
-                            resolve_ua_string(resolved, ""), nav_type);
+                            resolve_ua_string(resolved, ""), nav_type, is_main_frame_candidate);
                     }
                 });
             });
@@ -2641,6 +2675,7 @@ on_disable_sticky_headers_trigger(GObject* source, GAsyncResult* res, gpointer d
     if(self->cpp_data.page_tweaks_epoch == str)
     {
         self->cpp_data.page_tweaks_epoch.clear();
+        self->cpp_data.sticky_headers_disabled_on_page = true;
     }
 }
 
@@ -2651,6 +2686,7 @@ on_page_tweaks_epoch_received(WebKitUserContentManager* mgr, JSCValue* value, Or
     if(!win) return;
 
     ProfileDataHolder* holder = orion_window_get_profile_data_holder(win);
+    if(!holder) return;
     
     const char* uri_c_str = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(self));
     if(!uri_c_str) return;
@@ -2673,6 +2709,7 @@ on_page_tweaks_epoch_received(WebKitUserContentManager* mgr, JSCValue* value, Or
         orion::log_verbose("page tweaks epoch received: %s", epoch_c_str);
 
         self->cpp_data.page_tweaks_epoch = epoch_c_str;
+        self->cpp_data.sticky_headers_disabled_on_page = false;
 
         if (sticky_headers_disabled_filter.is_match_or_subdomain(host) && !page_tweaks_disabled_filter.is_match_or_subdomain(host))
         {
@@ -2680,8 +2717,8 @@ on_page_tweaks_epoch_received(WebKitUserContentManager* mgr, JSCValue* value, Or
 
             webkit_web_view_evaluate_javascript(
                 WEBKIT_WEB_VIEW(self),
-                orion::gtk::get_disable_sticky_headers_trigger_script().data(),
-                orion::gtk::get_disable_sticky_headers_trigger_script().length(),
+                script.data(),
+                script.length(),
                 PAGE_TWEAKS_SCRIPT_WORLD,
                 NULL,
                 NULL,
@@ -2693,9 +2730,11 @@ on_page_tweaks_epoch_received(WebKitUserContentManager* mgr, JSCValue* value, Or
     else if(jsc_value_is_null(value))
     {
         orion::log_debug("null received");
+        self->cpp_data.sticky_headers_disabled_on_page = true;
         if (!self->page_tweaks_disable_sticky_list_watch ||
             !sticky_headers_disabled_filter.is_match_or_subdomain(host) || page_tweaks_disabled_filter.is_match_or_subdomain(host))
         {
+            self->cpp_data.sticky_headers_disabled_on_page = false;
             webkit_web_view_reload(WEBKIT_WEB_VIEW(self));
         }
     }
@@ -3071,11 +3110,22 @@ register_link_strip_setting_observer(OrionWebkitWebview* self)
 }
 
 static void
+on_orion_webkit_webview_load_changed(WebKitWebView* webview, WebKitLoadEvent load_event, gpointer)
+{
+    if (load_event == WEBKIT_LOAD_STARTED) {
+        OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
+        self->cpp_data.page_tweaks_epoch.clear();
+        self->cpp_data.sticky_headers_disabled_on_page = false;
+    }
+}
+
+static void
 orion_webkit_webview_init(OrionWebkitWebview* self)
 {
     std::construct_at(&self->cpp_data);
 
     g_signal_connect(WEBKIT_WEB_VIEW(self), "web-process-terminated", G_CALLBACK(orion_webkit_webview_web_process_terminated), NULL);
+    g_signal_connect(WEBKIT_WEB_VIEW(self), "load-changed", G_CALLBACK(on_orion_webkit_webview_load_changed), NULL);
 
     GSimpleActionGroup* group = g_simple_action_group_new();
 
@@ -3199,8 +3249,8 @@ page_tweaks_disable_sticky_expression_notify(gpointer data)
 
         webkit_web_view_evaluate_javascript(
             WEBKIT_WEB_VIEW(self),
-            orion::gtk::get_disable_sticky_headers_trigger_script().data(),
-            orion::gtk::get_disable_sticky_headers_trigger_script().length(),
+            script.data(),
+            script.length(),
             PAGE_TWEAKS_SCRIPT_WORLD,
             NULL,
             NULL,
@@ -3210,8 +3260,9 @@ page_tweaks_disable_sticky_expression_notify(gpointer data)
     }
     else
     {
-        if(self->cpp_data.page_tweaks_epoch.length()) return;
+        if(!self->cpp_data.sticky_headers_disabled_on_page) return;
 
+        self->cpp_data.sticky_headers_disabled_on_page = false;
         webkit_web_view_reload(WEBKIT_WEB_VIEW(self));
     }
 }
@@ -3485,8 +3536,9 @@ orion_webkit_webview_set_page_tweaks_enabled(OrionWebkitWebview* self, gboolean 
         }
         self->cpp_data.page_tweaks_font_family_style_sheets.clear();
 
-        if(self->constructed && self->cpp_data.page_tweaks_epoch.length() == 0)
+        if(self->constructed && self->cpp_data.sticky_headers_disabled_on_page)
         {
+            self->cpp_data.sticky_headers_disabled_on_page = false;
             webkit_web_view_reload(WEBKIT_WEB_VIEW(self));
         }
     }

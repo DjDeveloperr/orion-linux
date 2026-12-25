@@ -278,30 +278,46 @@ build_monochrome_css(const MonoPalette& p)
 }}
 
 #main-window.orion-sidebar-layout #header-bar {{
+  background-color: {2};
+  background-image: none;
   border-bottom: 1px solid {5};
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }}
 
-#main-window.orion-sidebar-layout .sidebar-pane {{
+#main-window.orion-sidebar-layout .sidebar-pane,
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane {{
+  background-color: {1};
   border-right: 1px solid {5};
+  box-shadow: none;
+}}
+
+#main-window.orion-sidebar-layout overlay-split-view > .content-pane {{
+  margin: 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
 }}
 
 #main-window .orion-page-frame,
 #main-window.orion-sidebar-layout .orion-page-frame {{
+  margin: 0;
+  padding: 0;
   background-color: {0};
   border: none;
+  box-shadow: none;
 }}
 
 #main-window #header-bar-box #address-entry,
 #main-window .orion-address-host #address-entry {{
-  background-color: {2};
+  background-color: {0};
   color: {7};
   box-shadow: inset 0 0 0 1px {5};
 }}
 
 #main-window #header-bar-box #address-entry:focus-within,
 #main-window .orion-address-host #address-entry:focus-within {{
-  background-color: {3};
-  box-shadow: inset 0 0 0 1px {6};
+  background-color: {1};
+  box-shadow: inset 0 0 0 1.5px {6};
 }}
 
 #tab-bar {{
@@ -413,24 +429,24 @@ theme_override_css(orion::settings::Theme theme, const std::string& tint_setting
     switch (theme) {
         case orion::settings::Theme::monochrome_black:
             return build_monochrome_css({
-                .canvas = "#000000",
-                .chrome = "#000000",
-                .surface = "#131313",
-                .surface_hover = "#1a1a1a",
-                .surface_active = "#1e1e1e",
-                .border = "#1c1c1c",
-                .border_strong = "#383838",
-                .text_primary = "#f4f4f4",
-                .text_secondary = "#b8b8b8",
-                .text_tertiary = "#848484",
-                .accent = "#e4e4e4",
-                .accent_fg = "#000000",
-                .badge_bg = "#181818",
-                .badge_fg = "#f2f2f2",
+                .canvas = "#08080a",
+                .chrome = "#101013",
+                .surface = "#18181c",
+                .surface_hover = "#202026",
+                .surface_active = "#26262d",
+                .border = "#282830",
+                .border_strong = "#484854",
+                .text_primary = "#f4f4f7",
+                .text_secondary = "#bcbcc8",
+                .text_tertiary = "#8a8a98",
+                .accent = "#e4e4ec",
+                .accent_fg = "#08080a",
+                .badge_bg = "#1e1e24",
+                .badge_fg = "#f2f2f6",
                 .row_hover = "rgba(255, 255, 255, 0.07)",
                 .row_pressed = "rgba(255, 255, 255, 0.12)",
-                .scrollbar = "rgba(255, 255, 255, 0.20)",
-                .scrollbar_hover = "rgba(255, 255, 255, 0.36)",
+                .scrollbar = "rgba(255, 255, 255, 0.22)",
+                .scrollbar_hover = "rgba(255, 255, 255, 0.38)",
                 .shadow = "rgba(0, 0, 0, 0.75)",
             });
 

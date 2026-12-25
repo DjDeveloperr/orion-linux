@@ -4672,7 +4672,7 @@ load_saved_sidebar_width()
     gchar* contents = nullptr;
     gsize len = 0;
     if (g_file_get_contents(path.c_str(), &contents, &len, nullptr) && contents) {
-        double w = g_ascii_strtod(contents, nullptr);
+        double w = std::round(g_ascii_strtod(contents, nullptr));
         g_free(contents);
         if (w >= kSidebarWidthMin && w <= kSidebarWidthMax) {
             return w;
@@ -4691,7 +4691,7 @@ save_sidebar_width(double width)
         g_free(dir);
     }
     char buf[32];
-    g_snprintf(buf, sizeof(buf), "%.0f\n", width);
+    g_snprintf(buf, sizeof(buf), "%.0f\n", std::round(width));
     g_file_set_contents(path.c_str(), buf, -1, nullptr);
 }
 
@@ -4703,7 +4703,7 @@ main_window_apply_sidebar_width(MainWindow* self, double width)
     if (win_w > 0) {
         max_allowed = std::min(kSidebarWidthMax, std::max(kSidebarWidthDefault, win_w * 0.5));
     }
-    double clamped = std::clamp(width, kSidebarWidthMin, max_allowed);
+    double clamped = std::round(std::clamp(width, kSidebarWidthMin, max_allowed));
     self->sidebar_width = clamped;
     adw_overlay_split_view_set_min_sidebar_width(self->overlay_split_view, clamped);
     adw_overlay_split_view_set_max_sidebar_width(self->overlay_split_view, clamped);

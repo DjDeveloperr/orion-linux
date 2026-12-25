@@ -205,17 +205,23 @@ template $SearchRecommendations: Gtk.Box {
                 }
               }
 
-              FlowBox favorites_flowbox {
-                selection-mode: none;
-                homogeneous: true;
-                max-children-per-line: 6;
-                min-children-per-line: 3;
-                column-spacing: 12;
-                row-spacing: 14;
-                halign: fill;
+              Box {
+                orientation: vertical;
                 hexpand: true;
-                focusable: false;
-                styles ["sp-tiles-flowbox"]
+                styles ["sp-section-card"]
+
+                FlowBox favorites_flowbox {
+                  selection-mode: none;
+                  homogeneous: true;
+                  max-children-per-line: 6;
+                  min-children-per-line: 3;
+                  column-spacing: 12;
+                  row-spacing: 14;
+                  halign: fill;
+                  hexpand: true;
+                  focusable: false;
+                  styles ["sp-tiles-flowbox"]
+                }
               }
             }
 
@@ -234,17 +240,23 @@ template $SearchRecommendations: Gtk.Box {
                 styles ["sp-section-heading"]
               }
 
-              FlowBox top_sites_flowbox {
-                selection-mode: none;
-                homogeneous: true;
-                max-children-per-line: 6;
-                min-children-per-line: 3;
-                column-spacing: 12;
-                row-spacing: 14;
-                halign: fill;
+              Box {
+                orientation: vertical;
                 hexpand: true;
-                focusable: false;
-                styles ["sp-tiles-flowbox"]
+                styles ["sp-section-card"]
+
+                FlowBox top_sites_flowbox {
+                  selection-mode: none;
+                  homogeneous: true;
+                  max-children-per-line: 6;
+                  min-children-per-line: 3;
+                  column-spacing: 12;
+                  row-spacing: 14;
+                  halign: fill;
+                  hexpand: true;
+                  focusable: false;
+                  styles ["sp-tiles-flowbox"]
+                }
               }
 
               Label top_sites_empty_label {
@@ -384,21 +396,33 @@ template $SearchRecommendations: Gtk.Box {
       }
     }
 
-    // Bottom-right subtle icon-only Customize Start Page button
+    // Bottom-right Safari-style Customize Start Page pill button
     [overlay]
     Box overlay_box {
       halign: end;
       valign: end;
-      margin-end: 16;
-      margin-bottom: 16;
+      margin-end: 20;
+      margin-bottom: 18;
       focusable: false;
 
       Button customize_button {
-        icon-name: "ph-sliders-horizontal-symbolic";
         tooltip-text: _("Customize Start Page");
         focus-on-click: false;
-        styles ["flat", "circular", "sp-customize-btn", "sp-customize-icon-btn"]
+        styles ["flat", "sp-customize-btn"]
         clicked => $on_show_preferences_popover_button_clicked();
+        child: Box {
+          orientation: horizontal;
+          spacing: 6;
+          valign: center;
+          Image {
+            icon-name: "ph-sliders-horizontal-symbolic";
+            pixel-size: 14;
+          }
+          Label {
+            label: _("Customize");
+            styles ["sp-customize-label"]
+          }
+        };
       }
     }
   }

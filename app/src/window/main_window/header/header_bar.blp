@@ -82,10 +82,11 @@ template $HeaderBar : Box {
 
                 Box back_forward_buttons_box {
                   halign: center;
+                  spacing: 2;
+                  styles ["orion-nav-cluster"]
                   Button back_button {
                     name: "back";
                     tooltip-text: _("Show Previous Page");
-                    margin-start: 2;
                     valign: center;
                     styles ["toolbar-button"]
                     icon-name: "ph-arrow-left-symbolic";
@@ -100,7 +101,6 @@ template $HeaderBar : Box {
                   Button forward_button {
                     name: "forward";
                     tooltip-text: _("Show Next Page");
-                    margin-start: 2;
                     valign: center;
                     styles ["toolbar-button"]
                     icon-name: "ph-arrow-right-symbolic";
@@ -115,7 +115,6 @@ template $HeaderBar : Box {
                   Button reload_page_button {
                     name: "reload";
                     tooltip-text: _("Reload Page");
-                    margin-start: 2;
                     valign: center;
                     styles ["toolbar-button"]
                     icon-name: "ph-arrow-clockwise-symbolic";
@@ -199,11 +198,16 @@ template $HeaderBar : Box {
               styles ["orion-page-title"]
             }
 
-            // Address widget and related buttons.
-            // Do not use center_box name to avoid confusion with GtkCenterBox widget.
-            Box middle_box { // the original HeaderBarCenter
+            // Address widget and related buttons, clamped cleanly like Safari's centered Smart Search bar.
+            Adw.Clamp {
+              maximum-size: 720;
+              tightening-threshold: 480;
               hexpand: true;
               halign: fill;
+
+              child: Box middle_box { // the original HeaderBarCenter
+                hexpand: true;
+                halign: fill;
 
               // When AdwClamp is used instead of AdwBin here, then maximum-size in combination with
               // tightening-threshold will clamp the Address widget's width which is needed because
@@ -318,6 +322,7 @@ template $HeaderBar : Box {
                 styles ["popup-blocked-message"]
               }
               }
+              };
             } // end of center-widget
 
             Button manage_bookmarks_button {
@@ -331,6 +336,8 @@ template $HeaderBar : Box {
 
             Box end_box { // the original HeaderBarEnd
               hexpand: true;
+              spacing: 2;
+              styles ["orion-toolbar-actions"]
 
               Box add_page_to_box {
                 name: "bookmark";
@@ -484,6 +491,8 @@ template $HeaderBar : Box {
 
         // Static box with Main Menu button and window controls (minimize, maximize, close)
         Box static_box {
+          spacing: 2;
+          styles ["orion-toolbar-actions"]
           // Settings, always in view (0.6 design). Hidden while the sidebar layout shows its own Settings button.
           Button settings_button {
             name: "header-settings-button";
