@@ -13,6 +13,31 @@ ENDIF()
 
 
 
+if(ORION_USE_SYSTEM_DEPS)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(ZLIB_PKG REQUIRED IMPORTED_TARGET zlib)
+  set(_zlib_tgt PkgConfig::ZLIB_PKG)
+  pkg_check_modules(LIBUV_PKG REQUIRED IMPORTED_TARGET libuv)
+  set(_libuv_tgt PkgConfig::LIBUV_PKG)
+  find_package(libzip CONFIG REQUIRED)
+  find_package(pugixml CONFIG REQUIRED)
+  find_package(reflectcpp CONFIG QUIET)
+  if(NOT reflectcpp_FOUND)
+    set(_saved_use_sys "${ORION_USE_SYSTEM_DEPS}")
+    set(ORION_USE_SYSTEM_DEPS OFF)
+    add_submodule(reflectcpp third_party/reflectcpp
+      -DCMAKE_CXX_STANDARD=20
+      -DREFLECTCPP_JSON=ON
+      -DREFLECTCPP_UBJSON=OFF
+      -DREFLECTCPP_XML=ON
+      -DREFLECTCPP_USE_VCPKG=OFF
+      -DREFLECTCPP_USE_BUNDLED_DEPENDENCIES=ON
+      -DREFLECTCPP_INSTALL=ON
+    )
+    set(ORION_USE_SYSTEM_DEPS "${_saved_use_sys}")
+    find_package(reflectcpp CONFIG REQUIRED)
+  endif()
+else()
 add_submodule(zlib third_party/zlib -DZLIB_BUILD_TESTING=0 -DZLIB_BUILD_SHARED=0)
 find_package(ZLIB CONFIG REQUIRED COMPONENTS static)
 set(_zlib_tgt "")
@@ -79,6 +104,7 @@ add_submodule(reflectcpp third_party/reflectcpp
     -DREFLECTCPP_USE_VCPKG=OFF
 )
 find_package(reflectcpp CONFIG REQUIRED)
+endif()
 
 option(ORION_COMMON_BUILD_SHARED "Build orion_common as a shared library" ON)
 if(ORION_COMMON_BUILD_SHARED)
