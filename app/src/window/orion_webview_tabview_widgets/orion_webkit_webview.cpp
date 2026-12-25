@@ -299,6 +299,7 @@ is_external_app_scheme(orion::Uri::Scheme scheme)
         case S::orion:
         case S::chrome_extension:
         case S::moz_extension:
+        case S::safari_web_extension:
         case S::unsupported_extension:
         case S::extension_proxy:
         case S::gresource_font:

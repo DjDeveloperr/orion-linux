@@ -231,6 +231,7 @@ static std::vector<ActionCallback> action_callbacks
 	// Main Menu: Tools
 	ACTION(passwords),
 	ACTION(install_from_disk),
+	ACTION(install_unpacked_extension),
 	// TODO: ACTION(notes),
 	STATEFUL_ACTION(enable_compatibility_mode, false),
 	ACTION(install_site_as_app),

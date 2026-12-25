@@ -187,21 +187,30 @@ not_found_response(WebKitURISchemeRequest* request)
 static WebExtensionRequestSecurityOrigin
 request_security_origin(WebKitURISchemeRequest* request)
 {
-    UNIQUE_PTR(WebKitSecurityOrigin, webkit_security_origin_unref) web_view_security_origin(
-        webkit_security_origin_new_for_uri(
-            webkit_web_view_get_uri(
-                webkit_uri_scheme_request_get_web_view(request)
-            )
-        )
-    );
-    UNIQUE_PTR(WebKitSecurityOrigin, webkit_security_origin_unref) request_security_origin(
-        webkit_security_origin_new_for_uri(
-            webkit_uri_scheme_request_get_uri(request)
-        )
-    );
+    WebKitWebView* web_view = webkit_uri_scheme_request_get_web_view(request);
+    const gchar* web_view_uri = web_view ? webkit_web_view_get_uri(web_view) : nullptr;
+    const gchar* req_uri = webkit_uri_scheme_request_get_uri(request);
 
-    std::string web_view_security_origin_host = coalesce(webkit_security_origin_get_host(web_view_security_origin.get()), "");
-    std::string request_security_origin_host = coalesce(webkit_security_origin_get_host(request_security_origin.get()), "");
+    std::string web_view_security_origin_host;
+    if(web_view_uri && *web_view_uri) {
+        UNIQUE_PTR(WebKitSecurityOrigin, webkit_security_origin_unref) web_view_origin(
+            webkit_security_origin_new_for_uri(web_view_uri)
+        );
+        if(web_view_origin) {
+            web_view_security_origin_host = coalesce(webkit_security_origin_get_host(web_view_origin.get()), "");
+        }
+    }
+
+    std::string request_security_origin_host;
+    if(req_uri && *req_uri) {
+        UNIQUE_PTR(WebKitSecurityOrigin, webkit_security_origin_unref) req_origin(
+            webkit_security_origin_new_for_uri(req_uri)
+        );
+        if(req_origin) {
+            request_security_origin_host = coalesce(webkit_security_origin_get_host(req_origin.get()), "");
+        }
+    }
+
     return {
         .request_host = request_security_origin_host,
         .web_view_host = web_view_security_origin_host,
@@ -265,6 +274,38 @@ request_body(WebKitURISchemeRequest* request, const WebExtensionHttpHeaders& hea
     return body;
 }
 
+static std::string
+mime_type_for_extension_path(const std::string& path)
+{
+    const size_t dot = path.rfind('.');
+    if(dot == std::string::npos || dot + 1 >= path.size()) {
+        return {};
+    }
+    std::string ext = path.substr(dot + 1);
+    for(char& c : ext) {
+        c = static_cast<char>(g_ascii_tolower(c));
+    }
+    if(ext == "js" || ext == "mjs") return "text/javascript; charset=utf-8";
+    if(ext == "cjs") return "text/javascript; charset=utf-8";
+    if(ext == "json" || ext == "map") return "application/json; charset=utf-8";
+    if(ext == "css") return "text/css; charset=utf-8";
+    if(ext == "html" || ext == "htm") return "text/html; charset=utf-8";
+    if(ext == "svg") return "image/svg+xml";
+    if(ext == "png") return "image/png";
+    if(ext == "jpg" || ext == "jpeg") return "image/jpeg";
+    if(ext == "webp") return "image/webp";
+    if(ext == "gif") return "image/gif";
+    if(ext == "ico") return "image/x-icon";
+    if(ext == "wasm") return "application/wasm";
+    if(ext == "woff") return "font/woff";
+    if(ext == "woff2") return "font/woff2";
+    if(ext == "ttf") return "font/ttf";
+    if(ext == "otf") return "font/otf";
+    if(ext == "txt") return "text/plain; charset=utf-8";
+    if(ext == "xml") return "application/xml; charset=utf-8";
+    return {};
+}
+
 static void
 set_extension_scheme_response_content_type(
     WebKitURISchemeRequest* request,
@@ -281,11 +322,14 @@ set_extension_scheme_response_content_type(
         const std::string path = request_uri
             ? orion::Uri::parse_strict(request_uri).path()
             : std::string();
-        UNIQUE_PTR(gchar, g_free) type(
-            g_content_type_guess(path.c_str(), nullptr, 0, nullptr));
-        if(type) {
-            UNIQUE_PTR(gchar, g_free) mime_type(g_content_type_get_mime_type(type.get()));
-            content_type = mime_type ? mime_type.get() : type.get();
+        content_type = mime_type_for_extension_path(path);
+        if(content_type.empty()) {
+            UNIQUE_PTR(gchar, g_free) type(
+                g_content_type_guess(path.c_str(), nullptr, 0, nullptr));
+            if(type) {
+                UNIQUE_PTR(gchar, g_free) mime_type(g_content_type_get_mime_type(type.get()));
+                content_type = mime_type ? mime_type.get() : type.get();
+            }
         }
     }
     if(content_type.empty()) {

@@ -1,7 +1,9 @@
 #include <common/src/uri.h>
 #include <core/webextensions/extension.h>
+#include <core/webextensions/package_inspector.h>
 #include <core/webextensions/private/runtime.h>
 #include <core/webextensions/runtime_impl.h>
+#include <rfl/json.hpp>
 
 #include <algorithm>
 
@@ -26,6 +28,99 @@ void
 RuntimeImpl::reload(v2::Promise<void> promise)
 {
     reload_extension(m_profile_world, std::move(promise));
+}
+
+void
+RuntimeImpl::getPlatformInfo(v2::Promise<v2::PlatformInfo> promise)
+{
+    v2::PlatformInfoStorage info;
+#if defined(_WIN32)
+    info.os = "win";
+#elif defined(__APPLE__)
+    info.os = "mac";
+#elif defined(__OpenBSD__)
+    info.os = "openbsd";
+#else
+    info.os = "linux";
+#endif
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+    info.arch = "arm64";
+    info.nacl_arch = "arm";
+#elif defined(__arm__) || defined(_M_ARM)
+    info.arch = "arm";
+    info.nacl_arch = "arm";
+#elif defined(__x86_64__) || defined(_M_X64)
+    info.arch = "x86-64";
+    info.nacl_arch = "x86-64";
+#elif defined(__i386__) || defined(_M_IX86)
+    info.arch = "x86-32";
+    info.nacl_arch = "x86-32";
+#elif defined(__riscv) && (__riscv_xlen == 64)
+    info.arch = "riscv64";
+#else
+    info.arch = "x86-64";
+    info.nacl_arch = "x86-64";
+#endif
+
+    promise.resolve(v2::from_storage(info));
+}
+
+void
+RuntimeImpl::getBrowserInfo(v2::Promise<v2::BrowserInfo> promise)
+{
+    v2::BrowserInfoStorage info;
+    info.name = "Orion";
+    info.vendor = "Kagi";
+#ifdef APPLICATION_VERSION
+    info.version = APPLICATION_VERSION;
+#else
+    info.version = "1.0.0";
+#endif
+    info.buildID = "";
+    promise.resolve(v2::from_storage(info));
+}
+
+void
+RuntimeImpl::send_message_to_tab(
+    v2::Promise<rfl::Generic> promise,
+    int tab_id,
+    const rfl::Generic& message)
+{
+    const std::string extension_id = promise.extension_id();
+    if(!has_extension(extension_id)) {
+        promise.reject("No extension with id " + extension_id);
+        return;
+    }
+
+    auto webview = promise.webview().lock();
+    if(!webview) {
+        promise.reject("Web view is unavailable");
+        return;
+    }
+
+    v2::RuntimeInternalMessageSenderStorage sender = sender_for(extension_id, *webview);
+    sender.requestId = extension_id + ":" + std::to_string(m_next_request_id++);
+
+    auto matches_target_tab = [tab_id, source = webview, source_world = promise.script_world()](
+                                  orion::bridge::WebViewBridge& candidate,
+                                  const auto& registration) {
+        if(&candidate == source.get() && registration.script_world == source_world) {
+            return false;
+        }
+        const std::optional<int64_t> candidate_tab_id = candidate.web_view_tab_id();
+        return candidate_tab_id && *candidate_tab_id == tab_id;
+    };
+
+    const size_t listener_count = __onMessage.count_extension_if(extension_id, matches_target_tab);
+    if(listener_count == 0) {
+        promise.reject("Could not establish connection. Receiving end does not exist.");
+        return;
+    }
+
+    m_pending_messages.emplace(sender.requestId.value(), PendingMessage {promise, listener_count, extension_id});
+    const v2::RuntimeInternalMessageSender sender_view = v2::from_storage(sender);
+    __onMessage.notify_extension_if(extension_id, matches_target_tab, message, sender_view);
 }
 
 detached_task
@@ -66,10 +161,16 @@ RuntimeImpl::script_source_for_extension(WebExtension* extension)
     std::optional<WebExtensionResourceData> manifest_data = extension->resources().data_for_path("manifest.json");
     std::string manifest = "{}";
     if(manifest_data) {
-        manifest = std::string((const char*)manifest_data->data, manifest_data->datalen);
+        std::string candidate = strip_utf8_bom(std::string_view(
+            reinterpret_cast<const char*>(manifest_data->data),
+            manifest_data->datalen));
+        if(rfl::json::read<rfl::Generic>(candidate)) {
+            manifest = std::move(candidate);
+        }
     }
     const std::string id = extension->extension_id().value;
     const std::string scheme = extension->resources().scheme();
+    const std::string manifest_json_literal = rfl::json::write(manifest);
     std::stringstream ss;
     ss << R"v2runtime(
 (function(){
@@ -282,16 +383,20 @@ RuntimeImpl::script_source_for_extension(WebExtension* extension)
         hasListeners() { return false; }
     };
 
-    implementations["Runtime.id"] = () => ")v2runtime" << id << R"v2runtime(";
+    implementations["Runtime.id"] = () => )v2runtime" << rfl::json::write(id) << R"v2runtime(;
     implementations["Runtime.lastError"] = () =>
         window.__bridge_v2__ ? window.__bridge_v2__.lastError : null;
-    implementations["Runtime.getManifest"] = () => ()v2runtime" << manifest << R"v2runtime();
+    const __manifestJson = )v2runtime" << manifest_json_literal << R"v2runtime(;
+    implementations["Runtime.getManifest"] = () => JSON.parse(__manifestJson);
     implementations["Runtime.getVersion"] = () => {
         const manifest = implementations["Runtime.getManifest"]();
         return manifest && typeof manifest.version === "string" ? manifest.version : "";
     };
-    implementations["Runtime.getURL"] = (context) =>
-        ")v2runtime" << scheme << R"v2runtime(://)v2runtime" << id << R"v2runtime(/" + context.args.path;
+    const __extensionBaseURL = )v2runtime" << rfl::json::write(scheme + "://" + id + "/") << R"v2runtime(;
+    implementations["Runtime.getURL"] = (context) => {
+        const rawPath = String(context.args.path || "").replace(/^\/+/, "");
+        return __extensionBaseURL + rawPath;
+    };
     implementations["Runtime.getFrameId"] = () => 0;
 
     implementations["Runtime.connect"] = (context) => {

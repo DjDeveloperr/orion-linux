@@ -374,6 +374,7 @@ WebViewFactoryBridge::register_schemes() const
         {
             .scheme = "chrome-extension",
             .secure = true,
+            .cors_enabled = true,
         },
         extension_resource_handler
     );
@@ -381,6 +382,15 @@ WebViewFactoryBridge::register_schemes() const
         {
             .scheme = "moz-extension",
             .secure = true,
+            .cors_enabled = true,
+        },
+        extension_resource_handler
+    );
+    m_host->register_scheme(
+        {
+            .scheme = "safari-web-extension",
+            .secure = true,
+            .cors_enabled = true,
         },
         std::move(extension_resource_handler)
     );
@@ -444,17 +454,16 @@ WebExtensionSchemeResponse
 WebViewFactoryBridge::extension_resource_for_request(
     const WebExtensionResourceRequest& request) const
 {
-    if(!WebExtensions::same_security_origin(request.security_origin)) {
-        log_warning("WebExtensionWebView> Attempted to access extension outside security origin");
-        return WebExtensions::scheme_response(
-            WebExtensionRequestStatus::forbidden, 403, "Forbidden");
-    }
-
     Uri uri = Uri::parse_strict(request.uri.c_str());
     log_debug("WebExtensionWebView> Intercepted request: %s", uri.to_string().c_str());
 
     auto extension = extension_for_uri(uri);
     if(!extension) {
+        if(!WebExtensions::same_security_origin(request.security_origin)
+            && !request.security_origin.web_view_host.empty()) {
+            return WebExtensions::scheme_response(
+                WebExtensionRequestStatus::forbidden, 403, "Forbidden");
+        }
         return WebExtensions::scheme_response(
             WebExtensionRequestStatus::not_found, 404, "Not Found");
     }
@@ -466,6 +475,19 @@ WebViewFactoryBridge::extension_resource_for_request(
             WebExtensionRequestStatus::not_found, 404, "Not Found");
     }
 
+    const bool same_origin = WebExtensions::same_security_origin(request.security_origin);
+    const bool initial_navigation = request.security_origin.web_view_host.empty();
+    const bool web_accessible = !same_origin && !initial_navigation
+        && extension->resources().is_web_accessible_resource(
+            uri.path(), request.security_origin.web_view_host);
+
+    if(!same_origin && !initial_navigation && !web_accessible) {
+        log_warning("WebExtensionWebView> Attempted to access non-web-accessible resource '%s' from host '%s'",
+            uri.path().c_str(), request.security_origin.web_view_host.c_str());
+        return WebExtensions::scheme_response(
+            WebExtensionRequestStatus::forbidden, 403, "Forbidden");
+    }
+
     auto resource = extension->resources().data_for_path(uri.path());
     if(!resource) {
         log_debug("WebExtensionWebView> Resource not found");
@@ -475,6 +497,9 @@ WebViewFactoryBridge::extension_resource_for_request(
 
     auto response = WebExtensions::scheme_response(
         WebExtensionRequestStatus::ok, 200, "OK");
+    if(web_accessible) {
+        response.headers.emplace_back("Access-Control-Allow-Origin", "*");
+    }
     response.body = std::string(
         reinterpret_cast<const char*>(resource->data), resource->datalen);
     return response;
@@ -604,9 +629,15 @@ R"{verbatim}(
         if(u.protocol !== "https:" && u.protocol !== "http:") {
             return url;
         }
+        const extId =
+            (window.browser && browser.runtime && browser.runtime.id) ||
+            (window.chrome && chrome.runtime && chrome.runtime.id);
+        if (!extId) {
+            return url;
+        }
         // extension-proxy://<extension-id>/<scheme>/<host><pathname>?<search>
         return "extension-proxy://" +
-            browser.runtime.id +
+            extId +
             "/" + u.protocol.replace(":", "") +
             "/" + u.host +
             u.pathname +
@@ -777,6 +808,16 @@ R"{verbatim}(
         return this._xhr.dispatchEvent(event);
     };
 
+    ProxyXHR.UNSENT = 0;
+    ProxyXHR.OPENED = 1;
+    ProxyXHR.HEADERS_RECEIVED = 2;
+    ProxyXHR.LOADING = 3;
+    ProxyXHR.DONE = 4;
+    ProxyXHR.prototype.UNSENT = 0;
+    ProxyXHR.prototype.OPENED = 1;
+    ProxyXHR.prototype.HEADERS_RECEIVED = 2;
+    ProxyXHR.prototype.LOADING = 3;
+    ProxyXHR.prototype.DONE = 4;
     ProxyXHR.native = __XMLHttpRequest;
     window.XMLHttpRequest = ProxyXHR;
 })();

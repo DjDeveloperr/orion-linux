@@ -213,6 +213,7 @@ add_library(orion_core ${_orion_core_lib_type}
     ${CMAKE_CURRENT_BINARY_DIR}/webkit_bridge_v2_impl.cpp
     core/webextensions/internal_store.cpp
     core/webextensions/install_source.cpp
+    core/webextensions/package_inspector.cpp
     core/webextensions/runtime.cpp
     core/webextensions/web_view.cpp
     core/webkit_bridge/host_attachment.cpp
@@ -449,3 +450,10 @@ install(FILES
 )
 install(EXPORT orion_coreConfig NAMESPACE orion_core:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/orion_core)
 install(TARGETS orion_core)
+
+if(ORION_BUILD_TESTS)
+    add_executable(orion_webextensions_tests core/test/webextensions_compat_tests.cpp)
+    set_property(TARGET orion_webextensions_tests PROPERTY CXX_STANDARD 20)
+    target_link_libraries(orion_webextensions_tests PRIVATE orion_core)
+    add_test(NAME orion_webextensions_tests COMMAND orion_webextensions_tests)
+endif()

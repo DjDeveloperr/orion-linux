@@ -176,6 +176,7 @@ void take_screenshot_entire_page(GSimpleAction* self, GVariant* parameter, gpoin
 void edit_text_on_page(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void allow_copy_and_paste(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void install_from_disk(GSimpleAction* self, GVariant* parameter, gpointer user_data);
+void install_unpacked_extension(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void notes(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void enable_compatibility_mode(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void install_site_as_app(GSimpleAction* self, GVariant* parameter, gpointer user_data);

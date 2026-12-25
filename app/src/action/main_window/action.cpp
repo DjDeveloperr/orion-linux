@@ -12,6 +12,7 @@
 
 #include <common/src/log.h>
 #include <core/settings.h>
+#include <core/webextensions/package_inspector.h>
 #include <common/src/string_util.h>
 #include <core/downloader.h>
 #include <common/src/time_util.h>
@@ -42,6 +43,7 @@
 #include "window/bookmarks_dialog.h"
 #include "window/get_orion_plus_dialog.h"
 #include "window/profile_dialog.h"
+#include "window/add_web_extension_dialog.h"
 #include "window/popular_extensions_dialog.h"
 #include "window/install_site_as_app_dialog.h"
 #include "window/add_bookmark_dialog.h"
@@ -3054,6 +3056,105 @@ allow_copy_and_paste(GSimpleAction* self, GVariant* parameter, gpointer user_dat
     orion_webview_tab_content_force_allow_copy_and_paste(content);
 }
 
+struct LocalExtensionInstallContext {
+    orion::gtk::WeakRefWrapper win_weak;
+    std::filesystem::path path;
+    WebExtensions::ExtensionPackageInspection inspection;
+};
+
+static void
+show_extension_install_error(MainWindow* win, const std::string& title, const std::string& message)
+{
+    AdwDialog* alert = adw_alert_dialog_new(
+        title.empty() ? _("Unable to Install Extension") : title.c_str(),
+        message.c_str()
+    );
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(alert), "ok", _("OK"));
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(alert), "ok");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(alert), "ok");
+    adw_dialog_present(alert, GTK_WIDGET(win));
+}
+
+static void
+on_local_extension_dialog_closed(AddWebExtensionDialog* dialog, gpointer user_data)
+{
+    auto* ctx = static_cast<LocalExtensionInstallContext*>(user_data);
+    if(add_web_extension_dialog_response(dialog) != GTK_RESPONSE_OK) {
+        return;
+    }
+
+    auto win_ref = ctx->win_weak.lock();
+    if(!win_ref) {
+        return;
+    }
+    MainWindow* win = MAIN_WINDOW(win_ref.get());
+    orion::InstallExtensionQuery query{};
+    query.profile_id = main_window_get_current_profile_id(win);
+    query.sku = orion::ExtensionSku(orion::generate_uuid_v4("file:" + ctx->path.string()));
+    query.type = ctx->inspection.detected_type;
+    query.file_path = ctx->path.string();
+    query.name = ctx->inspection.name.empty() ? ctx->path.stem().string() : ctx->inspection.name;
+    query.description = ctx->inspection.description;
+    query.version = ctx->inspection.version;
+    query.has_options = ctx->inspection.has_options;
+
+    const std::filesystem::path path = ctx->path;
+    orion::gtk::WeakRefWrapper win_weak(win);
+    global_core_api->install_extension(std::move(query), [path, win_weak](orion::InstallExtensionReply reply) {
+        if(reply.err) {
+            orion::log_error("Failed to install extension from %s", path.string().c_str());
+            VERIFY_LOG(reply.err);
+            if(auto ref = win_weak.lock()) {
+                show_extension_install_error(
+                    MAIN_WINDOW(ref.get()),
+                    _("Extension Installation Failed"),
+                    reply.err.message()
+                );
+            }
+            return;
+        }
+        orion::log_debug(
+            "Installed extension {%s} from %s",
+            reply.id.value.c_str(),
+            path.string().c_str()
+        );
+    });
+}
+
+static void
+install_extension_from_local_path(MainWindow* win, const std::filesystem::path& path)
+{
+    WebExtensions::ExtensionPackageInspection inspection =
+        WebExtensions::inspect_extension_package(path.string());
+    if(!inspection.ok()) {
+        orion::log_warning(
+            "Rejected extension package %s: %s",
+            path.string().c_str(),
+            inspection.error_message.c_str()
+        );
+        show_extension_install_error(win, inspection.error_title, inspection.error_message);
+        return;
+    }
+
+    AdwDialog* dialog = add_web_extension_dialog_new_from_inspection(inspection);
+    auto* ctx = new LocalExtensionInstallContext {
+        .win_weak = orion::gtk::WeakRefWrapper(win),
+        .path = path,
+        .inspection = std::move(inspection),
+    };
+    g_signal_connect_data(
+        dialog,
+        "closed",
+        G_CALLBACK(on_local_extension_dialog_closed),
+        ctx,
+        [](gpointer data, GClosure*) {
+            delete static_cast<LocalExtensionInstallContext*>(data);
+        },
+        G_CONNECT_DEFAULT
+    );
+    adw_dialog_present(dialog, GTK_WIDGET(win));
+}
+
 static void
 on_install_extension_file_selected(GObject* source, GAsyncResult* result, gpointer user_data)
 {
@@ -3085,41 +3186,41 @@ on_install_extension_file_selected(GObject* source, GAsyncResult* result, gpoint
     }
     defer([file_path]{ g_free(file_path); });
 
-    std::filesystem::path path(file_path);
-    std::string extension = path.extension().string();
-    orion::str::to_lower(&extension);
+    install_extension_from_local_path(MAIN_WINDOW(win_ref.get()), std::filesystem::path(file_path));
+}
 
-    orion::ExtensionType type = orion::ExtensionType::not_set;
-    if(extension == ".xpi") {
-        type = orion::ExtensionType::firefox;
-    } else if(extension == ".crx" || extension == ".zip") {
-        type = orion::ExtensionType::chrome;
+static void
+on_install_unpacked_extension_folder_selected(GObject* source, GAsyncResult* result, gpointer user_data)
+{
+    std::unique_ptr<orion::gtk::WeakRefWrapper> win_weak(
+        static_cast<orion::gtk::WeakRefWrapper*>(user_data)
+    );
+    GError* error = nullptr;
+    GFile* folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source), result, &error);
+    if(!folder) {
+        if(error && error->code != GTK_DIALOG_ERROR_DISMISSED) {
+            orion::log_error("Failed to select unpacked extension folder: %s", error->message);
+        }
+        if(error) {
+            g_error_free(error);
+        }
+        return;
     }
-    if(type == orion::ExtensionType::not_set) {
-        orion::log_error("Unsupported extension package: %s", file_path);
+    defer([folder]{ g_object_unref(folder); });
+
+    auto win_ref = win_weak->lock();
+    if(!win_ref) {
         return;
     }
 
-    MainWindow* win = MAIN_WINDOW(win_ref.get());
-    orion::InstallExtensionQuery query{};
-    query.profile_id = main_window_get_current_profile_id(win);
-    query.sku = orion::ExtensionSku(orion::generate_uuid_v4("file:" + path.string()));
-    query.type = type;
-    query.file_path = path.string();
-    query.name = path.stem().string();
+    gchar* folder_path = g_file_get_path(folder);
+    if(!folder_path) {
+        orion::log_error("Selected extension folder is not a local directory");
+        return;
+    }
+    defer([folder_path]{ g_free(folder_path); });
 
-    global_core_api->install_extension(std::move(query), [path](orion::InstallExtensionReply reply) {
-        if(reply.err) {
-            orion::log_error("Failed to install extension from %s", path.string().c_str());
-            VERIFY_LOG(reply.err);
-            return;
-        }
-        orion::log_debug(
-            "Installed extension {%s} from %s",
-            reply.id.value.c_str(),
-            path.string().c_str()
-        );
-    });
+    install_extension_from_local_path(MAIN_WINDOW(win_ref.get()), std::filesystem::path(folder_path));
 }
 
 void
@@ -3127,11 +3228,13 @@ install_from_disk(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
 	GtkFileDialog* file_dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(file_dialog, _("Install Extension Package"));
     GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, _("Chrome and Firefox extensions"));
+    gtk_file_filter_set_name(filter, _("Chrome, Firefox, and Safari WebExtensions (*.crx, *.xpi, *.zip)"));
     gtk_file_filter_add_suffix(filter, "crx");
     gtk_file_filter_add_suffix(filter, "xpi");
     gtk_file_filter_add_suffix(filter, "zip");
+    gtk_file_filter_add_suffix(filter, "safariextz");
     gtk_file_dialog_set_default_filter(file_dialog, filter);
     g_object_unref(filter);
 
@@ -3143,6 +3246,22 @@ install_from_disk(GSimpleAction* self, GVariant* parameter, gpointer user_data)
         new orion::gtk::WeakRefWrapper(win)
     );
 	g_object_unref(file_dialog);
+}
+
+void
+install_unpacked_extension(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    GtkFileDialog* file_dialog = gtk_file_dialog_new();
+    gtk_file_dialog_set_title(file_dialog, _("Select Unpacked Extension or Safari .app / .appex Bundle"));
+    gtk_file_dialog_select_folder(
+        file_dialog,
+        GTK_WINDOW(win),
+        nullptr,
+        on_install_unpacked_extension_folder_selected,
+        new orion::gtk::WeakRefWrapper(win)
+    );
+    g_object_unref(file_dialog);
 }
 
 void

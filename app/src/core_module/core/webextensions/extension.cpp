@@ -92,10 +92,17 @@ WebExtensionImpl::manifest_uri() const
 ManifestBrowserAction
 WebExtensionImpl::action() const
 {
-    switch(m_resources->manifest().manifest_version.value_or(2)) {
-        case 2: return m_resources->manifest().browser_action.value_or(ManifestBrowserAction());
-        case 3: return m_resources->manifest().action.value_or(ManifestBrowserAction());
-        default: return ManifestBrowserAction();
+    const auto& manifest = m_resources->manifest();
+    switch(manifest.manifest_version.value_or(2)) {
+        case 2:
+            return coalesce(manifest.browser_action, manifest.page_action, manifest.action)
+                .value_or(ManifestBrowserAction());
+        case 3:
+            return coalesce(manifest.action, manifest.browser_action, manifest.page_action)
+                .value_or(ManifestBrowserAction());
+        default:
+            return coalesce(manifest.action, manifest.browser_action, manifest.page_action)
+                .value_or(ManifestBrowserAction());
     }
 }
 
@@ -211,26 +218,67 @@ WebExtensionImpl::permissions() const
 std::optional<std::string>
 WebExtensionImpl::default_title() const
 {
-    return coalesce(action().default_title, m_resources->manifest().name);
+    auto raw_title = coalesce(action().default_title, m_resources->manifest().name);
+    if(!raw_title) {
+        return std::nullopt;
+    }
+    return m_resources->localize_string(*raw_title);
+}
+
+static std::optional<WebExtensionResourceData>
+resolve_icon_from_generic(
+    const WebExtensionResources& resources,
+    const std::optional<rfl::Generic>& icon_field)
+{
+    if(!icon_field || icon_field->is_null()) {
+        return std::nullopt;
+    }
+    const auto& variant = icon_field->variant();
+    if(const auto* value = std::get_if<std::string>(&variant)) {
+        return resources.data_for_path(*value);
+    }
+    if(const auto* obj = std::get_if<rfl::Object<rfl::Generic>>(&variant)) {
+        if(obj->empty()) {
+            return std::nullopt;
+        }
+        // Sort candidate icons by parsed numeric size descending (e.g. 128 > 64 > 48 > 32 > 16)
+        struct Candidate {
+            int size;
+            std::string path;
+        };
+        std::vector<Candidate> candidates;
+        for(const auto& [key, val] : *obj) {
+            const auto* path = std::get_if<std::string>(&val.variant());
+            if(!path || path->empty()) {
+                continue;
+            }
+            int size = 0;
+            try {
+                size = std::stoi(key);
+            } catch(...) {
+                size = 0;
+            }
+            candidates.push_back({size, *path});
+        }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+            return a.size > b.size;
+        });
+        for(const auto& candidate : candidates) {
+            if(auto data = resources.data_for_path(candidate.path)) {
+                return data;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<WebExtensionResourceData>
 WebExtensionImpl::default_icon_data() const
 {
-    auto default_icon = coalesce(action().default_icon, m_resources->manifest().icons);
-    if(default_icon && !default_icon->is_null()) {
-        auto& variant = default_icon->variant();
-        if (auto* value = std::get_if<std::string>(&variant)) {
-            return m_resources->data_for_path(*value);
-        }
-        if (auto* value = std::get_if<rfl::Object<rfl::Generic>>(&variant)) {
-            rfl::Generic last_icon = value->crbegin()->second;
-            if(auto* value = std::get_if<std::string>(&last_icon.variant())) {
-                return m_resources->data_for_path(*value);
-            }
-        }
+    if(auto data = resolve_icon_from_generic(*m_resources, action().default_icon)) {
+        return data;
     }
-    return std::nullopt;
+    return resolve_icon_from_generic(*m_resources, m_resources->manifest().icons);
 }
 
 std::optional<std::string>

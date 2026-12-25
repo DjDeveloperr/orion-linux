@@ -1,4 +1,30 @@
 [AdditionalProperties=false]
+dictionary ActionTabDetails {
+    optional integer tabId;
+
+    [Tags=Firefox]
+    optional integer windowId;
+};
+
+[AdditionalProperties=false]
+dictionary ActionTitleDetails {
+    string title;
+    optional integer tabId;
+
+    [Tags=Firefox]
+    optional integer windowId;
+};
+
+[AdditionalProperties=false]
+dictionary ActionPopupDetails {
+    string popup;
+    optional integer tabId;
+
+    [Tags=Firefox]
+    optional integer windowId;
+};
+
+[AdditionalProperties=false]
 dictionary ActionBadgeBackgroundColorDetails {
     any color;
     optional integer tabId;
@@ -27,10 +53,44 @@ dictionary ActionSetIconDetails {
 };
 
 callback ActionVoidCallback = void();
+callback ActionStringCallback = void(string result);
+callback ActionColorCallback = void(any result);
 
 [Tags=Chrome,Firefox,BackgroundScript,ExtensionPage]
 [Global="action"]
 interface Action {
+    function Promise<void> setTitle(ActionTitleDetails details);
+
+    [Tags=Chrome]
+    function void setTitle(
+        ActionTitleDetails details,
+        ActionVoidCallback callback
+    );
+
+    function Promise<string> getTitle(ActionTabDetails details);
+
+    [Tags=Chrome]
+    function void getTitle(
+        ActionTabDetails details,
+        ActionStringCallback callback
+    );
+
+    function Promise<void> setPopup(ActionPopupDetails details);
+
+    [Tags=Chrome]
+    function void setPopup(
+        ActionPopupDetails details,
+        ActionVoidCallback callback
+    );
+
+    function Promise<string> getPopup(ActionTabDetails details);
+
+    [Tags=Chrome]
+    function void getPopup(
+        ActionTabDetails details,
+        ActionStringCallback callback
+    );
+
     function Promise<void> setBadgeBackgroundColor(
         ActionBadgeBackgroundColorDetails details
     );
@@ -41,12 +101,28 @@ interface Action {
         ActionVoidCallback callback
     );
 
+    function Promise<any> getBadgeBackgroundColor(ActionTabDetails details);
+
+    [Tags=Chrome]
+    function void getBadgeBackgroundColor(
+        ActionTabDetails details,
+        ActionColorCallback callback
+    );
+
     function Promise<void> setBadgeText(ActionBadgeTextDetails details);
 
     [Tags=Chrome]
     function void setBadgeText(
         ActionBadgeTextDetails details,
         ActionVoidCallback callback
+    );
+
+    function Promise<string> getBadgeText(ActionTabDetails details);
+
+    [Tags=Chrome]
+    function void getBadgeText(
+        ActionTabDetails details,
+        ActionStringCallback callback
     );
 
     function Promise<void> setIcon(ActionSetIconDetails details);
@@ -56,4 +132,22 @@ interface Action {
         ActionSetIconDetails details,
         ActionVoidCallback callback
     );
+
+    function Promise<void> enable(optional integer tabId);
+
+    [Tags=Chrome]
+    function void enable(
+        optional integer tabId,
+        ActionVoidCallback callback
+    );
+
+    function Promise<void> disable(optional integer tabId);
+
+    [Tags=Chrome]
+    function void disable(
+        optional integer tabId,
+        ActionVoidCallback callback
+    );
+
+    event onClicked(tabs.Tab tab);
 };

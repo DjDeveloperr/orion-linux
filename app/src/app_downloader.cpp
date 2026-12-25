@@ -194,7 +194,10 @@ public:
             soup_message_set_method(m_impl->message, m_method.size()?m_method.c_str():SOUP_METHOD_GET);
         }
         SoupMessageHeaders* headers = soup_message_get_request_headers(m_impl->message);
-        soup_message_headers_set_range(headers, m_start, m_end);
+        if(m_start > 0 || m_end >= 0)
+        {
+            soup_message_headers_set_range(headers, m_start, m_end);
+        }
         for(auto& header : m_headers)
         {
             soup_message_headers_append(headers, header.first.c_str(), header.second.c_str());
@@ -334,6 +337,23 @@ private:
                     downloader_strong->finish_with_error(orion::Error(orion::ErrorCode::io, err->message, __FILE__, __LINE__));
                 }
                 orion::log_debug("%s: error occurred during download", __func__);
+                return;
+            }
+
+            const guint status_code = soup_message_get_status(m_impl->message);
+            if(status_code != 0 && (status_code < 200 || status_code >= 300 || status_code == SOUP_STATUS_NO_CONTENT))
+            {
+                if(m_impl->input_stream)
+                {
+                    g_input_stream_close_async(m_impl->input_stream, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
+                    g_clear_object(&m_impl->input_stream);
+                }
+                const char* reason = soup_message_get_reason_phrase(m_impl->message);
+                const std::string msg = "HTTP " + std::to_string(status_code)
+                    + (reason && *reason ? (std::string(" ") + reason) : "");
+                orion::log_warning("SoupDownloader: download failed for %s: %s",
+                    downloader_strong->m_uri.c_str(), msg.c_str());
+                downloader_strong->finish_with_error(orion::Error(orion::ErrorCode::io, msg, __FILE__, __LINE__));
                 return;
             }
 

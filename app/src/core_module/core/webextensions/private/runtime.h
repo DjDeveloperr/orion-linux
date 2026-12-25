@@ -28,6 +28,13 @@ public:
     void __portPostMessage(v2::Promise<void> promise, const std::string& socket, const rfl::Generic& message) override;
     void setUninstallURL(v2::Promise<void> promise, const std::string* url) override;
     void reload(v2::Promise<void> promise) override;
+    void getPlatformInfo(v2::Promise<v2::PlatformInfo> promise) override;
+    void getBrowserInfo(v2::Promise<v2::BrowserInfo> promise) override;
+
+    void send_message_to_tab(
+        v2::Promise<rfl::Generic> promise,
+        int tab_id,
+        const rfl::Generic& message);
 
 private:
     detached_task reload_extension(

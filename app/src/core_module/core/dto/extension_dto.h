@@ -16,6 +16,7 @@ enum class ExtensionType {
     firefox    = 1,
     chrome     = 2,
     gresources = 3, // local file embedded in GResources
+    safari     = 4,
 };
 
 struct ExtensionDto {
@@ -58,11 +59,13 @@ struct GetInstalledExtensionsReply {
 struct InstallExtensionQuery {
     DTO_MEMBER(profile_id, ProfileId, ProfileId(0));
     DTO_MEMBER(sku, ExtensionSku);                           // see ExtensionDto::sku field
-    DTO_MEMBER(type, ExtensionType, ExtensionType::not_set); // type of the extension (e.g., Firefox or Chrome)
+    DTO_MEMBER(type, ExtensionType, ExtensionType::not_set); // type of the extension (e.g., Firefox, Chrome, or Safari)
     DTO_MEMBER(file_path, std::string);
     DTO_MEMBER(name, std::string);
     DTO_MEMBER(description, std::string);
     DTO_MEMBER(icon_ref, std::string);
+    DTO_MEMBER(version, std::string);
+    DTO_MEMBER(has_options, bool, false);
 };
 
 struct InstallExtensionReply {

@@ -3,6 +3,7 @@
 #include <core/webextensions/repository.h>
 #include <core/webextensions/runtime_impl.h>
 #include <core/private_mode.h>
+#include <rfl/json.hpp>
 
 namespace WebExtensions {
 
@@ -25,8 +26,12 @@ ExtensionImpl::script_source_for_extension(WebExtension* extension)
         window.__bridge_v2__ ? window.__bridge_v2__.lastError : null;
     implementations["Extension.inIncognitoContext"] = () => )v2extension"
         << (in_incognito_context ? "true" : "false") << R"v2extension(;
-    implementations["Extension.getURL"] = (context) =>
-        ")v2extension" << scheme << R"v2extension(://)v2extension" << id << R"v2extension(/" + context.args.path;
+    const __extensionBaseURL = )v2extension"
+        << rfl::json::write(scheme + "://" + id + "/") << R"v2extension(;
+    implementations["Extension.getURL"] = (context) => {
+        const rawPath = String(context.args.path || "").replace(/^\/+/, "");
+        return __extensionBaseURL + rawPath;
+    };
 
     // Window objects cannot cross the native JSON bridge. Expose the local
     // extension view when it matches the requested type; other live views
@@ -39,7 +44,8 @@ ExtensionImpl::script_source_for_extension(WebExtension* extension)
         return [window];
     };
     implementations["Extension.getBackgroundPage"] = () =>
-        window.__orionServiceWorkerEmulation ? window : undefined;
+        (window.__orionServiceWorkerEmulation || window.__orionWebExtensionViewType === "background")
+            ? window : undefined;
 
     implementations["Extension.sendRequest"] = (context) => {
         const runtime = window.chrome && window.chrome.runtime;
