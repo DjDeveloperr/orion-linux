@@ -254,6 +254,7 @@ add_executable(${APPLICATION_COMMAND}
   src/window/set_default_search_engine_dialog.cpp
   src/window/icloud_account_dialog.cpp
   src/platform/icp/icp_client.cpp
+  src/platform/user_auth/user_auth.cpp
   src/window/scaled_container/popover_listview_container.cpp
   src/content_block/embedded_filter_lists.cpp
   src/content_block/filter_store.cpp
@@ -298,6 +299,8 @@ pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(PANGOFC REQUIRED IMPORTED_TARGET pangofc)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
+pkg_check_modules(LIBCRYPTO REQUIRED IMPORTED_TARGET libcrypto)
+find_library(PAM_LIBRARY NAMES pam REQUIRED)
 
 
 set(LIBBACKTRACE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src/core_module/third_party/libbacktrace)
@@ -337,6 +340,8 @@ target_link_libraries(${APPLICATION_COMMAND}
     PRIVATE PkgConfig::FONTCONFIG
     PRIVATE PkgConfig::PANGOFC
     PRIVATE PkgConfig::LIBDRM
+    PRIVATE PkgConfig::LIBCRYPTO
+    PRIVATE ${PAM_LIBRARY}
     PRIVATE ${CMAKE_DL_LIBS}
     orion_core
 )

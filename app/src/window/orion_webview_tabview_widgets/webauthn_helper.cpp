@@ -3,6 +3,7 @@
 #include "webauthn_helper.h"
 
 #include "scripts/webauthn_scripts.h"
+#include "platform/user_auth/user_auth.h"
 #include "util/jsc_util.h"
 #include "util/ref_util.h"
 
@@ -502,6 +503,43 @@ struct PasskeyDialogState {
 };
 
 void
+verify_and_sign_passkey(std::shared_ptr<PendingGetRequest> req, GtkWidget* parent)
+{
+    if (!req || req->selected_index >= req->candidates.size()) {
+        if (req) {
+            req->finish_error("NotAllowedError", "No passkey selected.");
+        }
+        return;
+    }
+
+    const PasskeyMetadata& item = req->candidates[req->selected_index];
+    std::string user_label = !item.user_name.empty()
+        ? item.user_name
+        : (!item.display_name.empty() ? item.display_name : std::string(_("Passkey")));
+    std::string subtitle = req->validated.rp_id;
+    if (!user_label.empty()) {
+        subtitle = subtitle.empty() ? user_label : (subtitle + " — " + user_label);
+    }
+
+    orion::auth::authenticate_user_async(
+        orion::auth::UserAuthRequest{
+            .parent = parent,
+            .title = _("Sign in with Passkey"),
+            .subtitle = std::move(subtitle),
+            .action_label = _("Sign In"),
+        },
+        [req = std::move(req)](orion::auth::UserAuthResult auth_result) {
+            if (!auth_result.verified) {
+                req->finish_error(
+                    "NotAllowedError",
+                    "User verification was cancelled.");
+                return;
+            }
+            sign_selected_passkey(req);
+        });
+}
+
+void
 present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
 {
     auto webview_ref = req->webview_weak.lock();
@@ -516,18 +554,18 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
         parent = webview_widget;
     }
 
-    AdwDialog* dialog = adw_alert_dialog_new(_("Sign in with Passkey"), nullptr);
+    // Single passkey: prompt directly with user verification (password / fingerprint / YubiKey)
     if (req->candidates.size() == 1) {
-        adw_alert_dialog_format_body(
-            ADW_ALERT_DIALOG(dialog),
-            _("Use your iCloud passkey to sign in to “%s”?"),
-            req->validated.rp_id.c_str());
-    } else {
-        adw_alert_dialog_format_body(
-            ADW_ALERT_DIALOG(dialog),
-            _("Choose an iCloud passkey to sign in to “%s”:"),
-            req->validated.rp_id.c_str());
+        req->selected_index = 0;
+        verify_and_sign_passkey(std::move(req), parent);
+        return;
     }
+
+    AdwDialog* dialog = adw_alert_dialog_new(_("Sign in with Passkey"), nullptr);
+    adw_alert_dialog_format_body(
+        ADW_ALERT_DIALOG(dialog),
+        _("Choose an iCloud passkey to sign in to “%s”:"),
+        req->validated.rp_id.c_str());
 
     GtkWidget* list_box = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list_box), GTK_SELECTION_NONE);
@@ -550,21 +588,16 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
         adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
 
-        if (req->candidates.size() > 1) {
-            GtkWidget* radio = gtk_check_button_new();
-            if (group_leader) {
-                gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), group_leader);
-            } else {
-                group_leader = GTK_CHECK_BUTTON(radio);
-                gtk_check_button_set_active(GTK_CHECK_BUTTON(radio), TRUE);
-            }
-            adw_action_row_add_prefix(ADW_ACTION_ROW(row), radio);
-            adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), radio);
-            state->radios.push_back(GTK_CHECK_BUTTON(radio));
+        GtkWidget* radio = gtk_check_button_new();
+        if (group_leader) {
+            gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), group_leader);
         } else {
-            GtkWidget* icon = gtk_image_new_from_icon_name("dialog-password-symbolic");
-            adw_action_row_add_prefix(ADW_ACTION_ROW(row), icon);
+            group_leader = GTK_CHECK_BUTTON(radio);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(radio), TRUE);
         }
+        adw_action_row_add_prefix(ADW_ACTION_ROW(row), radio);
+        adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), radio);
+        state->radios.push_back(GTK_CHECK_BUTTON(radio));
 
         gtk_list_box_append(GTK_LIST_BOX(list_box), row);
     }
@@ -573,7 +606,7 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
     adw_alert_dialog_add_responses(
         ADW_ALERT_DIALOG(dialog),
         "cancel", _("Cancel"),
-        "signin", _("Sign In"),
+        "signin", _("Continue"),
         nullptr);
     adw_alert_dialog_set_response_appearance(
         ADW_ALERT_DIALOG(dialog), "signin", ADW_RESPONSE_SUGGESTED);
@@ -603,7 +636,18 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
                 }
             }
             st->req->selected_index = picked;
-            sign_selected_passkey(st->req);
+
+            auto webview_ref = st->req->webview_weak.lock();
+            if (!webview_ref) {
+                st->req->finish_error("NotAllowedError", "Tab closed.");
+                return;
+            }
+            GtkWidget* webview_widget = GTK_WIDGET(webview_ref.get());
+            GtkWidget* parent_win = gtk_widget_get_ancestor(webview_widget, GTK_TYPE_WINDOW);
+            if (!parent_win) {
+                parent_win = webview_widget;
+            }
+            verify_and_sign_passkey(st->req, parent_win);
         }),
         state,
         [](gpointer user_data, GClosure*) {

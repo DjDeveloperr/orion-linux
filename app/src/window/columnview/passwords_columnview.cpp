@@ -15,6 +15,7 @@
 #include "passwords_columnview.h"
 #include "window/main_window/main_window.h"
 #include "window/edit_password_dialog.h"
+#include "platform/user_auth/user_auth.h"
 #include "util/menu_util.h"
 #include "common/src/ptr_util.h"
 
@@ -34,14 +35,10 @@ refresh_selection(GtkSelectionModel* selection)
         PasswordsColumnviewItem* item = PASSWORDS_COLUMNVIEW_ITEM(g_list_model_get_item(list, i));
         defer([item]{ g_object_unref(item); });
 
-        // password column
+        // password column: keep masked in list view (require auth to copy or edit/reveal)
         {
             GtkLabel* label = passwords_columnview_item_get_password_label(item);
-            const char* text = SECRET_PLACEHOLDER;
-            if (is_selected) {
-                text = passwords_columnview_item_get_password(item)->str;
-            }
-            gtk_label_set_label(label, text);
+            gtk_label_set_label(label, SECRET_PLACEHOLDER);
         }
 
         // verification code column
@@ -70,27 +67,49 @@ on_row_left_clicked(GtkGestureClick* click, gint n_press, gdouble x, gdouble y, 
         }
 
         PasswordsColumnviewItem* item = PASSWORDS_COLUMNVIEW_ITEM(user_data);
+        orion::PasswordItemId id = passwords_columnview_item_get_id(item);
+        std::string url = passwords_columnview_item_get_url(item)->str;
+        std::string username = passwords_columnview_item_get_username(item)->str;
+        std::string password = passwords_columnview_item_get_password(item)->str;
+        std::string verif_key = passwords_columnview_item_get_verification_key(item)->str;
+        std::string verif_code = passwords_columnview_item_get_verification_code(item)->str;
 
-        EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(edit_password_dialog_new());
-        edit_password_dialog_set_id(dialog,
-            passwords_columnview_item_get_id(item)
-        );
-        edit_password_dialog_set_url(dialog,
-            passwords_columnview_item_get_url(item)->str
-        );
-        edit_password_dialog_set_username(dialog,
-            passwords_columnview_item_get_username(item)->str
-        );
-        edit_password_dialog_set_password(dialog,
-            passwords_columnview_item_get_password(item)->str
-        );
-        edit_password_dialog_set_verification_key(dialog,
-            passwords_columnview_item_get_verification_key(item)->str
-        );
-        edit_password_dialog_set_verification_code(dialog,
-            passwords_columnview_item_get_verification_code(item)->str
-        );
-        adw_dialog_present(ADW_DIALOG(dialog), bookmarks_dialog);
+        std::string subtitle = url;
+        orion::Uri uri = orion::Uri::parse_strict(url.c_str());
+        if (!uri.authority().empty()) {
+            subtitle = uri.authority();
+        }
+        if (!username.empty()) {
+            subtitle = subtitle.empty() ? username : (subtitle + " — " + username);
+        }
+
+        orion::gtk::WeakRefWrapper bookmarks_weak(bookmarks_dialog);
+        orion::auth::authenticate_user_async(
+            orion::auth::UserAuthRequest{
+                .parent = bookmarks_dialog,
+                .title = "View or Edit Password",
+                .subtitle = std::move(subtitle),
+                .action_label = "Unlock",
+            },
+            [bookmarks_weak, id, url = std::move(url), username = std::move(username),
+             password = std::move(password), verif_key = std::move(verif_key),
+             verif_code = std::move(verif_code)](orion::auth::UserAuthResult auth_result) {
+                if (!auth_result.verified) {
+                    return;
+                }
+                auto bd_strong = bookmarks_weak.lock();
+                if (!bd_strong) {
+                    return;
+                }
+                EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(edit_password_dialog_new());
+                edit_password_dialog_set_id(dialog, id);
+                edit_password_dialog_set_url(dialog, url.c_str());
+                edit_password_dialog_set_username(dialog, username.c_str());
+                edit_password_dialog_set_password(dialog, password.c_str());
+                edit_password_dialog_set_verification_key(dialog, verif_key.c_str());
+                edit_password_dialog_set_verification_code(dialog, verif_code.c_str());
+                adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(bd_strong.get()));
+            });
     }
 }
 

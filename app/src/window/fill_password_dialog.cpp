@@ -4,6 +4,7 @@
 #include "fill_password_dialog.h"
 #include "window/main_window/main_window.h"
 #include "data_item/passwords_columnview_item.h"
+#include "platform/user_auth/user_auth.h"
 #include "common/src/ptr_util.h"
 
 #include <common/src/defer.h>
@@ -35,25 +36,58 @@ static void
 on_fill_button_clicked(GtkButton* button, gpointer user_data)
 {
     FillPasswordDialog* dialog = APP_FILL_PASSWORD_DIALOG(user_data);
-    if (dialog->result_cb) {
-        PasswordsColumnviewItem* item = PASSWORDS_COLUMNVIEW_ITEM(gtk_single_selection_get_selected_item(dialog->selection));
-        if (!item) {
-            orion::log_warning("on_fill_button_clicked: no item selected");
-            return;
-        }
-
-        const char* username_str = passwords_columnview_item_get_username(item)->str;
-        const char* password_str = passwords_columnview_item_get_password(item)->str;
-
-        std::string username = username_str ? username_str : "";
-        std::string password = password_str ? password_str : "";
-
-        if (!dialog->result_cb(username, password, dialog->cb_user_data)) {
-            // failed to fill, do not close the dialog
-            return;
-        }
+    if (!dialog->result_cb) {
+        adw_dialog_close(ADW_DIALOG(dialog));
+        return;
     }
-    adw_dialog_close(ADW_DIALOG(dialog));
+
+    PasswordsColumnviewItem* item = PASSWORDS_COLUMNVIEW_ITEM(gtk_single_selection_get_selected_item(dialog->selection));
+    if (!item) {
+        orion::log_warning("on_fill_button_clicked: no item selected");
+        return;
+    }
+
+    const char* url_str = passwords_columnview_item_get_url(item)->str;
+    const char* username_str = passwords_columnview_item_get_username(item)->str;
+    const char* password_str = passwords_columnview_item_get_password(item)->str;
+
+    std::string website = url_str ? url_str : "";
+    orion::Uri uri = orion::Uri::parse_strict(website.c_str());
+    if (!uri.authority().empty()) {
+        website = uri.authority();
+    }
+    std::string username = username_str ? username_str : "";
+    std::string password = password_str ? password_str : "";
+
+    std::string subtitle = website;
+    if (!username.empty()) {
+        subtitle = subtitle.empty() ? username : (subtitle + " — " + username);
+    }
+
+    orion::gtk::WeakRefWrapper dialog_weak(dialog);
+    orion::auth::authenticate_user_async(
+        orion::auth::UserAuthRequest{
+            .parent = GTK_WIDGET(dialog),
+            .title = "Autofill Password",
+            .subtitle = std::move(subtitle),
+            .action_label = "Autofill",
+        },
+        [dialog_weak, username = std::move(username), password = std::move(password)](orion::auth::UserAuthResult auth_result) {
+            if (!auth_result.verified) {
+                return;
+            }
+            auto dialog_strong = dialog_weak.lock();
+            if (!dialog_strong) {
+                return;
+            }
+            FillPasswordDialog* dlg = APP_FILL_PASSWORD_DIALOG(dialog_strong.get());
+            if (dlg->result_cb) {
+                if (!dlg->result_cb(username, password, dlg->cb_user_data)) {
+                    return;
+                }
+            }
+            adw_dialog_close(ADW_DIALOG(dlg));
+        });
 }
 
 static void

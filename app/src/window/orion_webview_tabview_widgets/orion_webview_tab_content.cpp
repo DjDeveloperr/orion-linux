@@ -35,6 +35,7 @@
 #include "window/remember_password_dialog.h"
 #include "window/update_password_dialog.h"
 #include "window/visit_unsecure_website_dialog.h"
+#include "platform/user_auth/user_auth.h"
 #include "action/main_window/action.h"
 #include "content_block/embedded_filter_lists.h"
 
@@ -2003,10 +2004,11 @@ on_fill_username_password_from_popover_menu(GSimpleAction* action, GVariant* par
     }
     
     orion::gtk::WeakRefWrapper webview_weak = tab_content->content_webview;
+    orion::gtk::WeakRefWrapper win_weak = data->win;
     orion::ProfileId profile_id = main_window_get_current_profile_id(data->win);
 
     global_core_api->get_password_items({item_id},
-    [item_id,webview_weak,profile_id](orion::GetPasswordItemsReply reply){
+    [item_id,webview_weak,win_weak,profile_id](orion::GetPasswordItemsReply reply){
         VERIFY_LOG(reply.err);
 
         if (reply.items.empty()) {
@@ -2017,22 +2019,48 @@ on_fill_username_password_from_popover_menu(GSimpleAction* action, GVariant* par
         }
         orion::PasswordItemDto item = reply.items[0];
 
-        global_core_api->get_setting(profile_id, orion::settings::passwords::submit_form_automatically,
-        [webview_weak,item](orion::GetSettingReply<bool> reply){
-            VERIFY_LOG(reply.err);
-            
-            auto webview_strong = webview_weak.lock();
-            if (!webview_strong) return;
-            WebKitWebView* webview = WEBKIT_WEB_VIEW(webview_strong.get());
+        auto win_strong = win_weak.lock();
+        if (!win_strong) return;
 
-            fill_username_password(AutofillQuery{
-                .webview = webview,
-                .username = item.username.c_str(),
-                .password = item.password.c_str(),
-                .auto_submit = reply.value,
-                .skip_username = false,
+        std::string site_label = item.url;
+        orion::Uri parsed = orion::Uri::parse_strict(item.url.c_str());
+        if (!parsed.authority().empty()) {
+            site_label = parsed.authority();
+        }
+        std::string subtitle = site_label;
+        if (!item.username.empty()) {
+            subtitle = subtitle.empty() ? item.username : (subtitle + " — " + item.username);
+        }
+
+        orion::auth::authenticate_user_async(
+            orion::auth::UserAuthRequest{
+                .parent = GTK_WIDGET(win_strong.get()),
+                .title = "Autofill Password",
+                .subtitle = std::move(subtitle),
+                .action_label = "Autofill",
+            },
+            [webview_weak, profile_id, item = std::move(item)](orion::auth::UserAuthResult auth_result) {
+                if (!auth_result.verified) {
+                    return;
+                }
+
+                global_core_api->get_setting(profile_id, orion::settings::passwords::submit_form_automatically,
+                [webview_weak, item](orion::GetSettingReply<bool> setting_reply){
+                    VERIFY_LOG(setting_reply.err);
+
+                    auto webview_strong = webview_weak.lock();
+                    if (!webview_strong) return;
+                    WebKitWebView* webview = WEBKIT_WEB_VIEW(webview_strong.get());
+
+                    fill_username_password(AutofillQuery{
+                        .webview = webview,
+                        .username = item.username.c_str(),
+                        .password = item.password.c_str(),
+                        .auto_submit = setting_reply.value,
+                        .skip_username = false,
+                    });
+                });
             });
-        });
     });
 }
 

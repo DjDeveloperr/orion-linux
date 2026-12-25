@@ -43,6 +43,7 @@
 #include "window/bookmarks_dialog.h"
 #include "window/get_orion_plus_dialog.h"
 #include "window/profile_dialog.h"
+#include "platform/user_auth/user_auth.h"
 #include "window/add_web_extension_dialog.h"
 #include "window/popular_extensions_dialog.h"
 #include "window/install_site_as_app_dialog.h"
@@ -7084,7 +7085,30 @@ void
 copy_password(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
-    clipboard_copy(self, parameter, win);
+    const char* raw_pw = parameter ? g_variant_get_string(parameter, nullptr) : nullptr;
+    std::string password = raw_pw ? raw_pw : "";
+    WeakRefWrapper win_weak(win);
+
+    orion::auth::authenticate_user_async(
+        orion::auth::UserAuthRequest{
+            .parent = GTK_WIDGET(win),
+            .title = "Copy Saved Password",
+            .subtitle = "Verify your identity to copy this password to the clipboard.",
+            .action_label = "Copy",
+        },
+        [win_weak, password = std::move(password)](orion::auth::UserAuthResult auth_result) {
+            if (!auth_result.verified) {
+                return;
+            }
+            auto win_strong = win_weak.lock();
+            if (!win_strong) {
+                return;
+            }
+            GdkClipboard* clipboard = gtk_widget_get_clipboard(GTK_WIDGET(win_strong.get()));
+            if (clipboard) {
+                gdk_clipboard_set_text(clipboard, password.c_str());
+            }
+        });
 }
 
 void
@@ -7106,16 +7130,41 @@ edit_password(GSimpleAction* self, GVariant* parameter, gpointer user_data)
         if (!win_strong) return;
         MainWindow* win = MAIN_WINDOW(win_strong.get());
 
-        EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(edit_password_dialog_new());
+        std::string subtitle = item.url;
+        orion::Uri uri = orion::Uri::parse_strict(item.url.c_str());
+        if (!uri.authority().empty()) {
+            subtitle = uri.authority();
+        }
+        if (!item.username.empty()) {
+            subtitle = subtitle.empty() ? item.username : (subtitle + " — " + item.username);
+        }
 
-        edit_password_dialog_set_id(dialog, id);
-        edit_password_dialog_set_url(dialog, item.url.c_str());
-        edit_password_dialog_set_username(dialog, item.username.c_str());
-        edit_password_dialog_set_password(dialog, item.password.c_str());
-        edit_password_dialog_set_verification_key(dialog, item.verification_key.c_str());
-        edit_password_dialog_set_verification_code(dialog, item.verification_code.c_str());
+        orion::auth::authenticate_user_async(
+            orion::auth::UserAuthRequest{
+                .parent = GTK_WIDGET(win),
+                .title = "View or Edit Password",
+                .subtitle = std::move(subtitle),
+                .action_label = "Unlock",
+            },
+            [win_weak, id, item = std::move(item)](orion::auth::UserAuthResult auth_result) {
+                if (!auth_result.verified) {
+                    return;
+                }
+                auto ws = win_weak.lock();
+                if (!ws) return;
+                MainWindow* w = MAIN_WINDOW(ws.get());
 
-        adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(win));
+                EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(edit_password_dialog_new());
+
+                edit_password_dialog_set_id(dialog, id);
+                edit_password_dialog_set_url(dialog, item.url.c_str());
+                edit_password_dialog_set_username(dialog, item.username.c_str());
+                edit_password_dialog_set_password(dialog, item.password.c_str());
+                edit_password_dialog_set_verification_key(dialog, item.verification_key.c_str());
+                edit_password_dialog_set_verification_code(dialog, item.verification_code.c_str());
+
+                adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(w));
+            });
     });
 }
 
