@@ -1674,14 +1674,14 @@ dimming {
   --headerbar-fg-color: #f2f2f2;
   --headerbar-backdrop-color: #000000;
   --headerbar-border-color: #1c1c1c;
-  --sidebar-bg-color: #050505;
+  --sidebar-bg-color: #000000;
   --sidebar-fg-color: #f2f2f2;
-  --sidebar-backdrop-color: #050505;
+  --sidebar-backdrop-color: #000000;
   --sidebar-border-color: #1c1c1c;
   --card-bg-color: #111111;
   --popover-bg-color: #111111;
   --orion-window-base: #000000;
-  --orion-sidebar-surface: #050505;
+  --orion-sidebar-surface: #000000;
   --orion-chrome-fill: #131313;
   --orion-chrome-fill-hover: #1a1a1a;
   --orion-chrome-stroke: #242424;
@@ -1811,15 +1811,20 @@ dimming {
 #main-window .orion-nav-host .toolbar-button,
 #main-window #header-bar-box .toolbar-button,
 #main-window #header-bar-box .toolbar-button > button {
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 34px;
+  min-height: 34px;
   padding: 0;
   border-radius: 9999px;
   background: none;
   box-shadow: none;
   color: var(--orion-icon-default, var(--orion-text-secondary));
-  -gtk-icon-size: 16px;
+  -gtk-icon-size: 18px;
   transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+#main-window .orion-sidebar-topbar .orion-chrome-icon-button,
+#main-window .orion-sidebar-topbar .orion-chrome-icon-button image {
+  -gtk-icon-size: 20px;
 }
 
 #main-window .orion-chrome-icon-button:backdrop,
