@@ -47,6 +47,7 @@
 #include "certificate_error_page_helper.h"
 #include "error_page_helper.h"
 #include "context_menu_helper.h"
+#include "webauthn_helper.h"
 #include "scripts/autofill_scripts.h"
 #include "orion_webview_tab_content.h"
 
@@ -2940,6 +2941,7 @@ orion_webview_constructed(GObject* object)
 
     register_page_tweaks_disable_sticky_handlers(self);
     register_orion_internals_handler(self);
+    orion::gtk::register_webauthn_handler(self);
 
     self->constructed = true;
 }
