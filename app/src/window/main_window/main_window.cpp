@@ -3927,7 +3927,7 @@ main_window_show_downloads_popover(MainWindow* self)
         gtk_popover_set_has_arrow(self->downloads_popover, FALSE);
         gtk_popover_set_position(self->downloads_popover, GTK_POS_BOTTOM);
         gtk_widget_set_halign(GTK_WIDGET(self->downloads_popover), GTK_ALIGN_END);
-        gtk_popover_set_offset(self->downloads_popover, 0, 6);
+        gtk_popover_set_offset(self->downloads_popover, 96, 8);
         gtk_widget_set_parent(GTK_WIDGET(self->downloads_popover), anchor);
     } else if (gtk_widget_get_parent(GTK_WIDGET(self->downloads_popover)) != anchor) {
         gtk_widget_unparent(GTK_WIDGET(self->downloads_popover));

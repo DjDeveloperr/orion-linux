@@ -411,10 +411,26 @@ build_monochrome_css(const MonoPalette& p)
   box-shadow: none;
 }}
 
+popover,
+popover > contents,
+#main-window popover,
+#main-window popover > contents {{
+  --view-bg-color: transparent;
+  --window-bg-color: transparent;
+}}
+
+popover > contents stack,
+popover > contents scrolledwindow,
+popover > contents viewport,
+popover > contents listview,
+popover > contents list,
+popover > contents .view,
+popover.menu > contents box,
 #main-window popover > contents stack,
 #main-window popover > contents scrolledwindow,
 #main-window popover > contents viewport,
 #main-window popover > contents listview,
+#main-window popover > contents list,
 #main-window popover > contents .view,
 #main-window popover.menu > contents box {{
   background: none;

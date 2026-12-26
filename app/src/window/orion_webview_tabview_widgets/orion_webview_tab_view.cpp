@@ -270,7 +270,7 @@ orion_webview_tab_view_persist_page_order(OrionWebviewTabView* view, AdwTabPage*
     if (!container) return;
 
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
-    if (!root || !IS_MAIN_WINDOW(root)) return;
+    if (!root || !MAIN_IS_WINDOW(root)) return;
     MainWindow* win = MAIN_WINDOW(root);
     orion::WindowId window_id = main_window_get_window_id(win);
 

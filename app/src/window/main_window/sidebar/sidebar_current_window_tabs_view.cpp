@@ -371,7 +371,7 @@ on_pinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer 
     if (widget && drag) {
         GtkRoot* root = gtk_widget_get_root(widget);
         AdwTabPage* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
-        if (root && IS_MAIN_WINDOW(root) && page) {
+        if (root && MAIN_IS_WINDOW(root) && page) {
             persist_live_reorder_if_needed(drag, main_window_get_webview_tab_view(MAIN_WINDOW(root)), page);
         }
     }
@@ -514,7 +514,7 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
     if (widget && drag) {
         GtkRoot* root = gtk_widget_get_root(widget);
         AdwTabPage* dragged_page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
-        if (root && IS_MAIN_WINDOW(root) && dragged_page) {
+        if (root && MAIN_IS_WINDOW(root) && dragged_page) {
             persist_live_reorder_if_needed(drag, main_window_get_webview_tab_view(MAIN_WINDOW(root)), dragged_page);
         }
     }
@@ -714,7 +714,7 @@ on_tab_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer us
                 AdwTabView* original_view = get_drag_source_tab_view(drag);
                 if (original_view) {
                     defer([original_view]{ g_object_unref(original_view); });
-                    if (root && IS_MAIN_WINDOW(root)) {
+                    if (root && MAIN_IS_WINDOW(root)) {
                         MainWindow* win = MAIN_WINDOW(root);
                         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
                         AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
@@ -881,7 +881,7 @@ on_tabs_list_view_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, 
 
     GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
     GtkRoot* root = widget ? gtk_widget_get_root(widget) : nullptr;
-    if (!root || !IS_MAIN_WINDOW(root)) return GDK_ACTION_MOVE;
+    if (!root || !MAIN_IS_WINDOW(root)) return GDK_ACTION_MOVE;
 
     MainWindow* win = MAIN_WINDOW(root);
     OrionWebviewTabView* view = main_window_get_webview_tab_view(win);

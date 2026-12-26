@@ -430,8 +430,8 @@ dimming {
   margin: 0 0 0 0;
 }
 
-/* Needed for MenuButton widgets */
-#main-window #header-bar-box .toolbar-button button {
+/* Needed for MenuButton widgets (direct child only so popovers anchored to toolbar buttons are unaffected) */
+#main-window #header-bar-box .toolbar-button > button {
   padding: 2px 2px 2px 2px;
   margin: 0 0 0 0;
 }
@@ -3761,6 +3761,30 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 /* Strip opaque inner backgrounds inside ALL popovers & WebKit context menus so
    libglass's 240 Hz live refractive Liquid Glass shines cleanly edge-to-edge
    (preventing GTK/Libadwaita's opaque --view-bg-color #000000 inner box). */
+popover,
+popover > contents,
+#main-window popover,
+#main-window popover > contents,
+#main-window.orion-dark popover,
+#main-window.orion-dark popover > contents {
+  --view-bg-color: transparent;
+  --window-bg-color: transparent;
+}
+
+popover,
+popover.menu,
+popover.background,
+popover > contents stack,
+popover > contents scrolledwindow,
+popover > contents viewport,
+popover > contents listview,
+popover > contents list,
+popover > contents .view,
+popover.menu > contents stack,
+popover.menu > contents scrolledwindow,
+popover.menu > contents viewport,
+popover.menu > contents box,
+popover.menu > contents .view,
 #main-window popover,
 #main-window popover.menu,
 #main-window popover.background,
@@ -3768,12 +3792,17 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window popover > contents scrolledwindow,
 #main-window popover > contents viewport,
 #main-window popover > contents listview,
+#main-window popover > contents list,
 #main-window popover > contents .view,
 #main-window popover.menu > contents stack,
 #main-window popover.menu > contents scrolledwindow,
 #main-window popover.menu > contents viewport,
 #main-window popover.menu > contents box,
-#main-window popover.menu > contents .view {
+#main-window popover.menu > contents .view,
+#main-window.orion-dark popover > contents scrolledwindow,
+#main-window.orion-dark popover > contents viewport,
+#main-window.orion-dark popover > contents listview,
+#main-window.orion-dark popover > contents .view {
   background: none;
   background-color: transparent;
   background-image: none;
@@ -3888,15 +3917,15 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 /* Modern macOS Safari Anchored Downloads Popover */
 #main-window popover.orion-downloads-popover > contents {
-  padding: 8px;
+  padding: 10px 12px 12px 12px;
 }
 
 #main-window .orion-downloads-box {
-  padding: 2px;
+  padding: 0;
 }
 
 #main-window .orion-downloads-header {
-  padding: 6px 6px 10px 8px;
+  padding: 2px 2px 10px 4px;
 }
 
 #main-window .orion-downloads-title {
@@ -3905,9 +3934,11 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   color: var(--orion-text-primary);
 }
 
+#main-window popover.orion-downloads-popover button.orion-downloads-clear-btn,
 #main-window .orion-downloads-clear-btn {
+  min-width: 0;
   min-height: 24px;
-  padding: 0 10px;
+  padding: 3px 12px;
   border-radius: 9999px;
   font-size: 12px;
   font-weight: 500;
@@ -3917,20 +3948,24 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   color: rgba(20, 20, 24, 0.86);
 }
 
+#main-window.orion-dark popover.orion-downloads-popover button.orion-downloads-clear-btn,
 #main-window.orion-dark .orion-downloads-clear-btn {
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  color: rgba(244, 244, 246, 0.90);
+  background-color: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(244, 244, 246, 0.92);
 }
 
+#main-window popover.orion-downloads-popover button.orion-downloads-clear-btn:hover,
 #main-window .orion-downloads-clear-btn:hover {
   background-color: rgba(0, 0, 0, 0.11);
 }
 
+#main-window.orion-dark popover.orion-downloads-popover button.orion-downloads-clear-btn:hover,
 #main-window.orion-dark .orion-downloads-clear-btn:hover {
-  background-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.16);
 }
 
+#main-window popover.orion-downloads-popover button.orion-downloads-clear-btn:disabled,
 #main-window .orion-downloads-clear-btn:disabled {
   opacity: 0.38;
 }
@@ -3974,14 +4009,15 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window .orion-downloads-list {
+  background: none;
   background-color: transparent;
-  padding: 6px 0 2px 0;
+  padding: 8px 0 0 0;
 }
 
 #main-window .orion-downloads-list > row {
-  border-radius: 9px;
+  border-radius: 10px;
   padding: 8px 10px;
-  margin: 1px 0;
+  margin: 0;
   background-color: transparent;
   transition: background-color 85ms ease-out;
 }
@@ -4348,10 +4384,10 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window taboverview > .overview,
-#main-window taboverview headerbar,
-#main-window taboverview tabgrid,
-#main-window taboverview scrolledwindow,
-#main-window taboverview viewport {
+#main-window taboverview > .overview headerbar,
+#main-window taboverview > .overview tabgrid,
+#main-window taboverview > .overview scrolledwindow,
+#main-window taboverview > .overview viewport {
   background-color: #f5f5f7;
   background-image: none;
   box-shadow: none;
@@ -4359,22 +4395,22 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window.orion-dark taboverview > .overview,
-#main-window.orion-dark taboverview headerbar,
-#main-window.orion-dark taboverview tabgrid,
-#main-window.orion-dark taboverview scrolledwindow,
-#main-window.orion-dark taboverview viewport {
+#main-window.orion-dark taboverview > .overview headerbar,
+#main-window.orion-dark taboverview > .overview tabgrid,
+#main-window.orion-dark taboverview > .overview scrolledwindow,
+#main-window.orion-dark taboverview > .overview viewport {
   background-color: #000000;
   background-image: none;
   box-shadow: none;
   border: none;
 }
 
-#main-window taboverview headerbar {
+#main-window taboverview > .overview headerbar {
   padding: 6px 12px;
   min-height: 44px;
 }
 
-#main-window.orion-dark taboverview headerbar .title {
+#main-window.orion-dark taboverview > .overview headerbar .title {
   color: rgba(245, 245, 247, 0.90);
   font-size: 14px;
   font-weight: 600;
