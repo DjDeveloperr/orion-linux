@@ -237,11 +237,13 @@ build_monochrome_css(const MonoPalette& p)
 #main-window,
 #main-window.orion-dark {{
   --orion-window-base: {1};
+  --orion-sidebar-surface: {1};
   --orion-window-tint: {1};
   --orion-space-color: {10};
   --orion-chrome-fill: {2};
   --orion-chrome-fill-hover: {3};
   --orion-chrome-stroke: {5};
+  --orion-chrome-stroke-focus: {6};
   --orion-tile-fill: {2};
   --orion-tile-hover-overlay: {14};
   --orion-tile-pressed-overlay: {15};
@@ -258,6 +260,8 @@ build_monochrome_css(const MonoPalette& p)
   --orion-text-primary: {7};
   --orion-text-secondary: {8};
   --orion-text-tertiary: {9};
+  --orion-icon-default: {8};
+  --orion-icon-disabled: {9};
 }}
 
 #main-window .orion-space-dot,
@@ -270,54 +274,48 @@ build_monochrome_css(const MonoPalette& p)
 #main-window #header-bar,
 #main-window.orion-sidebar-layout,
 #main-window.orion-sidebar-layout .sidebar-pane,
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane,
+#main-window.orion-sidebar-layout overlay-split-view > .content-pane,
 #main-window.orion-sidebar-layout .window-bg-color-background,
 #main-window.orion-sidebar-layout #header-bar,
-#main-window.orion-sidebar-layout #sidebar {{
+#main-window.orion-sidebar-layout #sidebar,
+#main-window.orion-sidebar-layout .orion-sidebar-topbar {{
   background-color: {1};
-  color: {7};
-}}
-
-#main-window.orion-sidebar-layout #header-bar {{
-  background-color: {2};
   background-image: none;
-  border-bottom: 1px solid {5};
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}}
-
-#main-window.orion-sidebar-layout .sidebar-pane,
-#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane {{
-  background-color: {1};
-  border-right: 1px solid {5};
-  box-shadow: none;
-}}
-
-#main-window.orion-sidebar-layout overlay-split-view > .content-pane {{
-  margin: 0;
-  padding: 0;
   border: none;
   box-shadow: none;
+  color: {7};
 }}
 
 #main-window .orion-page-frame,
 #main-window.orion-sidebar-layout .orion-page-frame {{
-  margin: 0;
-  padding: 0;
   background-color: {0};
-  border: none;
+  border: 1px solid {5};
   box-shadow: none;
+}}
+
+#main-window.orion-sidebar-layout.fullscreen .orion-page-frame,
+#main-window.orion-sidebar-layout.focus-mode-enabled .orion-page-frame {{
+  border: none;
 }}
 
 #main-window #header-bar-box #address-entry,
 #main-window .orion-address-host #address-entry {{
-  background-color: {0};
+  background-color: {2};
   color: {7};
-  box-shadow: inset 0 0 0 1px {5};
+  box-shadow: none;
+}}
+
+#main-window #header-bar-box #address-entry:hover,
+#main-window .orion-address-host #address-entry:hover {{
+  background-color: {3};
+  box-shadow: none;
 }}
 
 #main-window #header-bar-box #address-entry:focus-within,
 #main-window .orion-address-host #address-entry:focus-within {{
-  background-color: {1};
-  box-shadow: inset 0 0 0 1.5px {6};
+  background-color: {0};
+  box-shadow: inset 0 0 0 1px {6};
 }}
 
 #tab-bar {{
@@ -429,25 +427,25 @@ theme_override_css(orion::settings::Theme theme, const std::string& tint_setting
     switch (theme) {
         case orion::settings::Theme::monochrome_black:
             return build_monochrome_css({
-                .canvas = "#08080a",
-                .chrome = "#101013",
-                .surface = "#18181c",
-                .surface_hover = "#202026",
-                .surface_active = "#26262d",
-                .border = "#282830",
-                .border_strong = "#484854",
-                .text_primary = "#f4f4f7",
-                .text_secondary = "#bcbcc8",
-                .text_tertiary = "#8a8a98",
-                .accent = "#e4e4ec",
-                .accent_fg = "#08080a",
-                .badge_bg = "#1e1e24",
-                .badge_fg = "#f2f2f6",
-                .row_hover = "rgba(255, 255, 255, 0.07)",
-                .row_pressed = "rgba(255, 255, 255, 0.12)",
-                .scrollbar = "rgba(255, 255, 255, 0.22)",
-                .scrollbar_hover = "rgba(255, 255, 255, 0.38)",
-                .shadow = "rgba(0, 0, 0, 0.75)",
+                .canvas = "#0c0c0c",
+                .chrome = "#121212",
+                .surface = "#1a1a1c",
+                .surface_hover = "#222225",
+                .surface_active = "#262629",
+                .border = "rgba(255, 255, 255, 0.08)",
+                .border_strong = "rgba(255, 255, 255, 0.24)",
+                .text_primary = "#f4f4f5",
+                .text_secondary = "#a1a1a8",
+                .text_tertiary = "#71717a",
+                .accent = "#e4e4e7",
+                .accent_fg = "#0c0c0c",
+                .badge_bg = "#1e1e21",
+                .badge_fg = "#f4f4f5",
+                .row_hover = "rgba(255, 255, 255, 0.055)",
+                .row_pressed = "rgba(255, 255, 255, 0.10)",
+                .scrollbar = "rgba(255, 255, 255, 0.18)",
+                .scrollbar_hover = "rgba(255, 255, 255, 0.34)",
+                .shadow = "rgba(0, 0, 0, 0.65)",
             });
 
         case orion::settings::Theme::monochrome_graphite:

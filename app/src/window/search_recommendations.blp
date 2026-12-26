@@ -176,13 +176,13 @@ template $SearchRecommendations: Gtk.Box {
             // Favorites Grid section
             Box favorites_section {
               orientation: vertical;
-              spacing: 12;
+              spacing: 10;
               hexpand: true;
               styles ["sp-section"]
 
               Box {
                 orientation: horizontal;
-                spacing: 8;
+                spacing: 6;
 
                 Label {
                   label: _("Favorites");
@@ -193,35 +193,24 @@ template $SearchRecommendations: Gtk.Box {
 
                 Button add_favorite_button {
                   focus-on-click: false;
+                  icon-name: "ph-plus-symbolic";
                   styles ["flat", "sp-section-action"]
                   tooltip-text: _("Add Favorite");
                   clicked => $on_add_favorite_clicked();
-                  child: Box {
-                    orientation: horizontal;
-                    spacing: 4;
-                    Image { icon-name: "ph-plus-symbolic"; pixel-size: 14; }
-                    Label { label: _("Add"); }
-                  };
                 }
               }
 
-              Box {
-                orientation: vertical;
+              FlowBox favorites_flowbox {
+                selection-mode: none;
+                homogeneous: true;
+                max-children-per-line: 6;
+                min-children-per-line: 3;
+                column-spacing: 10;
+                row-spacing: 12;
+                halign: fill;
                 hexpand: true;
-                styles ["sp-section-card"]
-
-                FlowBox favorites_flowbox {
-                  selection-mode: none;
-                  homogeneous: true;
-                  max-children-per-line: 6;
-                  min-children-per-line: 3;
-                  column-spacing: 12;
-                  row-spacing: 14;
-                  halign: fill;
-                  hexpand: true;
-                  focusable: false;
-                  styles ["sp-tiles-flowbox"]
-                }
+                focusable: false;
+                styles ["sp-tiles-flowbox"]
               }
             }
 
@@ -229,7 +218,7 @@ template $SearchRecommendations: Gtk.Box {
             Box frequently_visited_section {
               visible: false;
               orientation: vertical;
-              spacing: 12;
+              spacing: 10;
               hexpand: true;
               focusable: false;
               styles ["sp-section"]
@@ -240,23 +229,17 @@ template $SearchRecommendations: Gtk.Box {
                 styles ["sp-section-heading"]
               }
 
-              Box {
-                orientation: vertical;
+              FlowBox top_sites_flowbox {
+                selection-mode: none;
+                homogeneous: true;
+                max-children-per-line: 6;
+                min-children-per-line: 3;
+                column-spacing: 10;
+                row-spacing: 12;
+                halign: fill;
                 hexpand: true;
-                styles ["sp-section-card"]
-
-                FlowBox top_sites_flowbox {
-                  selection-mode: none;
-                  homogeneous: true;
-                  max-children-per-line: 6;
-                  min-children-per-line: 3;
-                  column-spacing: 12;
-                  row-spacing: 14;
-                  halign: fill;
-                  hexpand: true;
-                  focusable: false;
-                  styles ["sp-tiles-flowbox"]
-                }
+                focusable: false;
+                styles ["sp-tiles-flowbox"]
               }
 
               Label top_sites_empty_label {
@@ -396,33 +379,21 @@ template $SearchRecommendations: Gtk.Box {
       }
     }
 
-    // Bottom-right Safari-style Customize Start Page pill button
+    // Whisper-quiet bottom-right Customize Start Page icon button
     [overlay]
     Box overlay_box {
       halign: end;
       valign: end;
-      margin-end: 20;
-      margin-bottom: 18;
+      margin-end: 14;
+      margin-bottom: 14;
       focusable: false;
 
       Button customize_button {
         tooltip-text: _("Customize Start Page");
+        icon-name: "ph-sliders-horizontal-symbolic";
         focus-on-click: false;
         styles ["flat", "sp-customize-btn"]
         clicked => $on_show_preferences_popover_button_clicked();
-        child: Box {
-          orientation: horizontal;
-          spacing: 6;
-          valign: center;
-          Image {
-            icon-name: "ph-sliders-horizontal-symbolic";
-            pixel-size: 14;
-          }
-          Label {
-            label: _("Customize");
-            styles ["sp-customize-label"]
-          }
-        };
       }
     }
   }

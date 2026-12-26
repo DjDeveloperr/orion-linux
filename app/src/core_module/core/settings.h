@@ -261,12 +261,12 @@ SETTING_VALUE(settings::reader_mode, document_width, int64_t, 800);
 
 // Start Page
 SETTING_REALM(settings::start_page);
-SETTING_VALUE(settings::start_page, show_clock, bool, true);
-SETTING_VALUE(settings::start_page, show_search_bar, bool, true);
+SETTING_VALUE(settings::start_page, show_clock, bool, false);
+SETTING_VALUE(settings::start_page, show_search_bar, bool, false);
 SETTING_VALUE(settings::start_page, show_favorites, bool, true);
 SETTING_VALUE(settings::start_page, show_frequently_visited, bool, true);
-SETTING_VALUE(settings::start_page, show_reading_list, bool, true);
-SETTING_VALUE(settings::start_page, show_privacy_summary, bool, true);
+SETTING_VALUE(settings::start_page, show_reading_list, bool, false);
+SETTING_VALUE(settings::start_page, show_privacy_summary, bool, false);
 SETTING_VALUE(settings::start_page, background_style, StartPageBackgroundStyle, StartPageBackgroundStyle::solid);
 SETTING_VALUE(settings::start_page, background_image_path, std::string, "");
 SETTING_VALUE(settings::start_page, background_blur, int64_t, 0);

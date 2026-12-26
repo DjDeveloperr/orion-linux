@@ -1575,7 +1575,10 @@ main_window_apply_sidebar_layout(MainWindow* self, gboolean enabled)
 {
     self->sidebar_layout = enabled;
     set_css_class(GTK_WIDGET(self), "orion-sidebar-layout", enabled);
-    gtk_widget_set_overflow(GTK_WIDGET(self->page_content_box), GTK_OVERFLOW_VISIBLE);
+    gtk_widget_set_overflow(
+        GTK_WIDGET(self->page_content_box),
+        enabled ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE
+    );
 
     main_window_update_space_class(self);
     sidebar_set_sidebar_layout(self->sidebar, enabled);
