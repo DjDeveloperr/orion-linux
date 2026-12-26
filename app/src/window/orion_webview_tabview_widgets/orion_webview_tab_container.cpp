@@ -236,6 +236,16 @@ orion_webview_tab_container_set_child_content(OrionWebviewTabContainer* containe
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "tls-status", container, "tls-status", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "back-list", container, "back-list", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "forward-list", container, "forward-list", G_BINDING_SYNC_CREATE))));
+
+            GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(container));
+            if (root && MAIN_IS_WINDOW(root))
+            {
+                MainWindow* win = MAIN_WINDOW(root);
+                if (main_window_get_current_tab_id(win) == container->cpp_data.tab_id)
+                {
+                    main_window_sync_trackpad_gestures(win);
+                }
+            }
         }
     }
     else
@@ -516,15 +526,52 @@ orion_webview_tab_container_grab_content(OrionWebviewTabContainer* container)
 {
     OrionApp* app = ORION_APP(g_application_get_default());
     OrionWebviewTabContent* content = orion_app_get_shared_tab(app, container->cpp_data.tab_id);
-    orion_webview_tab_container_set_child_content(container, content);
+    if (content)
+    {
+        orion_webview_tab_container_set_child_content(container, content);
+    }
+}
+
+OrionWebviewTabContent*
+orion_webview_tab_container_ensure_content_attached(OrionWebviewTabContainer* container)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTAINER(container), NULL);
+    GtkWidget* child = gtk_graphics_offload_get_child(container->graphics_offload);
+    if (child && ORION_IS_WEBVIEW_TAB_CONTENT(child))
+    {
+        return ORION_WEBVIEW_TAB_CONTENT(child);
+    }
+    orion_webview_tab_container_grab_content(container);
+    return orion_webview_tab_container_get_content(container);
+}
+
+static void
+orion_webview_tab_container_attach_if_unowned_or_active(OrionWebviewTabContainer* container)
+{
+    if (gtk_graphics_offload_get_child(container->graphics_offload) != NULL)
+    {
+        return;
+    }
+    OrionApp* app = ORION_APP(g_application_get_default());
+    if (!app) return;
+    OrionWebviewTabContent* content = orion_app_get_shared_tab(app, container->cpp_data.tab_id);
+    if (!content) return;
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(container));
+    const bool window_is_active = root && GTK_IS_WINDOW(root) && gtk_window_is_active(GTK_WINDOW(root));
+    const bool content_is_unparented = gtk_widget_get_parent(GTK_WIDGET(content)) == NULL;
+    if (content_is_unparented || window_is_active)
+    {
+        orion_webview_tab_container_set_child_content(container, content);
+    }
 }
 
 static void
 orion_webview_tab_container_map(GtkWidget* widget)
 {
     GTK_WIDGET_CLASS(orion_webview_tab_container_parent_class)->map(widget);
-    // OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(widget);
-    // orion_webview_tab_container_grab_content(container);
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(widget);
+    orion_webview_tab_container_attach_if_unowned_or_active(container);
 }
 
 static void
@@ -541,7 +588,8 @@ orion_webview_tab_container_root(GtkWidget* widget)
 {
     GTK_WIDGET_CLASS(orion_webview_tab_container_parent_class)->root(widget);
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(widget);
-    GtkWindow* win = GTK_WINDOW(gtk_widget_get_root(widget));
+    GtkRoot* root = gtk_widget_get_root(widget);
+    GtkWindow* win = (root && GTK_IS_WINDOW(root)) ? GTK_WINDOW(root) : NULL;
     if(win)
     {
         gpointer prev = g_weak_ref_get(container->previous_window_weak);
@@ -553,6 +601,7 @@ orion_webview_tab_container_root(GtkWidget* widget)
         }
         g_signal_connect_object(win, "notify::is-active", G_CALLBACK(on_window_notify_is_active), container, G_CONNECT_DEFAULT);
         g_weak_ref_set(container->previous_window_weak, win);
+        orion_webview_tab_container_attach_if_unowned_or_active(container);
     }
 }
 

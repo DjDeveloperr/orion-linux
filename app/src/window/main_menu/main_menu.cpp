@@ -14,6 +14,7 @@
 #include "window/main_window/main_window.h"
 #include <common/src/log.h>
 
+#include <cmath>
 #include <functional>
 #include <gtk/gtk.h>
 
@@ -24,17 +25,7 @@
 #include <common/src/string_util.h>
 
 #include "data_item/menu_item.h"
-
-const gint submenu_index_orion     = 0; // "Orion" submenu
-const gint submenu_index_file      = 1; // "File" submenu
-const gint submenu_index_edit      = 2; // "Edit" submenu
-const gint submenu_index_view      = 3; // "View" submenu
-const gint submenu_index_history   = 4; // "History" submenu
-const gint submenu_index_bookmarks = 5; // "Bookmarks" submenu
-const gint submenu_index_tools     = 6; // "Tools" submenu
-const gint submenu_index_develop   = 7; // "Develop" submenu
-const gint submenu_index_window    = 8; // "Window" submenu
-const gint submenu_index_help      = 9; // "Help" submenu
+#include "window/orion_webview_tabview_widgets/orion_webview_tab_content.h"
 
 // Workaround to avoid submenu name collisions in sliding GMenu
 // TODO: check how exactly this is used, because we sometimes make a copy instead of passing by reference, so the count for something like an async callback will be messed up
@@ -1128,6 +1119,7 @@ static void
 update_undo_redo_section(MainWindow* win, GtkBuilder* builder)
 {
     GMenu* section = G_MENU(gtk_builder_get_object(builder, "undo_redo_section"));
+    if (!section) return;
     g_menu_remove_all(section);
 
     orion::WindowId window_id = main_window_get_window_id(win);
@@ -1159,26 +1151,123 @@ update_undo_redo_section(MainWindow* win, GtkBuilder* builder)
     });
 }
 
+static int64_t
+get_current_tab_zoom_percent(MainWindow* win)
+{
+    if (!win) return 100;
+    OrionWebviewTabContent* content = main_window_get_current_tab_content(win);
+    if (!content) return 100;
+    WebKitWebView* wv = orion_webview_tab_content_get_webview(content);
+    if (!wv) return 100;
+    const double z = webkit_web_view_get_zoom_level(wv);
+    if (z <= 0.05) return 100;
+    return static_cast<int64_t>(std::llround(z * 100.0));
+}
+
+static void
+sync_menu_zoom_button_label(MainWindow* win, GtkButton* reset_btn)
+{
+    if (!win || !reset_btn) return;
+    const int64_t pct = get_current_tab_zoom_percent(win);
+    char buf[24];
+    g_snprintf(buf, sizeof(buf), "%" PRId64 "%%", pct);
+    gtk_button_set_label(reset_btn, buf);
+}
+
+static GtkWidget*
+build_main_menu_zoom_row(MainWindow* win)
+{
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(row, "orion-menu-zoom-row");
+    gtk_widget_set_hexpand(row, TRUE);
+
+    GtkWidget* title = gtk_label_new(_("Zoom"));
+    gtk_label_set_xalign(GTK_LABEL(title), 0.0f);
+    gtk_widget_set_hexpand(title, TRUE);
+    gtk_widget_add_css_class(title, "orion-menu-zoom-label");
+    gtk_box_append(GTK_BOX(row), title);
+
+    GtkWidget* cluster = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_widget_add_css_class(cluster, "orion-menu-zoom-cluster");
+    gtk_widget_set_valign(cluster, GTK_ALIGN_CENTER);
+
+    GtkWidget* out_btn = gtk_button_new_from_icon_name("list-remove-symbolic");
+    gtk_widget_set_tooltip_text(out_btn, _("Zoom Out"));
+    gtk_widget_add_css_class(out_btn, "orion-menu-zoom-btn");
+    gtk_widget_set_focus_on_click(out_btn, FALSE);
+
+    GtkWidget* reset_btn = gtk_button_new_with_label("100%");
+    gtk_widget_set_tooltip_text(reset_btn, _("Actual Size"));
+    gtk_widget_add_css_class(reset_btn, "orion-menu-zoom-reset");
+    gtk_widget_set_focus_on_click(reset_btn, FALSE);
+
+    GtkWidget* in_btn = gtk_button_new_from_icon_name("list-add-symbolic");
+    gtk_widget_set_tooltip_text(in_btn, _("Zoom In"));
+    gtk_widget_add_css_class(in_btn, "orion-menu-zoom-btn");
+    gtk_widget_set_focus_on_click(in_btn, FALSE);
+
+    sync_menu_zoom_button_label(win, GTK_BUTTON(reset_btn));
+
+    struct ZoomClickCtx {
+        MainWindow* win;
+        GtkButton* reset_btn;
+        int delta; // -1 out, 0 reset, +1 in
+    };
+    auto connect_btn = [&](GtkWidget* btn, int delta) {
+        auto* ctx = new ZoomClickCtx{win, GTK_BUTTON(reset_btn), delta};
+        g_signal_connect_data(
+            btn,
+            "clicked",
+            G_CALLBACK(+[](GtkButton*, gpointer data) {
+                auto* c = static_cast<ZoomClickCtx*>(data);
+                if (!c || !c->win) return;
+                if (c->delta < 0) {
+                    main_window_zoom_out(c->win);
+                } else if (c->delta > 0) {
+                    main_window_zoom_in(c->win);
+                } else {
+                    main_window_reset_zoom(c->win);
+                }
+                sync_menu_zoom_button_label(c->win, c->reset_btn);
+            }),
+            ctx,
+            +[](gpointer data, GClosure*) { delete static_cast<ZoomClickCtx*>(data); },
+            G_CONNECT_DEFAULT);
+    };
+    connect_btn(out_btn, -1);
+    connect_btn(reset_btn, 0);
+    connect_btn(in_btn, +1);
+
+    gtk_box_append(GTK_BOX(cluster), out_btn);
+    gtk_box_append(GTK_BOX(cluster), reset_btn);
+    gtk_box_append(GTK_BOX(cluster), in_btn);
+    gtk_box_append(GTK_BOX(row), cluster);
+    return row;
+}
+
 static GMenuModel*
 main_window_create_main_menu(MainWindow* win, GtkBuilder* builder, GtkPopoverMenu* popover_menu)
 {
     GMenuModel* main_menu = G_MENU_MODEL(gtk_builder_get_object(builder, "main_menu"));
     main_window_set_main_menu_model(win, main_menu);
 
-    GMenu* bookmarks_submenu = G_MENU(g_menu_model_get_item_link(main_menu, submenu_index_bookmarks, G_MENU_LINK_SUBMENU));
-    defer([bookmarks_submenu]{ g_object_unref(bookmarks_submenu); });
+    if (GObject* obj = gtk_builder_get_object(builder, "bookmarks_submenu")) {
+        GMenu* bookmarks_submenu = G_MENU(obj);
+        setup_recently_bookmarked_submenu(win, bookmarks_submenu);
+        setup_all_bookmarks_submenu(win, bookmarks_submenu);
+    }
 
-    setup_recently_bookmarked_submenu(win, bookmarks_submenu);
-    setup_all_bookmarks_submenu(win, bookmarks_submenu);
+    if (GObject* obj = gtk_builder_get_object(builder, "file_submenu")) {
+        create_file_submenu(win, G_MENU(obj), popover_menu);
+    }
 
-    GMenu* file_submenu = G_MENU(g_menu_model_get_item_link(main_menu, submenu_index_file, G_MENU_LINK_SUBMENU));
-    create_file_submenu(win, file_submenu, popover_menu);
+    if (GObject* obj = gtk_builder_get_object(builder, "history_submenu")) {
+        create_history_submenu(win, G_MENU(obj));
+    }
 
-    GMenu* history_submenu = G_MENU(g_menu_model_get_item_link(main_menu, submenu_index_history, G_MENU_LINK_SUBMENU));
-    create_history_submenu(win, history_submenu);
-
-    GMenu* window_submenu = G_MENU(g_menu_model_get_item_link(main_menu, submenu_index_window, G_MENU_LINK_SUBMENU));
-    update_window_submenu(win, window_submenu);
+    if (GObject* obj = gtk_builder_get_object(builder, "window_submenu")) {
+        update_window_submenu(win, G_MENU(obj));
+    }
 
     update_undo_redo_section(win, builder);
 
@@ -1215,6 +1304,7 @@ main_menu_popover_show(GtkWidget* widget, gpointer user_data)
 
     GMenuModel* main_menu = main_window_create_main_menu(win, builder, popover_menu);
     gtk_popover_menu_set_menu_model(popover_menu, main_menu);
+    gtk_popover_menu_add_child(popover_menu, build_main_menu_zoom_row(win), "zoom");
     disable_popover_stack_homogeneity(widget);
 }
 
@@ -1234,7 +1324,10 @@ main_window_setup_main_menu_button(MainWindow* win)
     // It is possible that now the menu is visible but it cannot be closed by clicking outside of it.
     GtkWidget* popover_menu = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(dummy), GTK_POPOVER_MENU_SLIDING);
     gtk_popover_set_has_arrow(GTK_POPOVER(popover_menu), FALSE);
+    gtk_popover_set_position(GTK_POPOVER(popover_menu), GTK_POS_BOTTOM);
+    gtk_widget_set_halign(popover_menu, GTK_ALIGN_END);
     gtk_popover_set_offset(GTK_POPOVER(popover_menu), 0, 6);
+    gtk_popover_set_cascade_popdown(GTK_POPOVER(popover_menu), TRUE);
     gtk_widget_add_css_class(popover_menu, "orion-main-menu-popover");
     disable_popover_stack_homogeneity(popover_menu);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu_button), popover_menu);
@@ -1310,9 +1403,11 @@ create_main_menu_list_model()
             g_menu_model_get_item_attribute(models.back().model, models.back().index, G_MENU_ATTRIBUTE_ACTION, "s", &action);
             gchar* target = NULL;
             g_menu_model_get_item_attribute(models.back().model, models.back().index, G_MENU_ATTRIBUTE_TARGET, "s", &target);
-            gpointer item = g_object_new(APP_TYPE_MENU_ITEM, "label", label, "path", path, "action", action, "target", target, NULL);
-            g_list_store_append(store, item);
-            g_object_unref(item);
+            if (label && action) {
+                gpointer item = g_object_new(APP_TYPE_MENU_ITEM, "label", label, "path", path, "action", action, "target", target, NULL);
+                g_list_store_append(store, item);
+                g_object_unref(item);
+            }
             g_clear_pointer(&label, g_free);
             g_clear_pointer(&action, g_free);
             g_clear_pointer(&target, g_free);

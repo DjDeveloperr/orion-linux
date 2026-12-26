@@ -32,6 +32,7 @@
 #include "util/profile_manager.h"
 
 #include "window/main_window/main_window.h"
+#include "window/main_window/tab_anim_box.h"
 #include "window/main_window/js_sidebar/js_sidebar.h"
 #include "window/main_window/header/bookmarks_bar.h"
 #include "window/orion_webview_tabview_widgets/orion_address_entry.h"
@@ -1138,6 +1139,28 @@ close_current_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
     MainWindow* win = MAIN_WINDOW(user_data);
     AdwTabView* view = orion_webview_tab_view_get_actual_view(main_window_get_webview_tab_view(win));
     AdwTabPage* page = adw_tab_view_get_selected_page(view);
+    if (page && orion_tab_anim_is_closing(page)) {
+        // Rapid Ctrl+W while the previous tab is still collapsing: advance to the next live page.
+        const int n_pages = adw_tab_view_get_n_pages(view);
+        const int pos = adw_tab_view_get_page_position(view, page);
+        page = nullptr;
+        for (int i = pos + 1; i < n_pages; ++i) {
+            AdwTabPage* candidate = adw_tab_view_get_nth_page(view, i);
+            if (candidate && !orion_tab_anim_is_closing(candidate)) {
+                page = candidate;
+                break;
+            }
+        }
+        if (!page) {
+            for (int i = pos - 1; i >= 0; --i) {
+                AdwTabPage* candidate = adw_tab_view_get_nth_page(view, i);
+                if (candidate && !orion_tab_anim_is_closing(candidate)) {
+                    page = candidate;
+                    break;
+                }
+            }
+        }
+    }
     if(!page) return;
     adw_tab_view_close_page(view, page);
 }

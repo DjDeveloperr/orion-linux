@@ -368,30 +368,33 @@ dimming {
       color-mix(in srgb, white 50%, black 50%) 20%);
 }
 
-#tab-bar .unpinned-view row > box {
+#tab-bar .unpinned-view row .orion-tab-bar-row {
   /* This would not work with Compact Tab layout:*/
   /*margin: 3px 0;*/
   padding-left: 3px;
   border-left: 1px solid lightgray;
 }
 
-#tab-bar .unpinned-view row:selected > box {
+#tab-bar .unpinned-view row:selected .orion-tab-bar-row {
   padding-left: 4px;
   border-left: none;
 }
 
-#tab-bar .unpinned-view row:selected + row > box {
+#tab-bar .unpinned-view row:selected + row .orion-tab-bar-row {
   padding-left: 4px;
   border-left: none;
 }
 
-#tab-bar .unpinned-view row:first-child > box {
+#tab-bar .unpinned-view row:first-child .orion-tab-bar-row {
   padding-left: 4px;
   border-left: none;
 }
 
 #tab-bar .unpinned-view row {
   background-color: transparent;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
 }
 
 .tab {
@@ -1750,7 +1753,7 @@ dimming {
 }
 
 #main-window.orion-sidebar-layout .sidebar-pane,
-#main-window.orion-sidebar-layout #sidebar {
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane #sidebar {
   background-color: var(--orion-sidebar-surface, var(--orion-window-tint));
   box-shadow: none;
 }
@@ -1765,7 +1768,7 @@ dimming {
   min-height: 46px;
 }
 
-#main-window.orion-sidebar-layout #sidebar {
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane #sidebar {
   padding: 0 0 8px 0;
 }
 
@@ -2689,6 +2692,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 /* Flush edge-to-edge browser viewport (zero bottom/right/left padding, zero rounded frame clipping) */
+#main-window .orion-page-frame,
 #main-window.orion-sidebar-layout .orion-page-frame,
 #main-window.orion-sidebar-layout.orion-sidebar-shown .orion-page-frame {
   margin: 0;
@@ -2699,9 +2703,12 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   box-shadow: none;
 }
 
+#main-window .orion-page-frame > overlay,
+#main-window .orion-page-frame webkitwebview,
 #main-window.orion-sidebar-layout .orion-page-frame webkitwebview {
   margin: 0;
   padding: 0;
+  border-radius: 0;
   border: none;
   outline: none;
 }
@@ -2750,6 +2757,18 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-hc.orion-sidebar-layout #header-bar-box #show-sidebar {
   background-color: var(--window-bg-color);
   border: 2px solid var(--window-fg-color);
+}
+
+/* Collapsed sidebar toggle wrapper shares CSS name #sidebar with the vertical sidebar pane:
+   keep zero padding/margin here so #show-sidebar aligns vertically with .orion-nav-cluster. */
+#main-window #header-bar-box #sidebar,
+#main-window.orion-sidebar-layout #header-bar-box #sidebar {
+  padding: 0;
+  margin: 0;
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+  border: none;
 }
 
 /* Collapsed sidebar toggle pill on the far left (exact 34x34 circular capsule) */
@@ -3217,7 +3236,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 /* 2. Tahoe Liquid Glass Vertical Tabs Sidebar (Continuous Borderless Flow) */
-#main-window.orion-sidebar-layout #sidebar {
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane #sidebar {
   padding: 0 0 8px 0;
 }
 
@@ -3757,17 +3776,80 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   margin: 0;
 }
 
-/* Compact macOS Safari Main Menu Popover (never stretches to widest submenu) */
+/* Compact macOS Safari / Chrome Main Menu Popover (right-aligned inside window, crisp inline Zoom row) */
 #main-window popover.orion-main-menu-popover > contents {
-  min-width: 210px;
-  padding: 5px;
+  min-width: 244px;
+  padding: 6px;
 }
 
 #main-window popover.orion-main-menu-popover modelbutton {
-  min-height: 28px;
-  padding: 3px 10px;
+  min-height: 30px;
+  padding: 4px 10px;
   font-size: 13px;
   border-radius: 7px;
+}
+
+#main-window popover.orion-main-menu-popover separator {
+  margin: 4px 6px;
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-row {
+  padding: 2px 6px 2px 10px;
+  min-height: 32px;
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--orion-text-primary);
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-cluster {
+  padding: 2px;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.055);
+  border: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+#main-window.orion-dark popover.orion-main-menu-popover .orion-menu-zoom-cluster {
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-btn,
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-reset {
+  min-height: 24px;
+  padding: 0 6px;
+  margin: 0;
+  border-radius: 9999px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--orion-text-primary);
+  transition: background-color 85ms ease-out;
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-btn {
+  min-width: 24px;
+  padding: 0;
+  -gtk-icon-size: 13px;
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-reset {
+  min-width: 44px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-btn:hover,
+#main-window popover.orion-main-menu-popover .orion-menu-zoom-reset:hover {
+  background-color: rgba(0, 0, 0, 0.09);
+}
+
+#main-window.orion-dark popover.orion-main-menu-popover .orion-menu-zoom-btn:hover,
+#main-window.orion-dark popover.orion-main-menu-popover .orion-menu-zoom-reset:hover {
+  background-color: rgba(255, 255, 255, 0.14);
 }
 
 /* Modern macOS Safari Anchored Downloads Popover */
@@ -4325,6 +4407,102 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-dark taboverview .new-tab-button:hover {
   background-color: rgba(255, 255, 255, 0.20);
   color: #ffffff;
+}
+
+/* ============================================================================
+ * Smooth Tab Open / Close Animations (OrionTabAnimBox)
+ * Keep outer ListView/GridView rows zero-height/zero-padding/transparent so
+ * OrionTabAnimBox can smoothly collapse from full pill height to 0px with
+ * mathematically zero jump when the tab enters or leaves the model.
+ * ============================================================================ */
+
+#tabs-list-view.orion-animated-tab-list > row,
+#tabs-list-view.orion-animated-tab-list > row:hover,
+#tabs-list-view.orion-animated-tab-list > row:active,
+#tabs-list-view.orion-animated-tab-list > row:selected,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:hover,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:hover:not(:selected),
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:active,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:selected,
+#main-window.orion-dark.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:selected,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover:not(:selected),
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:active,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:selected,
+#main-window.orion-dark.orion-sidebar-layout #sidebar .orion-pinned-grid > child:selected {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+  border: none;
+  outline: none;
+}
+
+/* Default (classic vertical tabs) inner pill styling */
+#tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner {
+  min-height: 36px;
+  margin: 2px 6px;
+  padding: 0 8px;
+  border-radius: 8px;
+  transition: background-color 90ms ease-out, color 90ms ease-out, box-shadow 90ms ease-out;
+}
+
+#tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner {
+  background-color: var(--orion-row-hover);
+}
+
+#tabs-list-view.orion-animated-tab-list > row:selected .orion-tab-row-inner {
+  background-color: var(--orion-row-selected);
+}
+
+/* Liquid Glass sidebar layout inner pill styling */
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child .orion-pinned-tab-inner {
+  min-height: 36px;
+  margin: 1px 0;
+  padding: 0 7px 0 9px;
+  border-radius: 9px;
+  border: none;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  font-size: 14px;
+  color: var(--orion-text-secondary);
+  transition: background-color 90ms ease-out, color 90ms ease-out, box-shadow 90ms ease-out;
+}
+
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover:not(:selected) .orion-pinned-tab-inner {
+  background-color: var(--orion-row-hover);
+  color: var(--orion-text-primary);
+}
+
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:active .orion-tab-row-inner,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:active .orion-pinned-tab-inner {
+  background-color: var(--orion-row-pressed);
+}
+
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:selected .orion-tab-row-inner,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:selected .orion-pinned-tab-inner {
+  background-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(0, 0, 0, 0.07);
+  color: var(--orion-text-primary);
+  font-weight: 500;
+}
+
+#main-window.orion-dark.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:selected .orion-tab-row-inner,
+#main-window.orion-dark.orion-sidebar-layout #sidebar .orion-pinned-grid > child:selected .orion-pinned-tab-inner {
+  background-color: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-weight: 500;
 }
 
 /* Transitions above are skipped automatically when GTK animations are disabled. */

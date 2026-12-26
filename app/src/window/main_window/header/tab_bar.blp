@@ -19,8 +19,11 @@ template $TabBar : Box {
     orientation: horizontal;
     factory: BuilderListItemFactory {
       template ListItem {
-        child: Box {
-          Overlay {
+        child: $OrionTabAnimBox {
+          orientation: horizontal;
+          page: bind template.item as <Adw.TabPage>;
+          child: Box {
+            Overlay {
             Image {
               gicon: bind template.item as <Adw.TabPage>.icon as <Gio.Icon>;
               visible: bind ($invert_bool(template.item as <Adw.TabPage>.loading)) as <bool>;
@@ -118,6 +121,7 @@ template $TabBar : Box {
           unmap => $gtk_popover_popdown(tab_preview);
           state-flags-changed => $on_tab_state_flags_changed(tab_preview);
           notify::root => $preview_popover_bind_to_setting(tab_preview);
+          };
         };
       }
     };
@@ -142,10 +146,16 @@ template $TabBar : Box {
       valign:center;
       factory: BuilderListItemFactory {
         template ListItem {
-          child: Box row {
-            focusable: false;
-            halign: fill;
-            valign:fill;
+          child: $OrionTabAnimBox {
+            orientation: horizontal;
+            page: bind template.item as <Adw.TabPage>;
+            child: Box row {
+              styles [
+                "orion-tab-bar-row"
+              ]
+              focusable: false;
+              halign: fill;
+              valign:fill;
             Box tab {
               styles [
                 "tab"
@@ -317,6 +327,7 @@ template $TabBar : Box {
             unmap => $gtk_popover_popdown(tab_preview);
             //notify::root => $preview_event_controller_bind_propagation_phase(preview_event_controller);
             notify::root => $preview_popover_bind_to_setting(tab_preview);
+            };
           };
         }
       };

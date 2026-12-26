@@ -9,6 +9,7 @@
 #include "tab_bar.h"
 #include "window/columnview/orion_filter_selection_model.h"
 #include "window/main_window/main_window.h"
+#include "window/main_window/tab_anim_box.h"
 #include "util/tab_context_menu.h"
 #include "window/main_window/sidebar/sidebar_current_window_tabs_view.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_container.h"
@@ -36,6 +37,8 @@ struct _TabBar
     OrionWebviewTabView* tab_view;
     int prev_unpinned_tab_list_width;
     int tab_width;
+    int target_tab_width;
+    AdwAnimation* tab_width_anim;
     GBinding* show_favicons_setting_binding;
     GBinding* show_titles_setting_binding;
     bool show_favicons_inside_tabs;
@@ -58,7 +61,7 @@ static GParamSpec* obj_properties[N_PROPS] = {NULL, };
 G_DEFINE_TYPE(TabBar, tab_bar, GTK_TYPE_BOX)
 
 
-static void tab_bar_update_tab_width(TabBar* tab_bar);
+static void tab_bar_update_tab_width(TabBar* tab_bar, bool animate = false);
 
 static void
 on_filter_item_notify_pinned(AdwTabPage* page, GParamSpec* pspec, gpointer user_data)
@@ -91,7 +94,7 @@ on_tab_bar_tab_model_items_changed(TabBar* self)
         // tab bar was probably disposed already
         return;
     }
-    tab_bar_update_tab_width(self);
+    tab_bar_update_tab_width(self, true);
 }
 
 static void
@@ -204,7 +207,31 @@ tab_bar_get_tab_view(TabBar* self)
 }
 
 static void
-tab_bar_update_tab_width(TabBar* tab_bar)
+on_tab_width_anim_value(double value, gpointer user_data)
+{
+    TabBar* tab_bar = APP_TAB_BAR(user_data);
+    int w = std::max(1, static_cast<int>(std::lround(value)));
+    if (tab_bar->tab_width != w) {
+        tab_bar->tab_width = w;
+        g_object_notify_by_pspec(G_OBJECT(tab_bar), obj_properties[PROP_TAB_WIDTH]);
+    }
+}
+
+static void
+on_tab_width_anim_done(AdwAnimation* anim, gpointer user_data)
+{
+    TabBar* tab_bar = APP_TAB_BAR(user_data);
+    if (tab_bar->tab_width_anim == anim) {
+        g_clear_object(&tab_bar->tab_width_anim);
+    }
+    if (tab_bar->tab_width != tab_bar->target_tab_width) {
+        tab_bar->tab_width = tab_bar->target_tab_width;
+        g_object_notify_by_pspec(G_OBJECT(tab_bar), obj_properties[PROP_TAB_WIDTH]);
+    }
+}
+
+static void
+tab_bar_update_tab_width(TabBar* tab_bar, bool animate)
 {
     GListModel* model = G_LIST_MODEL(gtk_list_view_get_model(tab_bar->unpinned_view));
     if(!model) return;
@@ -218,7 +245,8 @@ tab_bar_update_tab_width(TabBar* tab_bar)
 
     //holds the potential maximum tab size that would be output throught he px_width division codepath
     //0.985 constant to guarantee that error caused by converting between floating point and integer doesn't cause scrollbar to appear
-    int result = px_width*(0.985/std::min(n_pages, MAX_TABS_WITHOUT_SCROLL));
+    int divisor = std::max(1, std::min(n_pages, MAX_TABS_WITHOUT_SCROLL));
+    int result = px_width*(0.985/divisor);
 
     if(result>min_width)
     {
@@ -249,6 +277,39 @@ tab_bar_update_tab_width(TabBar* tab_bar)
     {
         tab_bar->show_titles = actually_show_titles;
         g_object_notify_by_pspec(G_OBJECT(tab_bar), obj_properties[PROP_SHOW_TITLES]);
+    }
+
+    tab_bar->target_tab_width = result;
+
+    if (animate &&
+        tab_bar->tab_width > 0 &&
+        tab_bar->tab_width != result &&
+        gtk_widget_is_drawable(GTK_WIDGET(tab_bar)) &&
+        adw_get_enable_animations(GTK_WIDGET(tab_bar)))
+    {
+        if (tab_bar->tab_width_anim) {
+            g_signal_handlers_disconnect_by_data(tab_bar->tab_width_anim, tab_bar);
+            adw_animation_pause(tab_bar->tab_width_anim);
+            g_clear_object(&tab_bar->tab_width_anim);
+        }
+        AdwAnimationTarget* target = adw_callback_animation_target_new(on_tab_width_anim_value, tab_bar, nullptr);
+        AdwAnimation* anim = adw_timed_animation_new(
+            GTK_WIDGET(tab_bar),
+            static_cast<double>(tab_bar->tab_width),
+            static_cast<double>(result),
+            165,
+            target);
+        adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(anim), ADW_EASE_OUT_CUBIC);
+        g_signal_connect(anim, "done", G_CALLBACK(on_tab_width_anim_done), tab_bar);
+        tab_bar->tab_width_anim = anim;
+        adw_animation_play(anim);
+        return;
+    }
+
+    if (tab_bar->tab_width_anim) {
+        g_signal_handlers_disconnect_by_data(tab_bar->tab_width_anim, tab_bar);
+        adw_animation_pause(tab_bar->tab_width_anim);
+        g_clear_object(&tab_bar->tab_width_anim);
     }
 
     tab_bar->tab_width = result;
@@ -315,6 +376,7 @@ tab_bar_init(TabBar* self)
 {
     g_type_ensure(ORION_TYPE_FILTER_SELECTION_MODEL);
     g_type_ensure(APP_TYPE_FORCED_SIZE_CONTAINER);
+    g_type_ensure(ORION_TYPE_TAB_ANIM_BOX);
     gtk_widget_init_template(GTK_WIDGET(self));
 }
 
@@ -323,6 +385,11 @@ tab_bar_dispose(GObject* object)
 {
     orion::log_verbose("tab_bar_dispose");
     TabBar* self = APP_TAB_BAR(object);
+    if (self->tab_width_anim) {
+        g_signal_handlers_disconnect_by_data(self->tab_width_anim, self);
+        adw_animation_pause(self->tab_width_anim);
+        g_clear_object(&self->tab_width_anim);
+    }
     tab_bar_unbind_tab_view(self);
     G_OBJECT_CLASS(tab_bar_parent_class)->dispose(object);
 }

@@ -1460,7 +1460,9 @@ sync_active_webview_top_inset(MainWindow* self, float explicit_height = -1.0f)
             for (int i = 0; i < n; ++i) {
                 AdwTabPage* page = adw_tab_view_get_nth_page(adw_tv, i);
                 GtkWidget* child = page ? adw_tab_page_get_child(page) : nullptr;
-                if (child && ORION_IS_WEBVIEW_TAB_CONTENT(child)) {
+                if (child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+                    apply_inset(orion_webview_tab_container_get_content(ORION_WEBVIEW_TAB_CONTAINER(child)));
+                } else if (child && ORION_IS_WEBVIEW_TAB_CONTENT(child)) {
                     apply_inset(ORION_WEBVIEW_TAB_CONTENT(child));
                 }
             }
@@ -4653,7 +4655,7 @@ main_window_reload_tab_by_tab_id(MainWindow* win, orion::TabId id)
             OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
             if(orion_webview_tab_container_get_id(container) == id)
             {
-                OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+                OrionWebviewTabContent* content = orion_webview_tab_container_ensure_content_attached(container);
                 if(content)
                 {
                     orion_webview_tab_content_reload(content);
@@ -4678,9 +4680,20 @@ void
 main_window_reload_current_tab_bypass_cache(MainWindow* self)
 {
     orion::TabId tab_id = main_window_get_current_tab_id(self);
-    OrionWebviewTabContent* content = main_window_get_orion_webview_tab_content_by_tab_id(self, tab_id);
+    OrionWebviewTabContainer* container = main_window_get_orion_webview_tab_container_by_tab_id(self, tab_id);
+    if (!container) return;
+    OrionWebviewTabContent* content = orion_webview_tab_container_ensure_content_attached(container);
     if (!content) return;
     orion_webview_tab_content_reload_bypass_cache(content);
+
+    orion::UpdateTabQuery query{
+        .id = tab_id,
+        .is_suspended = false,
+        .update_is_suspended = true,
+    };
+    global_core_api->update_tab(query, [](orion::Error err){
+        VERIFY_LOG(err);
+    });
 }
 
 void

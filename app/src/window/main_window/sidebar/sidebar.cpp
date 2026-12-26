@@ -28,6 +28,7 @@
 #include "util/tab_context_menu.h"
 #include "util/window_observer_util.h"
 #include "window/main_window/main_window.h"
+#include "window/main_window/tab_anim_box.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_view.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_content.h"
 #include "data_item/window_item.h"
@@ -867,6 +868,7 @@ sidebar_init(Sidebar* self)
 
     g_type_ensure(window_item_get_type());
     g_type_ensure(ORION_WEBVIEW_TAB_CONTENT_TYPE);
+    g_type_ensure(ORION_TYPE_TAB_ANIM_BOX);
     gtk_widget_init_template(GTK_WIDGET(self));
 
     // select the first row

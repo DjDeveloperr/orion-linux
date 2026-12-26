@@ -34,6 +34,8 @@ add_executable(${APPLICATION_COMMAND}
   src/app_profile_data_holder.cpp
   src/platform/libsecret/libsecret.cpp
   src/accel/accel.cpp
+  src/util/adaptive_refresh.cpp
+  src/util/adaptive_refresh_gtk.cpp
   src/util/action_util.cpp
   src/util/dialog_util.cpp
   src/util/data_util.cpp
@@ -141,6 +143,7 @@ add_executable(${APPLICATION_COMMAND}
   src/window/main_window/header/header_bar.cpp
   src/window/main_window/header/bookmarks_bar.cpp
   src/window/main_window/liquid_glass_view.cpp
+  src/window/main_window/tab_anim_box.cpp
   src/window/main_window/header/find_bar.cpp
   src/window/main_window/header/erase_elements_bar.cpp
   src/window/main_window/header/tab_bar.cpp
@@ -306,6 +309,9 @@ pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(PANGOFC REQUIRED IMPORTED_TARGET pangofc)
 pkg_check_modules(LIBDRM REQUIRED IMPORTED_TARGET libdrm)
 pkg_check_modules(LIBCRYPTO REQUIRED IMPORTED_TARGET libcrypto)
+pkg_check_modules(WAYLAND_CLIENT IMPORTED_TARGET wayland-client)
+pkg_check_modules(WAYLAND_PROTOCOLS wayland-protocols)
+find_program(WAYLAND_SCANNER NAMES wayland-scanner)
 find_library(PAM_LIBRARY NAMES pam REQUIRED)
 
 
@@ -355,6 +361,40 @@ target_link_libraries(${APPLICATION_COMMAND}
 target_link_options(${APPLICATION_COMMAND}
     PRIVATE -Wl,--export-dynamic-symbol=drmWaitVBlank
 )
+
+if(WAYLAND_CLIENT_FOUND AND WAYLAND_PROTOCOLS_FOUND AND WAYLAND_SCANNER)
+    pkg_get_variable(WAYLAND_PROTOCOLS_DATADIR wayland-protocols pkgdatadir)
+    set(CONTENT_TYPE_XML "${WAYLAND_PROTOCOLS_DATADIR}/staging/content-type/content-type-v1.xml")
+    if(EXISTS "${CONTENT_TYPE_XML}")
+        set(WAYLAND_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols")
+        file(MAKE_DIRECTORY "${WAYLAND_GEN_DIR}")
+        set(CONTENT_TYPE_HEADER "${WAYLAND_GEN_DIR}/content-type-v1-client-protocol.h")
+        set(CONTENT_TYPE_SOURCE "${WAYLAND_GEN_DIR}/content-type-v1-protocol.c")
+
+        add_custom_command(
+            OUTPUT "${CONTENT_TYPE_HEADER}"
+            COMMAND "${WAYLAND_SCANNER}" client-header "${CONTENT_TYPE_XML}" "${CONTENT_TYPE_HEADER}"
+            DEPENDS "${CONTENT_TYPE_XML}"
+            VERBATIM
+        )
+        add_custom_command(
+            OUTPUT "${CONTENT_TYPE_SOURCE}"
+            COMMAND "${WAYLAND_SCANNER}" private-code "${CONTENT_TYPE_XML}" "${CONTENT_TYPE_SOURCE}"
+            DEPENDS "${CONTENT_TYPE_XML}"
+            VERBATIM
+        )
+
+        add_library(dew_wayland_content_type STATIC
+            "${CONTENT_TYPE_SOURCE}"
+            "${CONTENT_TYPE_HEADER}"
+        )
+        target_include_directories(dew_wayland_content_type PUBLIC "${WAYLAND_GEN_DIR}")
+        target_link_libraries(dew_wayland_content_type PUBLIC PkgConfig::WAYLAND_CLIENT)
+
+        target_link_libraries(${APPLICATION_COMMAND} PRIVATE dew_wayland_content_type)
+        target_compile_definitions(${APPLICATION_COMMAND} PRIVATE DEW_HAS_WAYLAND_CONTENT_TYPE=1)
+    endif()
+endif()
 
 set_target_properties(${APPLICATION_COMMAND} PROPERTIES
 	LINK_WHAT_YOU_USE 1
@@ -633,3 +673,23 @@ install(
 		GROUP_EXECUTE GROUP_READ
 		WORLD_EXECUTE WORLD_READ
 )
+
+option(DEW_BUILD_TESTS "Build Dew app unit tests" ON)
+if(DEW_BUILD_TESTS)
+    add_executable(dew_adaptive_refresh_tests
+        tests/adaptive_refresh_tests.cpp
+        src/util/adaptive_refresh.cpp
+    )
+    target_include_directories(dew_adaptive_refresh_tests PRIVATE src)
+    set_property(TARGET dew_adaptive_refresh_tests PROPERTY CXX_STANDARD 20)
+    target_compile_options(dew_adaptive_refresh_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Werror
+        -Wno-unused-parameter
+        -fno-exceptions
+    )
+    target_link_libraries(dew_adaptive_refresh_tests PRIVATE PkgConfig::LIBDRM)
+    add_test(NAME dew_adaptive_refresh_tests COMMAND dew_adaptive_refresh_tests)
+endif()

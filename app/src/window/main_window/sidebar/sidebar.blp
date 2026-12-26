@@ -250,8 +250,12 @@ template $Sidebar: Box {
               ]
               factory: BuilderListItemFactory {
                 template ListItem {
-                  child: Box {
-                    DragSource {
+                  child: $OrionTabAnimBox {
+                    orientation: vertical;
+                    page: bind template.item as <Adw.TabPage>;
+                    child: Box {
+                      styles ["orion-tab-row-inner", "orion-pinned-tab-inner"]
+                      DragSource {
                       prepare => $on_pinned_tab_drag_source_prepare();
                       drag-begin => $on_pinned_tab_drag_source_drag_begin();
                       drag-end => $on_pinned_tab_drag_source_drag_end();
@@ -374,6 +378,7 @@ template $Sidebar: Box {
                     }
                     unmap => $gtk_popover_popdown(tab_preview);
                     state-flags-changed => $on_tab_state_flags_changed(tab_preview);
+                    };
                   };
                 }
               };
@@ -418,28 +423,32 @@ template $Sidebar: Box {
                 name: "tabs-list-view";
                 vexpand: false;
                 styles [
-                  "navigation-sidebar"
+                  "navigation-sidebar",
+                  "orion-animated-tab-list"
                 ]
                 factory: BuilderListItemFactory {
                   template ListItem {
-                    child: Box {
-                      //FIXME: drag and drop is not aware of tab grouping
-                      DragSource {
-                        prepare => $on_unpinned_tab_drag_source_prepare();
-                        drag-begin => $on_unpinned_tab_drag_source_drag_begin();
-                        drag-end => $on_unpinned_tab_drag_source_drag_end();
-                        actions: move;
-                      }
-                      DropTarget {
-                        drop => $on_unpinned_tab_drop_target_drop();
-                        motion => $on_tab_drop_target_motion();
-                        leave => $on_tab_drop_target_leave();
-                        formats: "AdwTabPage";
-                        actions: move;
-                      }
-                      hexpand: true;
-                      spacing: 8;
-                      styles ["hover-container"]
+                    child: $OrionTabAnimBox {
+                      orientation: vertical;
+                      page: bind template.item as <Adw.TabPage>;
+                      child: Box {
+                        //FIXME: drag and drop is not aware of tab grouping
+                        DragSource {
+                          prepare => $on_unpinned_tab_drag_source_prepare();
+                          drag-begin => $on_unpinned_tab_drag_source_drag_begin();
+                          drag-end => $on_unpinned_tab_drag_source_drag_end();
+                          actions: move;
+                        }
+                        DropTarget {
+                          drop => $on_unpinned_tab_drop_target_drop();
+                          motion => $on_tab_drop_target_motion();
+                          leave => $on_tab_drop_target_leave();
+                          formats: "AdwTabPage";
+                          actions: move;
+                        }
+                        hexpand: true;
+                        spacing: 8;
+                        styles ["hover-container", "orion-tab-row-inner"]
                       Expander {
                         margin-start: bind ($indent_to_margin(template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.indent)) as <int>;
                         expanded: bind ($get_tab_expander_expanded(template.item)) as <bool>;
@@ -600,6 +609,7 @@ template $Sidebar: Box {
                       }
                       unmap => $gtk_popover_popdown(tab_preview);
                       state-flags-changed => $on_tab_state_flags_changed(tab_preview);
+                      };
                     };
                   }
                 };

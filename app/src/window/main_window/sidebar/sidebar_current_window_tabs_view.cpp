@@ -2,6 +2,7 @@
 
 #include "sidebar_current_window_tabs_view.h"
 #include "window/main_window/main_window.h"
+#include "window/main_window/tab_anim_box.h"
 #include "data_item/window_item.h"
 #include "window/window_list_box.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_view.h"
@@ -309,7 +310,7 @@ on_pinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer 
 gboolean
 on_pinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
-    GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data));
+    GtkWidget* row_widget = orion_tab_anim_box_unwrap(gtk_list_item_get_child(GTK_LIST_ITEM(user_data)));
     clear_tab_dnd_highlights(row_widget);
 
     //relies on existing in the same address space as all other windows
@@ -495,7 +496,7 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
 gboolean
 on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
-    GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data));
+    GtkWidget* row_widget = orion_tab_anim_box_unwrap(gtk_list_item_get_child(GTK_LIST_ITEM(user_data)));
     clear_tab_dnd_highlights(row_widget);
 
     //relies on existing in the same address space as all other windows
@@ -582,7 +583,7 @@ GdkDragAction
 on_tab_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer user_data)
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
-    GtkWidget* widget = gtk_list_item_get_child(listitem);
+    GtkWidget* widget = orion_tab_anim_box_unwrap(gtk_list_item_get_child(listitem));
     if (!widget) return GDK_ACTION_MOVE;
 
     clear_tab_dnd_highlights(widget);
@@ -628,7 +629,7 @@ GdkDragAction
 on_tab_drop_target_leave(GtkDropTarget* self, gdouble x, gdouble y, gpointer user_data)
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
-    GtkWidget* widget = gtk_list_item_get_child(listitem);
+    GtkWidget* widget = orion_tab_anim_box_unwrap(gtk_list_item_get_child(listitem));
     clear_tab_dnd_highlights(widget);
 
     return GDK_ACTION_MOVE;
@@ -737,7 +738,7 @@ on_tabs_list_view_drop_target_leave(GtkDropTarget* self, gdouble x, gdouble y, g
 void
 on_tab_event_controller_motion_enter(GtkListItem* item)
 {
-    GtkWidget* box = gtk_list_item_get_child(item);
+    GtkWidget* box = orion_tab_anim_box_unwrap(gtk_list_item_get_child(item));
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(box)));
     if(!win) return;
 
@@ -879,7 +880,7 @@ tab_list_item_right_click_cb(GtkListItem* list_item, gdouble x, gdouble y)
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
     orion::TabId tab_id = orion_webview_tab_container_get_id(container);
 
-    GtkWidget* row = gtk_list_item_get_child(list_item);
+    GtkWidget* row = orion_tab_anim_box_unwrap(gtk_list_item_get_child(list_item));
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(row));
 
     GdkRectangle rect = {.x = (int)x, .y = (int)y, .width = 1, .height = 1};

@@ -25,6 +25,7 @@
 #include "orion_webview_tab_container.h"
 
 #include "window/main_window/main_window.h"
+#include "window/main_window/tab_anim_box.h"
 #include "window/main_menu/main_menu.h"
 
 namespace {
@@ -377,8 +378,16 @@ orion_webview_tab_view_go_back_forward_relative_index(OrionWebviewTabView* view,
 void
 orion_webview_tab_view_reload(OrionWebviewTabView* view)
 {
-    OrionWebviewTabContent* current_page = orion_webview_tab_view_get_current_tab_content(view);
-    if(current_page!=NULL)
+    AdwTabPage* page = adw_tab_view_get_selected_page(ORION_WEBVIEW_TAB_VIEW(view)->tab_view);
+    if (page == NULL)
+    {
+        return;
+    }
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
+    OrionWebviewTabContent* current_page = container
+        ? orion_webview_tab_container_ensure_content_attached(container)
+        : NULL;
+    if (current_page != NULL)
     {
         orion_webview_tab_content_reload(current_page);
     }
@@ -768,18 +777,50 @@ sync_selected_page_to_backend(AdwTabView* view, GParamSpec* pspec, gpointer user
     });
 }
 
+static AdwTabPage*
+find_next_live_page(AdwTabView* self, AdwTabPage* excluding_page)
+{
+    const int n_pages = adw_tab_view_get_n_pages(self);
+    const int pos = excluding_page ? adw_tab_view_get_page_position(self, excluding_page) : -1;
+    for (int i = pos + 1; i < n_pages; ++i) {
+        AdwTabPage* p = adw_tab_view_get_nth_page(self, i);
+        if (p && p != excluding_page && !orion_tab_anim_is_closing(p)) {
+            return p;
+        }
+    }
+    for (int i = (pos > 0 ? pos - 1 : n_pages - 1); i >= 0; --i) {
+        AdwTabPage* p = adw_tab_view_get_nth_page(self, i);
+        if (p && p != excluding_page && !orion_tab_anim_is_closing(p)) {
+            return p;
+        }
+    }
+    return nullptr;
+}
+
 static gboolean
 on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
 {
+    if (!page || orion_tab_anim_is_closing(page)) {
+        return GDK_EVENT_STOP;
+    }
+
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(self)));
     orion::WindowId window_id = main_window_get_window_id(win);
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
     int n_pages = adw_tab_view_get_n_pages(self);
+    int n_live_pages = 0;
+    for (int i = 0; i < n_pages; ++i) {
+        AdwTabPage* p = adw_tab_view_get_nth_page(self, i);
+        if (p && !orion_tab_anim_is_closing(p)) {
+            ++n_live_pages;
+        }
+    }
 
-    gboolean is_last_page = n_pages == 1;
+    gboolean is_last_page = n_live_pages <= 1;
 
     if(is_last_page)
     {
+        orion_tab_anim_mark_closing(page);
         orion::gtk::WeakRefWrapper self_weak(G_OBJECT(self));
         orion::gtk::WeakRefWrapper page_weak(G_OBJECT(page));
 
@@ -816,8 +857,21 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                         if (!close_window_with_last_tab)
                         {
                             orion_webview_tab_view_new_tab(orion_tab_view);
+                            orion_tab_anim_animate_close(page, [self_weak, page_weak]() {
+                                auto s = self_weak.lock();
+                                auto p = page_weak.lock();
+                                if (!s || !p) return;
+                                AdwTabView* tv = ADW_TAB_VIEW(s.get());
+                                AdwTabPage* pg = ADW_TAB_PAGE(p.get());
+                                if (adw_tab_view_get_page_position(tv, pg) >= 0) {
+                                    adw_tab_view_close_page_finish(tv, pg, true);
+                                }
+                            });
+                            return;
                         }
-                        adw_tab_view_close_page_finish(self, page, true);
+                        if (adw_tab_view_get_page_position(self, page) >= 0) {
+                            adw_tab_view_close_page_finish(self, page, true);
+                        }
                         if (close_window_with_last_tab)
                         {
                             GtkRoot* win = gtk_widget_get_root(GTK_WIDGET(self));
@@ -829,8 +883,41 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
     else
     {
         const bool is_closing_selected = (adw_tab_view_get_selected_page(self) == page);
+        orion_tab_anim_mark_closing(page);
+
+        struct CloseBarrier {
+            bool anim_done = false;
+            bool db_done = false;
+            bool db_ok = true;
+            bool finished = false;
+            orion::gtk::WeakRefWrapper self_weak;
+            orion::gtk::WeakRefWrapper page_weak;
+
+            CloseBarrier(AdwTabView* s, AdwTabPage* p) : self_weak(s), page_weak(p) {}
+
+            void try_finish() {
+                if (finished || !anim_done || !db_done) return;
+                finished = true;
+                auto self_strong = self_weak.lock();
+                auto page_strong = page_weak.lock();
+                if (!self_strong || !page_strong) return;
+                AdwTabView* tv = ADW_TAB_VIEW(self_strong.get());
+                AdwTabPage* pg = ADW_TAB_PAGE(page_strong.get());
+                if (adw_tab_view_get_page_position(tv, pg) >= 0) {
+                    adw_tab_view_close_page_finish(tv, pg, db_ok);
+                }
+            }
+        };
+
+        auto barrier = std::make_shared<CloseBarrier>(self, page);
         orion::gtk::WeakRefWrapper self_weak(self);
         orion::gtk::WeakRefWrapper page_weak(page);
+
+        // Begin the smooth close collapse immediately on frame 0 so the UI responds with zero latency.
+        orion_tab_anim_animate_close(page, [barrier]() {
+            barrier->anim_done = true;
+            barrier->try_finish();
+        });
 
         if (!is_closing_selected)
         {
@@ -838,77 +925,79 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
             OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
             OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
             if (!content) {
-                adw_tab_view_close_page_finish(self, page, true);
+                barrier->db_done = true;
+                barrier->try_finish();
                 return GDK_EVENT_STOP;
             }
             orion_webview_tab_content_close(content,
-                [self_weak, page_weak](orion::Error err) {
+                [barrier](orion::Error err) {
                     VERIFY_LOG(err);
-
-                    auto self_strong = self_weak.lock();
-                    if (!self_strong) return;
-                    AdwTabView* self = ADW_TAB_VIEW(self_strong.get());
-
-                    auto page_strong = page_weak.lock();
-                    if (!page_strong) return;
-                    AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
-
-                    adw_tab_view_close_page_finish(self, page, true);
+                    barrier->db_ok = !err;
+                    barrier->db_done = true;
+                    barrier->try_finish();
                 });
             return GDK_EVENT_STOP;
         }
 
-        global_core_api->get_windows({window_id}, [profile_id,self_weak,page_weak](orion::GetWindowsReply reply){
+        global_core_api->get_windows({window_id}, [profile_id,self_weak,page_weak,barrier](orion::GetWindowsReply reply){
             VERIFY_LOG(reply.err);
 
             if (reply.windows.empty()) {
                 orion::log_warning("orion_webview_tab_view: on_tab_view_close_page: window not found");
+                barrier->db_ok = false;
+                barrier->db_done = true;
+                barrier->try_finish();
                 return;
             }
             orion::WindowDto window = reply.windows.at(0);
 
             global_core_api->get_setting(profile_id,
                 orion::settings::tabs::return_to_last_active_tab_when_closing_current_tab, 
-                [self_weak,page_weak,window](orion::GetSettingReply<bool> reply){
+                [self_weak,page_weak,window,barrier](orion::GetSettingReply<bool> reply){
                     VERIFY_LOG(reply.err);
 
                     bool return_to_last_active_tab = reply.value;
 
+                    auto self_strong = self_weak.lock();
                     auto page_strong = page_weak.lock();
-                    if (!page_strong) return;
+                    if (!self_strong || !page_strong) return;
+                    AdwTabView* self = ADW_TAB_VIEW(self_strong.get());
                     AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
+
+                    // Switch active tab immediately so the webview updates without waiting for the row collapse
+                    // and rapid Ctrl+W presses immediately target the next live tab.
+                    if (adw_tab_view_get_selected_page(self) == page) {
+                        AdwTabPage* target_page = nullptr;
+                        if (return_to_last_active_tab) {
+                            AdwTabPage* prev_page = orion_adw_tab_view_get_page_with_tab_id(
+                                self, window.prev_selected_tab_id
+                            );
+                            if (prev_page && prev_page != page && !orion_tab_anim_is_closing(prev_page)) {
+                                target_page = prev_page;
+                            }
+                        }
+                        if (!target_page) {
+                            target_page = find_next_live_page(self, page);
+                        }
+                        if (target_page) {
+                            adw_tab_view_set_selected_page(self, target_page);
+                        }
+                    }
 
                     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
                     OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
-                    if(!content) return;
+                    if(!content) {
+                        barrier->db_done = true;
+                        barrier->try_finish();
+                        return;
+                    }
                     orion_webview_tab_content_close(content,
-                        std::move([self_weak,page_weak,return_to_last_active_tab,window]
-                        (orion::Error err){
-                            // on error, adw_tab_view_close_page_finish below will not be called,
-                            // so the tab will remain open
+                        [barrier](orion::Error err){
                             VERIFY_LOG(err);
-
-                            auto self_strong = self_weak.lock();
-                            if (!self_strong) return;
-                            AdwTabView* self = ADW_TAB_VIEW(self_strong.get());
-
-                            auto page_strong = page_weak.lock();
-                            if (!page_strong) return;
-                            AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
-
-                            if (return_to_last_active_tab && adw_tab_view_get_selected_page(self) == page) {
-                                AdwTabPage* prev_page = orion_adw_tab_view_get_page_with_tab_id(
-                                    self, window.prev_selected_tab_id
-                                );
-                                if (prev_page && prev_page != page) {
-                                    adw_tab_view_set_selected_page(self, prev_page);
-                                }
-                            } else {
-                                // if return_to_last_active_tab_when_closing_current setting is false, then default
-                                // Adwaita behavior of selecting next page after close is fine
-                            }
-                            adw_tab_view_close_page_finish(self, page, true);
-                        }));
+                            barrier->db_ok = !err;
+                            barrier->db_done = true;
+                            barrier->try_finish();
+                        });
                 });
         });
     }
@@ -1090,7 +1179,7 @@ orion_webview_tab_view_set_reload_button(OrionWebviewTabView* view, GtkButton* b
 }
 
 static AdwTabPage*
-orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDto& tab)
+orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDto& tab, bool animate_open = false)
 {
     orion::log_verbose("orion_webview_tab_view_insert_page: seq_num=%f", tab.seq_num);
     int len = adw_tab_view_get_n_pages(view->tab_view);
@@ -1114,6 +1203,9 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
     
     OrionWebviewTabContainer* container = orion_webview_tab_container_new(tab.id, tab.seq_num);
     orion_webview_tab_container_set_group_expanded(container, !tab.is_collapsed);
+    if (animate_open && gtk_widget_get_mapped(GTK_WIDGET(view))) {
+        orion_tab_anim_mark_opening_object(G_OBJECT(container));
+    }
     
     OrionWebviewTabContent* content;
     OrionApp* app = ORION_APP(g_application_get_default());
@@ -1131,10 +1223,12 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
             OrionApp* app = ORION_APP(g_application_get_default());
             OrionWebviewTabContent* content = orion_app_get_shared_tab(app, tab.id);
 
-            bool window_is_active = gtk_window_is_active(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(container))));
+            GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(container));
+            const bool window_is_active = root && GTK_IS_WINDOW(root) && gtk_window_is_active(GTK_WINDOW(root));
             if(content)
             {
-                if(window_is_active)
+                // Always attach if unparented; only steal an already-parented shared tab when this window is active.
+                if(window_is_active || gtk_widget_get_parent(GTK_WIDGET(content)) == NULL)
                 {
                     orion_webview_tab_container_set_child_content(container, content);
                 }
@@ -1144,16 +1238,17 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
                 content = g_object_ref_sink(orion_webview_tab_content_new_from_dto(tab, reply.entries));
                 defer([content]{ g_object_unref(content); });
                 orion_app_add_shared_pinned_tab(app, content);
-                if(window_is_active)
-                {
-                    orion_webview_tab_container_set_child_content(container, content);
-                }
+                // Newly created tab content has no parent yet; always attach it immediately so restored tabs
+                // initialize and load even if Dew relaunched unfocused or before Wayland activation arrives.
+                orion_webview_tab_container_set_child_content(container, content);
             }
         });
     }
     else
     {
-        if(gtk_window_is_active(GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(view)))))
+        GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+        const bool window_is_active = root && GTK_IS_WINDOW(root) && gtk_window_is_active(GTK_WINDOW(root));
+        if(window_is_active || gtk_widget_get_parent(GTK_WIDGET(content)) == NULL)
         {
             orion_webview_tab_container_set_child_content(container, content);
         }
@@ -1490,7 +1585,7 @@ orion_webview_tab_view_load_uri(OrionWebviewTabView* view, orion::Uri uri)
 }
 
 static void
-orion_webview_tab_view_load_tab_from_dto(OrionWebviewTabView* view, const orion::TabDto& dto, bool set_selected)
+orion_webview_tab_view_load_tab_from_dto(OrionWebviewTabView* view, const orion::TabDto& dto, bool set_selected, bool animate_open = false)
 {
     orion::log_verbose("orion_webview_tab_view_load_tab_from_dto: id=%d seq_num=%f is_pinned=%d",
         dto.id, dto.seq_num, dto.is_pinned
@@ -1499,7 +1594,7 @@ orion_webview_tab_view_load_tab_from_dto(OrionWebviewTabView* view, const orion:
 
 
     g_signal_handlers_block_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_page_attached, NULL);
-    AdwTabPage* new_page = orion_webview_tab_view_insert_page(view, dto);
+    AdwTabPage* new_page = orion_webview_tab_view_insert_page(view, dto, animate_open);
     g_signal_connect(new_page, "notify::pinned", G_CALLBACK(on_tab_page_pinned_changed), view);
     g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_page_attached, NULL);
     if(set_selected) adw_tab_view_set_selected_page(view->tab_view, new_page);
@@ -1691,7 +1786,7 @@ orion_webview_tab_view_handle_tab_change(OrionWebviewTabView* view, const orion:
                 bool to_focus_address = (tab_created.id == view->cpp_data.id_to_focus_address) ||
                                         (to_be_force_selected && (tab_created.uri.empty() || tab_created.uri == "orion://newtab/"));
                 bool set_selected = to_be_force_selected;
-                orion_webview_tab_view_load_tab_from_dto(view, tab_created, set_selected);
+                orion_webview_tab_view_load_tab_from_dto(view, tab_created, set_selected, /*animate_open=*/true);
                 if(to_be_force_selected)
                 {
                     view->cpp_data.id_to_select = orion::TabId(0);
@@ -1723,7 +1818,27 @@ orion_webview_tab_view_handle_tab_change(OrionWebviewTabView* view, const orion:
                     orion::TabId tab_id = orion_webview_tab_container_get_id(container);
                     if(tab_id == tab_deleted)
                     {
-                        orion_webview_tab_view_force_close_page_silent(view, page);
+                        if (orion_tab_anim_is_closing(page)) {
+                            // Already animating out via on_tab_view_close_page(); let its barrier finish cleanly.
+                            break;
+                        }
+                        if (adw_tab_view_get_selected_page(view->tab_view) == page) {
+                            if (AdwTabPage* next_live = find_next_live_page(view->tab_view, page)) {
+                                adw_tab_view_set_selected_page(view->tab_view, next_live);
+                            }
+                        }
+                        orion::gtk::WeakRefWrapper view_weak_inner(view);
+                        orion::gtk::WeakRefWrapper page_weak_inner(page);
+                        orion_tab_anim_animate_close(page, [view_weak_inner, page_weak_inner]() {
+                            auto v = view_weak_inner.lock();
+                            auto p = page_weak_inner.lock();
+                            if (!v || !p) return;
+                            OrionWebviewTabView* tv = ORION_WEBVIEW_TAB_VIEW(v.get());
+                            AdwTabPage* pg = ADW_TAB_PAGE(p.get());
+                            if (adw_tab_view_get_page_position(tv->tab_view, pg) >= 0) {
+                                orion_webview_tab_view_force_close_page_silent(tv, pg);
+                            }
+                        });
                         break;
                     }
                 }

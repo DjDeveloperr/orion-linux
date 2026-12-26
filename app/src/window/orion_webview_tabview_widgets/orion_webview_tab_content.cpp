@@ -118,6 +118,10 @@ struct _OrionWebviewTabContent
     GIcon* icon;
     gboolean is_suspended;
     gboolean web_process_terminated;
+    gboolean has_committed_load;
+    gboolean attempted_bf_restore;
+    gboolean pending_reload;
+    gboolean pending_reload_bypass_cache;
 
     gboolean already_initialized;
     std::vector<orion::TabBackForwardListEntryDto> custom_uris_back_forward_list;
@@ -214,6 +218,9 @@ orion_webview_tab_content_web_view_obtained(OrionWebviewTabContent* self, bool r
 static void orion_webview_tab_content_hide_reader_mode_webview(OrionWebviewTabContent* self);
 static void orion_webview_tab_content_show_reader_mode_webview(OrionWebviewTabContent* self);
 static void orion_webview_tab_content_check_reader_mode(OrionWebviewTabContent* self);
+static void orion_webview_tab_content_reload_internal(OrionWebviewTabContent* content, bool bypass_cache);
+static void orion_webview_tab_content_restore_or_load_current_page(
+    OrionWebviewTabContent* content, bool bypass_cache, bool was_terminated, bool is_user_reload);
 static void page_tweaks_element_blockers_val_cb(gpointer self);
 #endif
 
@@ -238,7 +245,7 @@ orion_webview_tab_content_set_enable_content_blockers(OrionWebviewTabContent* co
             auto webview_strong = webview_weak.lock();
             if(webview_strong)
             {
-                webkit_web_view_reload_bypass_cache(WEBKIT_WEB_VIEW(webview_weak.get()));
+                webkit_web_view_reload_bypass_cache(WEBKIT_WEB_VIEW(webview_strong.get()));
             }
         }:std::function<void()>(nullptr));
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
@@ -476,8 +483,12 @@ snapshot_cb(GBytes* buffer, orion::gtk::WeakRefWrapper content_weak)
     }
     orion::UpdateTabQuery tab_query{};
     tab_query.id = content->id;
-    tab_query.update_uri = true;
-    tab_query.uri = orion_webview_tab_content_get_uri(content).uri().c_str();
+    std::string current_uri = orion_webview_tab_content_get_uri(content).uri();
+    if (!current_uri.empty())
+    {
+        tab_query.update_uri = true;
+        tab_query.uri = current_uri;
+    }
     tab_query.update_name = true;
     tab_query.name = orion_webview_tab_content_get_title(content);
     tab_query.update_back_forward_list_index = true;
@@ -489,13 +500,26 @@ snapshot_cb(GBytes* buffer, orion::gtk::WeakRefWrapper content_weak)
     tab_query.update_snapshot_image = true;
     tab_query.snapshot_image = std::move(snapshot_data);
 
-    WebKitWebViewSessionState* state = webkit_web_view_get_session_state(content->content_webview);
-    GBytes* buf = webkit_web_view_session_state_serialize(state);
-    gsize len;
-    uint8_t* start = static_cast<uint8_t*>(g_bytes_unref_to_data(buf, &len));
-    tab_query.update_session_state = true;
-    tab_query.session_state.assign(start, start+len);
-    g_free(start);
+    if (content->content_webview)
+    {
+        WebKitWebViewSessionState* state = webkit_web_view_get_session_state(content->content_webview);
+        if (state)
+        {
+            GBytes* buf = webkit_web_view_session_state_serialize(state);
+            webkit_web_view_session_state_unref(state);
+            if (buf)
+            {
+                gsize len = 0;
+                uint8_t* start = static_cast<uint8_t*>(g_bytes_unref_to_data(buf, &len));
+                if (start && len > 0)
+                {
+                    tab_query.update_session_state = true;
+                    tab_query.session_state.assign(start, start + len);
+                }
+                g_free(start);
+            }
+        }
+    }
 
 
     orion::gtk::WeakRefWrapper main_window_weak(main_window);
@@ -1203,11 +1227,13 @@ orion_webview_tab_content_navigate_to_relative_bf_list_index(OrionWebviewTabCont
         if(content->webview_current_back_forward_index == new_index)
         {
             if(content->last_webview_page_was_readered) orion_webview_tab_content_show_reader_mode_webview(content);
-            if(content->is_suspended || content->web_process_terminated)
+            if(content->is_suspended || content->web_process_terminated || !content->has_committed_load)
             {
+                const bool was_terminated = content->web_process_terminated;
                 content->web_process_terminated = FALSE;
                 orion_webview_tab_content_set_is_suspended(content, false);
-                webkit_web_view_reload(content->content_webview);
+                orion_webview_tab_content_restore_or_load_current_page(
+                    content, /*bypass_cache=*/false, was_terminated, /*is_user_reload=*/false);
             }
             orion_webview_tab_content_show_webview(content);
         }
@@ -1279,8 +1305,135 @@ orion_webview_tab_content_go_forward(OrionWebviewTabContent* content)
 #endif
 }
 
-void
-orion_webview_tab_content_reload(OrionWebviewTabContent* content)
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+static std::string
+orion_webview_tab_content_get_fallback_web_uri(OrionWebviewTabContent* content)
+{
+    if (content->content_webview)
+    {
+        if (WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(content->content_webview))
+        {
+            if (WebKitBackForwardListItem* item = webkit_back_forward_list_get_current_item(list))
+            {
+                const char* item_uri = webkit_back_forward_list_item_get_uri(item);
+                if (item_uri && item_uri[0] != '\0')
+                {
+                    return item_uri;
+                }
+            }
+        }
+        const char* wv_uri = webkit_web_view_get_uri(content->content_webview);
+        if (wv_uri && wv_uri[0] != '\0')
+        {
+            return wv_uri;
+        }
+    }
+    if (content->dto && !content->dto->uri.empty())
+    {
+        return content->dto->uri;
+    }
+    if (content->uri && !content->uri->uri().empty())
+    {
+        return content->uri->uri();
+    }
+    return "";
+}
+
+static void
+orion_webview_tab_content_restore_or_load_current_page(
+    OrionWebviewTabContent* content, bool bypass_cache, bool was_terminated, bool is_user_reload)
+{
+    WebKitWebView* webview = content->content_webview;
+    if (!webview)
+    {
+        content->pending_reload = TRUE;
+        if (bypass_cache)
+        {
+            content->pending_reload_bypass_cache = TRUE;
+        }
+        return;
+    }
+
+    WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(webview);
+    WebKitBackForwardListItem* current_item = list ? webkit_back_forward_list_get_current_item(list) : nullptr;
+    const char* item_uri = current_item ? webkit_back_forward_list_item_get_uri(current_item) : nullptr;
+    const char* wv_uri = webkit_web_view_get_uri(webview);
+    const std::string fallback_uri = orion_webview_tab_content_get_fallback_web_uri(content);
+
+    const bool has_live_committed_page =
+        content->has_committed_load &&
+        !was_terminated &&
+        wv_uri && wv_uri[0] != '\0' &&
+        current_item != nullptr;
+
+    if (has_live_committed_page)
+    {
+        if (bypass_cache)
+        {
+            webkit_web_view_reload_bypass_cache(webview);
+        }
+        else
+        {
+            webkit_web_view_reload(webview);
+        }
+
+        if (!webkit_web_view_is_loading(webview) && !fallback_uri.empty())
+        {
+            orion::log_debug(
+                "orion_webview_tab_content_restore_or_load_current_page: reload did not start loading, falling back to load_uri(%s)",
+                fallback_uri.c_str());
+            webkit_web_view_load_uri(webview, fallback_uri.c_str());
+        }
+        return;
+    }
+
+    // For uncommitted restored tabs, terminated web processes, or missing URI/BFL items, calling
+    // webkit_web_view_reload() can wedge WebKit (is-loading=TRUE with no navigation). Stop any
+    // wedged provisional load first, then use go_to_back_forward_list_item() for initial restore
+    // (preserving back/forward history) or load_uri() as a direct fallback.
+    if (webkit_web_view_is_loading(webview))
+    {
+        webkit_web_view_stop_loading(webview);
+    }
+
+    const bool can_use_bf_restore =
+        !bypass_cache &&
+        current_item != nullptr &&
+        item_uri && item_uri[0] != '\0' &&
+        !(is_user_reload && content->attempted_bf_restore);
+
+    if (can_use_bf_restore)
+    {
+        content->attempted_bf_restore = TRUE;
+        webkit_web_view_go_to_back_forward_list_item(webview, current_item);
+        if (!webkit_web_view_is_loading(webview) && !fallback_uri.empty())
+        {
+            orion::log_debug(
+                "orion_webview_tab_content_restore_or_load_current_page: go_to_back_forward_list_item did not start loading, falling back to load_uri(%s)",
+                fallback_uri.c_str());
+            webkit_web_view_load_uri(webview, fallback_uri.c_str());
+        }
+    }
+    else if (!fallback_uri.empty())
+    {
+        webkit_web_view_load_uri(webview, fallback_uri.c_str());
+    }
+    else
+    {
+        if (bypass_cache)
+        {
+            webkit_web_view_reload_bypass_cache(webview);
+        }
+        else
+        {
+            webkit_web_view_reload(webview);
+        }
+    }
+}
+#endif
+
+static void
+orion_webview_tab_content_reload_internal(OrionWebviewTabContent* content, bool bypass_cache)
 {
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     g_return_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content));
@@ -1320,12 +1473,41 @@ orion_webview_tab_content_reload(OrionWebviewTabContent* content)
             //non working custom uris should never appear in the custom back forward list
             return;
         }
+        return;
     }
-    else
+
+    const bool was_terminated = content->web_process_terminated;
+    content->web_process_terminated = FALSE;
+    if (content->is_suspended)
     {
-        webkit_web_view_reload(content->content_webview);
+        orion_webview_tab_content_set_is_suspended(content, false);
     }
+
+    if (!content->content_webview)
+    {
+        content->pending_reload = TRUE;
+        if (bypass_cache)
+        {
+            content->pending_reload_bypass_cache = TRUE;
+        }
+        return;
+    }
+
+    g_clear_pointer(&content->current_widget, gtk_widget_unparent);
+    gtk_widget_set_visible(GTK_WIDGET(content->content_webview), TRUE);
+
+    orion_webview_tab_content_restore_or_load_current_page(
+        content, bypass_cache, was_terminated, /*is_user_reload=*/true);
+#else
+    (void)content;
+    (void)bypass_cache;
 #endif
+}
+
+void
+orion_webview_tab_content_reload(OrionWebviewTabContent* content)
+{
+    orion_webview_tab_content_reload_internal(content, /*bypass_cache=*/false);
 }
 
 void
@@ -3615,6 +3797,8 @@ on_webview_load_changed(WebKitWebView* self, WebKitLoadEvent event, gpointer use
     else if (event == WEBKIT_LOAD_COMMITTED)
     {
         content->web_process_terminated = FALSE;
+        content->has_committed_load = TRUE;
+        content->attempted_bf_restore = FALSE;
         orion::log_verbose(
             "on_webview_load_changed: load committed: tab_id=%lld url=%s",
             tab_id.value,
@@ -4032,12 +4216,7 @@ orion_webview_tab_content_stop_loading(OrionWebviewTabContent* content)
 void
 orion_webview_tab_content_reload_bypass_cache(OrionWebviewTabContent* content)
 {
-#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-    WebKitWebView* webview = ORION_WEBVIEW_TAB_CONTENT(content)->content_webview;
-    if (webview) {
-        webkit_web_view_reload_bypass_cache(webview);
-    }
-#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    orion_webview_tab_content_reload_internal(content, /*bypass_cache=*/true);
 }
 
 void
@@ -4206,11 +4385,38 @@ orion_webview_tab_content_get_uri(OrionWebviewTabContent* content)
     }
     else
     {
-        if (content->content_webview == nullptr) {
-            orion::log_verbose("orion_webview_tab_content_get_uri: content_webview is null");
-            return orion::Uri::parse_strict("");
+        if (content->content_webview != nullptr)
+        {
+            const char* uri = webkit_web_view_get_uri(content->content_webview);
+            if (uri && uri[0] != '\0')
+            {
+                return orion::Uri::parse_strict(uri);
+            }
+            if (WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(content->content_webview))
+            {
+                if (WebKitBackForwardListItem* item = webkit_back_forward_list_get_current_item(list))
+                {
+                    const char* item_uri = webkit_back_forward_list_item_get_uri(item);
+                    if (item_uri && item_uri[0] != '\0')
+                    {
+                        return orion::Uri::parse_strict(item_uri);
+                    }
+                }
+            }
         }
-        return orion::Uri::parse_strict(webkit_web_view_get_uri(content->content_webview));
+        else
+        {
+            orion::log_verbose("orion_webview_tab_content_get_uri: content_webview is null");
+        }
+        if (content->dto && !content->dto->uri.empty())
+        {
+            return orion::Uri::parse_strict(content->dto->uri.c_str());
+        }
+        if (content->uri && !content->uri->uri().empty())
+        {
+            return content->uri.value();
+        }
+        return orion::Uri::parse_strict("");
     }
 #else
     return orion::Uri::parse_strict("");
@@ -4375,72 +4581,93 @@ static void
 orion_webview_tab_content_apply_dto(OrionWebviewTabContent* content, orion::TabDto& dto)
 {
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-    // g_signal_handlers_block_by_func(content->content_webview, gpointer(on_webview_uri_changed), content);
-    // g_signal_handlers_block_by_func(content->content_webview, gpointer(on_webview_title_changed), content);
-    // g_signal_handlers_block_by_func(content->content_webview, gpointer(on_webview_favicon_changed), content);
-    // g_signal_handlers_block_by_func(content->content_webview, gpointer(on_webview_is_loading_changed), content);
-    // g_signal_handlers_block_by_func(content->content_webview, gpointer(on_webview_load_changed), content);
-    g_signal_handlers_block_matched(content->content_webview, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, content);
-    unsigned long len = dto.session_state.size();
-    if(len)
+    const unsigned long len = dto.session_state.size();
+    bool loaded_custom_widget = false;
+
+    if (len)
     {
+        // Only suppress noisy intermediate signals during session-state deserialization;
+        // unblock BEFORE initiating the page load so WEBKIT_LOAD_STARTED, notify::is-loading,
+        // notify::uri, and content-blocker/ITP/JS sync all run normally.
+        g_signal_handlers_block_matched(content->content_webview, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, content);
+
         GBytes* buf = g_bytes_new(dto.session_state.data(), len);
         WebKitWebViewSessionState* state = webkit_web_view_session_state_new(buf);
-        webkit_web_view_restore_session_state(content->content_webview, state);
-        
-        // do not load the page if the tab is suspended
-        if (!content->is_suspended) {
-            webkit_web_view_reload(content->content_webview);
+        g_bytes_unref(buf);
+
+        if (state)
+        {
+            webkit_web_view_restore_session_state(content->content_webview, state);
+            webkit_web_view_session_state_unref(state);
         }
+
+        WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(content->content_webview);
+        content->back_forward_list_len =
+            (list ? webkit_back_forward_list_get_length(list) : 0) + content->custom_uris_back_forward_list.size();
+        if (list)
+        {
+            GList_autoptr forward_list = webkit_back_forward_list_get_forward_list(list);
+            content->prev_webkit_forward_list_len = g_list_length(forward_list);
+        }
+
+        g_signal_handlers_unblock_matched(content->content_webview, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, content);
 
         auto it = std::find_if(
             content->custom_uris_back_forward_list.cbegin(),
             content->custom_uris_back_forward_list.cend(),
-            [index = content->current_back_forward_index](orion::TabBackForwardListEntryDto entry){
+            [index = content->current_back_forward_index](const orion::TabBackForwardListEntryDto& entry){
                 return entry.webkit_index == index;
             });
-        if(it == content->custom_uris_back_forward_list.cend())
-        {
-            content->is_on_custom_widget = false;
-            g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_READERABLE]);
-            gtk_widget_queue_resize(GTK_WIDGET(content));
-        }
-        else
+
+        if (it != content->custom_uris_back_forward_list.cend())
         {
             orion::Uri uri = orion::Uri::parse_strict(it->uri.c_str());
             std::string title;
             GtkWidget* widget = NULL;
             GIcon* icon = NULL;
-            if(orion::custom_uri_get_corresponding_widget(uri.uri(), &widget, &title, &icon))
+            if (orion::custom_uri_get_corresponding_widget(uri.uri(), &widget, &title, &icon))
             {
+                loaded_custom_widget = true;
                 orion_webview_tab_content_show_widget(content, widget);
                 orion_webview_tab_content_set_tab_title_internal(content, title.c_str());
-                if(icon)
+                if (icon)
                 {
                     defer([&icon]{ g_clear_object(&icon); });
                     orion_webview_tab_content_set_tab_favicon(content, icon);
                 }
             }
         }
-        WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(content->content_webview);
-        content->back_forward_list_len = webkit_back_forward_list_get_length(list) + content->custom_uris_back_forward_list.size();
+
+        if (!loaded_custom_widget)
+        {
+            content->is_on_custom_widget = false;
+            g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_READERABLE]);
+            gtk_widget_set_visible(GTK_WIDGET(content->content_webview), true);
+            gtk_widget_queue_resize(GTK_WIDGET(content));
+
+            // Do not load the page if the tab is suspended.
+            if (!content->is_suspended)
+            {
+                orion_webview_tab_content_restore_or_load_current_page(
+                    content, /*bypass_cache=*/false, /*was_terminated=*/false, /*is_user_reload=*/false);
+            }
+        }
     }
-
-
-    else if(dto.uri.size())
+    else if (dto.uri.size())
     {
         orion::Uri uri = orion::Uri::parse_strict(dto.uri.c_str());
         bool flag = true;
-        if(uri.known_scheme() == orion::Uri::Scheme::orion)
+        if (uri.known_scheme() == orion::Uri::Scheme::orion)
         {
             std::string title;
             GtkWidget* widget = NULL;
             GIcon* icon = NULL;
-            if(orion::custom_uri_get_corresponding_widget(uri.uri(), &widget, &title, &icon))
+            if (orion::custom_uri_get_corresponding_widget(uri.uri(), &widget, &title, &icon))
             {
                 webkit_web_view_stop_loading(content->content_webview);
 
                 content->is_on_custom_widget = true;
+                loaded_custom_widget = true;
                 g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_READERABLE]);
                 content->current_back_forward_index = 1;
                 content->back_forward_list_len = content->current_back_forward_index;
@@ -4449,44 +4676,42 @@ orion_webview_tab_content_apply_dto(OrionWebviewTabContent* content, orion::TabD
                     .webkit_index = content->current_back_forward_index,
                     .uri = uri.uri()
                 });
-                flag=false;
+                flag = false;
 
                 orion_webview_tab_content_show_widget(content, widget);
                 orion_webview_tab_content_set_tab_title_internal(content, title.c_str());
-                if(icon)
+                if (icon)
                 {
                     defer([&icon]{ g_clear_object(&icon); });
                     orion_webview_tab_content_set_tab_favicon(content, icon);
                 }
             }
         }
-        if(flag)
+        if (flag)
         {
-            if(content->webview_current_back_forward_index==content->current_back_forward_index+1)
+            if (content->webview_current_back_forward_index == content->current_back_forward_index + 1)
             {
                 orion_webkit_webview_ignore_next_download(ORION_WEBKIT_WEBVIEW(content->content_webview));
                 webkit_web_view_go_back(content->content_webview);
             }
             orion::log_verbose("orion_webview_tab_content_apply_dto(): loading uri: %s", uri.uri().c_str());
-            //orion_webview_tab_content_show_webview(content);
             content->is_on_custom_widget = false;
             g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_READERABLE]);
+            gtk_widget_set_visible(GTK_WIDGET(content->content_webview), true);
             gtk_widget_queue_resize(GTK_WIDGET(content));
-            webkit_web_view_load_uri(WEBKIT_WEB_VIEW(content->content_webview), uri.uri().c_str());
+            if (!content->is_suspended)
+            {
+                webkit_web_view_load_uri(WEBKIT_WEB_VIEW(content->content_webview), uri.uri().c_str());
+            }
         }
     }
 
-    //TODO: implement properly
-    
-    // g_signal_handlers_unblock_by_func(content->content_webview, gpointer(on_webview_uri_changed), content);
-    // g_signal_handlers_unblock_by_func(content->content_webview, gpointer(on_webview_title_changed), content);
-    // g_signal_handlers_unblock_by_func(content->content_webview, gpointer(on_webview_favicon_changed), content);
-    // g_signal_handlers_unblock_by_func(content->content_webview, gpointer(on_webview_is_loading_changed), content);
-    // g_signal_handlers_unblock_by_func(content->content_webview, gpointer(on_webview_load_changed), content);
-    g_signal_handlers_unblock_matched(content->content_webview, G_SIGNAL_MATCH_DATA, 0, 0, NULL, NULL, content);
+    content->is_loading = webkit_web_view_is_loading(content->content_webview);
+    g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_LOADING]);
     g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_CAN_GO_BACK]);
     g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_CAN_GO_FORWARD]);
-    orion_webview_tab_content_save_state(content);
+    // Do not call save_state() prematurely for web pages here: show_widget() already saves custom
+    // widget state, and on_webview_load_changed(WEBKIT_LOAD_FINISHED) saves web page state once loaded.
     orion_webview_tab_content_on_uri_initialized_or_changed(content);
 #else
     (void)content;
@@ -4516,6 +4741,7 @@ orion_webview_tab_content_new_from_dto(
     orion::TabDto dto, std::vector<orion::TabBackForwardListEntryDto> back_forward_list)
 {
     OrionWebviewTabContent* content = ORION_WEBVIEW_TAB_CONTENT(g_object_new(ORION_WEBVIEW_TAB_CONTENT_TYPE, NULL));
+    content->is_suspended = dto.is_suspended;
     content->dto.emplace(dto);
     content->custom_uris_back_forward_list = std::move(back_forward_list);
     content->back_forward_list_len = dto.merged_back_forward_list_length;
@@ -4535,6 +4761,7 @@ on_webview_process_terminated(WebKitWebView* /*webview*/, WebKitWebProcessTermin
     OrionWebviewTabContent* content = ORION_WEBVIEW_TAB_CONTENT(user_data);
     if (!content) return;
     content->web_process_terminated = TRUE;
+    content->has_committed_load = FALSE;
 }
 
 static void
@@ -4629,6 +4856,19 @@ orion_webview_tab_content_web_view_obtained(OrionWebviewTabContent* self, bool r
         orion_webview_tab_content_web_view_constructed(self);
     }
 
+    if (self->pending_reload)
+    {
+        const bool bypass = self->pending_reload_bypass_cache;
+        self->pending_reload = FALSE;
+        self->pending_reload_bypass_cache = FALSE;
+        if (!webkit_web_view_is_loading(self->content_webview) || bypass)
+        {
+            orion_webview_tab_content_reload_internal(self, bypass);
+        }
+    }
+
+    self->is_loading = webkit_web_view_is_loading(self->content_webview);
+    g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_LOADING]);
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_CAN_GO_BACK]);
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_CAN_GO_FORWARD]);
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_URI]);

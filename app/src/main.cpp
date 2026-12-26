@@ -20,102 +20,25 @@
 #include <unistd.h>
 #include <vector>
 #include <xf86drm.h>
-#include <xf86drmMode.h>
+
+#include "util/adaptive_refresh.h"
+#include "util/adaptive_refresh_gtk.h"
 
 extern "C" {
 
-// On NVIDIA Linux DRM drivers, non-DRM-master clients get EPERM from DRM_IOCTL_WAIT_VBLANK,
-// causing WebKitGTK's DisplayVBlankMonitorDRM to fall back to a 60Hz timer even on 120Hz/240Hz
-// monitors. Pass through to real drmWaitVBlank on drivers that allow it (AMD/Intel/Asahi DCP
-// ProMotion 120Hz VRR), and pace cleanly to the active CRTC's real hardware refresh rate on EPERM.
+// Adaptive VRR-friendly vblank pacing for WebKitGTK's DisplayVBlankMonitorDRM:
+// - Full native hardware refresh rate (120Hz/240Hz) during active input/gestures/scrolling
+//   with zero overhead on drivers that allow drmWaitVBlank (AMD/Intel/Asahi DCP ProMotion VRR)
+//   and native CRTC pacing on NVIDIA non-DRM-master EPERM.
+// - Smoothly steps down idle/background cadence to save GPU/display power on VRR/ProMotion
+//   and battery, waking immediately (<1ms via futex) on the next input event.
 __attribute__((visibility("default")))
 int drmWaitVBlank(int fd, drmVBlankPtr vbl)
 {
     using DrmWaitVBlankFn = int (*)(int, drmVBlankPtr);
     static const DrmWaitVBlankFn real_fn =
         reinterpret_cast<DrmWaitVBlankFn>(dlsym(RTLD_NEXT, "drmWaitVBlank"));
-    const int ret = real_fn ? real_fn(fd, vbl) : -EPERM;
-    if (ret == 0) {
-        return 0;
-    }
-    if (ret != -EPERM && !(ret == -1 && errno == EPERM)) {
-        return ret;
-    }
-
-    static thread_local uint64_t next_ns = 0;
-    static thread_local uint64_t last_probe_ns = 0;
-    static thread_local double cached_hz = 0.0;
-
-    struct timespec now_ts{};
-    clock_gettime(CLOCK_MONOTONIC, &now_ts);
-    const uint64_t now_ns =
-        static_cast<uint64_t>(now_ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(now_ts.tv_nsec);
-
-    // Re-probe active CRTC refresh rate every 2s so live Hyprland mode switches (120Hz <-> 240Hz) apply automatically.
-    if (cached_hz <= 0.0 || now_ns - last_probe_ns > 2000000000ULL) {
-        double detected_hz = 0.0;
-        drmModeRes* res = drmModeGetResources(fd);
-        if (res) {
-            uint32_t req_crtc = 0;
-            if (vbl) {
-                const uint32_t t = static_cast<uint32_t>(vbl->request.type);
-                if (t & DRM_VBLANK_HIGH_CRTC_MASK) {
-                    req_crtc = (t & DRM_VBLANK_HIGH_CRTC_MASK) >> DRM_VBLANK_HIGH_CRTC_SHIFT;
-                } else if (t & DRM_VBLANK_SECONDARY) {
-                    req_crtc = 1;
-                }
-            }
-            auto extract_hz = [](drmModeCrtc* crtc) -> double {
-                if (!crtc || !crtc->mode_valid) {
-                    return 0.0;
-                }
-                if (crtc->mode.clock > 0 && crtc->mode.htotal > 0 && crtc->mode.vtotal > 0) {
-                    return (static_cast<double>(crtc->mode.clock) * 1000.0) /
-                        (static_cast<double>(crtc->mode.htotal) * static_cast<double>(crtc->mode.vtotal));
-                }
-                if (crtc->mode.vrefresh > 0) {
-                    return static_cast<double>(crtc->mode.vrefresh);
-                }
-                return 0.0;
-            };
-            if (static_cast<int>(req_crtc) < res->count_crtcs) {
-                drmModeCrtc* crtc = drmModeGetCrtc(fd, res->crtcs[req_crtc]);
-                detected_hz = extract_hz(crtc);
-                if (crtc) {
-                    drmModeFreeCrtc(crtc);
-                }
-            }
-            if (detected_hz <= 0.0) {
-                for (int i = 0; i < res->count_crtcs; ++i) {
-                    drmModeCrtc* crtc = drmModeGetCrtc(fd, res->crtcs[i]);
-                    detected_hz = extract_hz(crtc);
-                    if (crtc) {
-                        drmModeFreeCrtc(crtc);
-                    }
-                    if (detected_hz > 0.0) {
-                        break;
-                    }
-                }
-            }
-            drmModeFreeResources(res);
-        }
-        cached_hz = (detected_hz >= 30.0 && detected_hz <= 1000.0) ? detected_hz : 120.0;
-        last_probe_ns = now_ns;
-    }
-
-    const uint32_t seq = vbl ? vbl->request.sequence : 0;
-    if (seq > 0) {
-        const uint64_t period_ns = static_cast<uint64_t>(std::llround(1000000000.0 / cached_hz));
-        if (next_ns == 0 || now_ns > next_ns + period_ns * 2) {
-            next_ns = now_ns;
-        }
-        next_ns += period_ns * static_cast<uint64_t>(seq);
-        struct timespec target_ts{};
-        target_ts.tv_sec = static_cast<time_t>(next_ns / 1000000000ULL);
-        target_ts.tv_nsec = static_cast<long>(next_ns % 1000000000ULL);
-        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target_ts, nullptr);
-    }
-    return 0;
+    return dew::adaptive_refresh::drm_wait_vblank(fd, vbl, real_fn);
 }
 
 } // extern "C"
@@ -577,6 +500,7 @@ init(int argc, char** argv, char** envp, int* exit_status)
 
         orion_app_set_startup_args(ORION_APP(app), std::move(launch_args));
         orion_app_startup(ORION_APP(app));
+        dew::adaptive_refresh::attach_to_application(GTK_APPLICATION(app));
         // Emits "activate" signal
         g_application_activate(app);
 
@@ -624,6 +548,7 @@ init(int argc, char** argv, char** envp, int* exit_status)
         }
         g_main_loop_unref(main_loop);
 
+        dew::adaptive_refresh::detach_from_application(GTK_APPLICATION(app));
         orion_app_cleanup(ORION_APP(app));
     }
 
