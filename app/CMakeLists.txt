@@ -273,6 +273,7 @@ add_executable(${APPLICATION_COMMAND}
   src/cirruskit/cirrus_spring.cpp
   src/cirruskit/cirrus_kit.cpp
   src/cirruskit/cirrus_controls.cpp
+  src/util/gtk_egl_compat.cpp
   src/window/task_manager_dialog.cpp
 )
 
@@ -746,4 +747,21 @@ if(DEW_BUILD_TESTS)
         -fno-exceptions
     )
     add_test(NAME apple_silicon_tests COMMAND apple_silicon_tests)
+
+    add_executable(gtk_egl_compat_tests
+        tests/gtk_egl_compat_tests.cpp
+        src/util/gtk_egl_compat.cpp
+    )
+    target_include_directories(gtk_egl_compat_tests PRIVATE src)
+    set_property(TARGET gtk_egl_compat_tests PROPERTY CXX_STANDARD 20)
+    target_compile_options(gtk_egl_compat_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Werror
+        -Wno-unused-parameter
+        -fno-exceptions
+    )
+    target_link_libraries(gtk_egl_compat_tests PRIVATE ${CMAKE_DL_LIBS})
+    add_test(NAME gtk_egl_compat_tests COMMAND gtk_egl_compat_tests)
 endif()

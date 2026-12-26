@@ -27,6 +27,7 @@
 #include "util/adaptive_refresh.h"
 #include "util/adaptive_refresh_gtk.h"
 #include "util/apple_silicon.h"
+#include "util/gtk_egl_compat.h"
 
 extern "C" {
 
@@ -337,6 +338,10 @@ init(int argc, char** argv, char** envp, int* exit_status)
     migrate_legacy_dew_data_if_needed();
     configure_platform_gpu_and_media_defaults();
     configure_webkit_fontconfig_fallback();
+    if (cirrus::gtk_egl_compat::install_if_needed(gtk_get_major_version(), gtk_get_minor_version())) {
+        orion::log_info("Installed GTK %u.%u EGL_RENDERABLE_TYPE compatibility shim for WebKitGTK HW accel",
+            gtk_get_major_version(), gtk_get_minor_version());
+    }
 
     bool debug_mode = false;
     for (int i = 1; i < argc; ++i) {
