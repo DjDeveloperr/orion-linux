@@ -1,11 +1,20 @@
 using Gtk 4.0;
 
-//TODO: fix the styles to actually look good
-
 template $SearchPopover: Popover {
+  has-arrow: false;
   height-request: 800;
   width-request: 600;
   autohide: true;
+  styles ["cirrus-popover"]
 
-  $SearchRecommendations search_recommendations_box{}
+  Box glass_host {
+    orientation: vertical;
+    hexpand: true;
+    vexpand: true;
+
+    $SearchRecommendations search_recommendations_box {
+      hexpand: true;
+      vexpand: true;
+    }
+  }
 }

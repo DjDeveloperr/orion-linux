@@ -1,9 +1,11 @@
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 #include <gdk/gdk.h>
+#include <glib/gi18n.h>
 #include <common/src/log.h>
 #include <webkit/webkit.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "remember_password_dialog.h"
 #include "util/text_util.h"
 #include "window/main_window/main_window.h"
@@ -12,8 +14,15 @@
 
 struct _RememberPasswordDialog
 {
-	AdwDialog parent;
-    gboolean request_handled = FALSE;
+    AdwDialog parent;
+
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* main_card_host;
+    GtkBox* main_card_content;
+    GtkBox* footer_box;
+
+    gboolean request_handled;
     RememberPasswordDialogArgs args;
 };
 
@@ -28,16 +37,38 @@ enum {
 
 static guint signals[LAST_SIGNAL] = { 0 };
 
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 14, 16, 14, 16);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
+on_remember_password_dialog_map(GtkWidget*, gpointer user_data)
+{
+    RememberPasswordDialog* self = REMEMBER_PASSWORD_DIALOG(user_data);
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+}
+
 AdwDialog*
 remember_password_dialog_new(const RememberPasswordDialogArgs& args)
 {
     RememberPasswordDialog* dialog = REMEMBER_PASSWORD_DIALOG(g_object_new(REMEMBER_PASSWORD_DIALOG_TYPE, NULL));
     dialog->args = args;
-	return ADW_DIALOG(dialog);
+    return ADW_DIALOG(dialog);
 }
 
 static void
-on_remember_password_dialog_close(AdwDialog* dialog, gpointer user_data)
+on_remember_password_dialog_close(AdwDialog* dialog, gpointer)
 {
     RememberPasswordDialog* self = REMEMBER_PASSWORD_DIALOG(dialog);
 
@@ -48,7 +79,7 @@ on_remember_password_dialog_close(AdwDialog* dialog, gpointer user_data)
 }
 
 static void
-on_save_password_button_clicked(GtkButton* button, gpointer user_data)
+on_save_password_button_clicked(CirrusButton*, gpointer user_data)
 {
     orion::log_debug("on_save_password_button_clicked");
     RememberPasswordDialog* self = REMEMBER_PASSWORD_DIALOG(user_data);
@@ -76,7 +107,7 @@ on_save_password_button_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_never_allow_button_clicked(GtkButton* button, gpointer user_data)
+on_never_allow_button_clicked(CirrusButton*, gpointer user_data)
 {
     orion::log_debug("on_never_allow_button_clicked");
     RememberPasswordDialog* self = REMEMBER_PASSWORD_DIALOG(user_data);
@@ -105,7 +136,7 @@ on_never_allow_button_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_not_now_button_clicked(GtkButton* button, gpointer user_data)
+on_not_now_button_clicked(CirrusButton*, gpointer user_data)
 {
     orion::log_debug("on_not_now_button_clicked");
     RememberPasswordDialog* self = REMEMBER_PASSWORD_DIALOG(user_data);
@@ -127,19 +158,55 @@ static void
 remember_password_dialog_init(RememberPasswordDialog* self)
 {
     std::construct_at(&self->args);
+    self->request_handled = FALSE;
 
-	gtk_widget_init_template(GTK_WIDGET(self));
+    gtk_widget_init_template(GTK_WIDGET(self));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(self), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(self), TRUE);
+
+    wrap_in_section_card(self->main_card_host, GTK_WIDGET(self->main_card_content));
+
+    // Action footer: Never for This Website (destructive left), spacer, Not Now + Save Password (right)
+    GtkWidget* never_btn = cirrus_button_new(_("Never for This Website"), CK_BUTTON_DESTRUCTIVE);
+    g_signal_connect(never_btn, "clicked", G_CALLBACK(on_never_allow_button_clicked), self);
+    gtk_box_append(self->footer_box, never_btn);
+
+    GtkWidget* spacer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(spacer, TRUE);
+    gtk_box_append(self->footer_box, spacer);
+
+    GtkWidget* not_now_btn = cirrus_button_new(_("Not Now"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(not_now_btn, 88, -1);
+    g_signal_connect(not_now_btn, "clicked", G_CALLBACK(on_not_now_button_clicked), self);
+    gtk_box_append(self->footer_box, not_now_btn);
+
+    GtkWidget* save_btn = cirrus_button_new(_("Save Password"), CK_BUTTON_PRIMARY);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save_password_button_clicked), self);
+    gtk_box_append(self->footer_box, save_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(self->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), nullptr);
+    self->chrome_card = cirrus_sheet_chrome_new(_("Remember Password"), body, 460, ADW_DIALOG(self));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), self->chrome_card);
+
+    g_signal_connect(self, "map", G_CALLBACK(on_remember_password_dialog_map), self);
     g_signal_connect(self, "closed", G_CALLBACK(on_remember_password_dialog_close), NULL);
 }
 
-static void 
+static void
 remember_password_dialog_class_init(RememberPasswordDialogClass* klass)
 {
+    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
     G_OBJECT_CLASS(klass)->finalize = remember_password_finalize;
-	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(klass), GRESOURCE_PREFIX "/src/window/remember_password_dialog.ui");
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_save_password_button_clicked);
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_never_allow_button_clicked);
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_not_now_button_clicked);
+    gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/remember_password_dialog.ui");
+
+    gtk_widget_class_bind_template_child(widget_class, RememberPasswordDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, RememberPasswordDialog, main_card_host);
+    gtk_widget_class_bind_template_child(widget_class, RememberPasswordDialog, main_card_content);
+    gtk_widget_class_bind_template_child(widget_class, RememberPasswordDialog, footer_box);
 
     signals[SIGNAL_SAVE_PASSWORD] = g_signal_new(
         "save-password",

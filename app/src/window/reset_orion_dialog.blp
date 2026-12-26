@@ -2,297 +2,259 @@ using Gtk 4.0;
 using Adw 1;
 
 template $ResetOrionDialog: Adw.Dialog {
-  // Preferred size: AdwDialog shrinks it to fit a smaller window (a size request would be clipped)
-  content-width: 500;
-  content-height: 700;
+  content-width: 520;
   title: _("Reset Cirrus");
   name: "reset-orion-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    [top]
-    Adw.HeaderBar {}
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
-    Grid {
-      margin-end: 20;
-      Box {
-        layout {
-          row: 0;
-          column: 0;
-        }
-        valign: start;
+    // Header summary with app logo
+    Box {
+      orientation: horizontal;
+      spacing: 14;
+      hexpand: true;
+      valign: center;
 
-        Image {
-          name: "orion-logo";
-          icon-name: "orion-logo";
-          pixel-size: 64;
-          margin-start: 40;
-        }
+      Image {
+        name: "orion-logo";
+        icon-name: "orion-logo";
+        pixel-size: 48;
+        valign: center;
       }
 
       Box {
-        layout {
-          row: 0;
-          column: 1;
+        orientation: vertical;
+        spacing: 4;
+        hexpand: true;
+        valign: center;
+
+        Label {
+          label: _("Are you sure you want to reset Cirrus?");
+          halign: start;
+          xalign: 0;
+          wrap: true;
+          styles ["cirrus-row-title", "bold-text"]
         }
 
-        orientation: vertical;
-        valign: center;
-        halign: start;
-        margin-start: 30;
-        margin-top: 8;
+        Label {
+          label: _("Select the items you want to reset, then click Reset Cirrus. You cannot undo this operation.");
+          halign: start;
+          xalign: 0;
+          wrap: true;
+          styles ["cirrus-row-subtitle"]
+        }
+      }
+    }
 
+    // Scrollable reset option cards
+    ScrolledWindow {
+      hscrollbar-policy: never;
+      propagate-natural-height: true;
+      max-content-height: 440;
+      hexpand: true;
+
+      Box {
+        orientation: vertical;
+        spacing: 14;
+        hexpand: true;
+
+        // 1. Browsing Data section
         Box {
           orientation: vertical;
-          homogeneous: true;
-          halign: start;
-        
-          Label {
-            styles [
-                "bold-text"
-              ]
-            label: _("Are you sure you want to reset Cirrus?");
-              }
-        }
-      
-        Box {
-          margin-top: 20;
-          Label {
-            label: _("Select the items you want to reset, then click Reset.");
-          }
-        }
-        Box {
-          Label {
-            label: _("You cannot undo this operation.");
-          }
-        }
-      
-        Box {
-          margin-top: 20;
-          Label {
-            styles [
-                "bold-text"
-              ]
-            label: _("Browsing data");
-          }
-        }
-
-        Grid {
-                hexpand:false;
-                row-spacing:0;
-                CheckButton openClearHistoryButton {
-                  margin-top: 20;
-                  layout {
-                    row:0;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Clear history");
-                  toggled => $on_clear_history_check_button_toggled();
-                  map => $on_clear_history_check_button_map();
-                  
-                }
-                CheckButton openRemoveAllBookmarksButton {
-                  layout {
-                    row:1;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove all bookmarks");
-                  toggled => $on_remove_bookmarks_check_button_toggled();
-                  map => $on_remove_bookmarks_check_button_map();
-                }
-                CheckButton openRemoveTheReadingListButton {
-                  layout {
-                    row:2;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove the reading list");
-                  toggled => $on_remove_reading_list_check_button_toggled();
-                  map => $on_remove_reading_list_check_button_map();
-                }
-                CheckButton openRemoveAllSnapshostsButton {
-                  layout {
-                    row:3;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove all snapshots");
-                  toggled => $on_remove_snapshots_check_button_toggled();
-                  map => $on_remove_snapshots_check_button_map();
-                }
-                CheckButton openRemoveAllDownloadsButton {
-                  layout {
-                    row:4;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove all downloads");
-                  toggled => $on_remove_downloads_check_button_toggled();
-                  map => $on_remove_downloads_check_button_map();
-                }
-                CheckButton openRemoveICloudAppDataButton {
-                  layout {
-                    row:5;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove server sync app data");
-                  active: false;
-                  sensitive: false;
-                  toggled => $on_remove_icloud_app_data_check_button_toggled();
-                  map => $on_remove_icloud_app_data_check_button_map();
-                }
-            }
-          Grid {
-                hexpand:false;
-                row-spacing:0;
-                Box settingOlderThan{
-                  layout {
-                    row:0;
-                    column:0;
-                  }
-                  halign: start;
-                  Label {
-                    margin-start: 0;
-                    margin-top: 20;
-                    label:_("Older than:");
-                  }
-                }
-                Box {
-                  margin-top: 20;
-                  layout {
-                    row:0;
-                    column:1;
-                  }
-                  margin-start:20;
-                  halign:start;
-                  DropDown olderThanDropDown {
-                    hexpand:true;
-                    model: StringList {
-                      strings [
-                        _("All Time"),
-                        _("One Hour"),
-                        _("One Day"),
-                        _("One Week"),
-                        _("One Month"),
-                      ]
-                    };
-                    notify::selected => $on_older_than_drop_down_notify_selected();
-                    map => $on_older_than_drop_down_map();
-                  }
-                }
-              }
-            Box {
-              margin-top: 20;
-              Label {
-                styles [
-                "bold-text"
-                ]
-                label: _("Resources");
-              }
-            }
-
-            Grid {
-                hexpand:false;
-                row-spacing:0;
-                CheckButton openResetAllSettingsButton {
-                  margin-top: 20;
-                  layout {
-                    row:0;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Reset all settings (Relaunch To Take Effect)");
-                  toggled => $on_reset_all_settings_check_button_toggled();
-                  map => $on_reset_all_settings_check_button_map();
-                }
-                CheckButton openRemoveAllCookiesButton {
-                  layout {
-                    row:1;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove all cookies");
-                  toggled => $on_remove_all_cookies_check_button_toggled();
-                  map => $on_remove_all_cookies_check_button_map();
-                }
-                CheckButton openEmptyTheBrowserCacheButton {
-                  layout {
-                    row:2;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Empty the browser cache");
-                  toggled => $on_empty_browser_cache_check_button_toggled();
-                  map => $on_empty_browser_cache_check_button_map();
-                }
-                CheckButton openEmptyLocalStorageAndDatabasesButton {
-                  layout {
-                    row:3;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Empty local storage and databases");
-                  toggled => $on_empty_local_storage_and_databases_check_button_toggled();
-                  map => $on_empty_local_storage_and_databases_check_button_map();
-                }
-                CheckButton openRemoveSavedPasswordsButton {
-                  layout {
-                    row:4;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove saved passwords");
-                  toggled => $on_remove_saved_passwords_check_button_toggled();
-                  map => $on_remove_saved_passwords_check_button_map();
-                }
-                CheckButton openRemoveAllExtensions {
-                  layout {
-                    row:5;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Remove all extensions");
-                  toggled => $on_remove_all_extensions_check_button_toggled();
-                  map => $on_remove_all_extensions_check_button_map();
-                }
-                CheckButton openCloseAllWindows {
-                  layout {
-                    row:6;
-                    column:0;
-                  }
-                  halign:start;
-                  label:_("Close all windows");
-                  toggled => $on_close_all_windows_check_button_toggled();
-                  map => $on_close_all_windows_check_button_map();
-                }
-        }
-
-        Box {
-          margin-top: 20;
-          margin-bottom: 20;
+          spacing: 6;
           hexpand: true;
-          halign: end;
 
-          Button cancel_button {
-            label: _("Cancel");
-            styles ["suggested-action"]
-            clicked => $on_cancel_clicked();
+          Label {
+            label: _("Browsing Data");
+            halign: start;
+            margin-start: 6;
+            styles ["cirrus-section-title", "cirrus-section-header"]
           }
 
-          Button reset_button {
-            label: _("Reset");
-            clicked => $on_reset_clicked();
-            margin-start: 8;
+          Box browsing_card_host {
+            orientation: vertical;
+            hexpand: true;
+
+            Box browsing_card_content {
+              orientation: vertical;
+              spacing: 6;
+              hexpand: true;
+
+              CheckButton openClearHistoryButton {
+                halign: start;
+                label: _("Clear history");
+                toggled => $on_clear_history_check_button_toggled();
+                map => $on_clear_history_check_button_map();
+              }
+
+              CheckButton openRemoveAllBookmarksButton {
+                halign: start;
+                label: _("Remove all bookmarks");
+                toggled => $on_remove_bookmarks_check_button_toggled();
+                map => $on_remove_bookmarks_check_button_map();
+              }
+
+              CheckButton openRemoveTheReadingListButton {
+                halign: start;
+                label: _("Remove the reading list");
+                toggled => $on_remove_reading_list_check_button_toggled();
+                map => $on_remove_reading_list_check_button_map();
+              }
+
+              CheckButton openRemoveAllSnapshostsButton {
+                halign: start;
+                label: _("Remove all snapshots");
+                toggled => $on_remove_snapshots_check_button_toggled();
+                map => $on_remove_snapshots_check_button_map();
+              }
+
+              CheckButton openRemoveAllDownloadsButton {
+                halign: start;
+                label: _("Remove all downloads");
+                toggled => $on_remove_downloads_check_button_toggled();
+                map => $on_remove_downloads_check_button_map();
+              }
+
+              CheckButton openRemoveICloudAppDataButton {
+                halign: start;
+                label: _("Remove server sync app data");
+                active: false;
+                sensitive: false;
+                toggled => $on_remove_icloud_app_data_check_button_toggled();
+                map => $on_remove_icloud_app_data_check_button_map();
+              }
+
+              Separator {
+                margin-top: 4;
+                margin-bottom: 4;
+                styles ["cirrus-row-divider"]
+              }
+
+              Box settingOlderThan {
+                orientation: horizontal;
+                spacing: 12;
+                hexpand: true;
+                valign: center;
+
+                Label {
+                  label: _("Older than:");
+                  halign: start;
+                  xalign: 0;
+                  hexpand: true;
+                  styles ["cirrus-row-subtitle"]
+                }
+
+                DropDown olderThanDropDown {
+                  halign: end;
+                  model: StringList {
+                    strings [
+                      _("All Time"),
+                      _("One Hour"),
+                      _("One Day"),
+                      _("One Week"),
+                      _("One Month"),
+                    ]
+                  };
+                  notify::selected => $on_older_than_drop_down_notify_selected();
+                  map => $on_older_than_drop_down_map();
+                }
+              }
+            }
+          }
+        }
+
+        // 2. Resources section
+        Box {
+          orientation: vertical;
+          spacing: 6;
+          hexpand: true;
+
+          Label {
+            label: _("Resources");
+            halign: start;
+            margin-start: 6;
+            styles ["cirrus-section-title", "cirrus-section-header"]
+          }
+
+          Box resources_card_host {
+            orientation: vertical;
+            hexpand: true;
+
+            Box resources_card_content {
+              orientation: vertical;
+              spacing: 6;
+              hexpand: true;
+
+              CheckButton openResetAllSettingsButton {
+                halign: start;
+                label: _("Reset all settings (Relaunch To Take Effect)");
+                toggled => $on_reset_all_settings_check_button_toggled();
+                map => $on_reset_all_settings_check_button_map();
+              }
+
+              CheckButton openRemoveAllCookiesButton {
+                halign: start;
+                label: _("Remove all cookies");
+                toggled => $on_remove_all_cookies_check_button_toggled();
+                map => $on_remove_all_cookies_check_button_map();
+              }
+
+              CheckButton openEmptyTheBrowserCacheButton {
+                halign: start;
+                label: _("Empty the browser cache");
+                toggled => $on_empty_browser_cache_check_button_toggled();
+                map => $on_empty_browser_cache_check_button_map();
+              }
+
+              CheckButton openEmptyLocalStorageAndDatabasesButton {
+                halign: start;
+                label: _("Empty local storage and databases");
+                toggled => $on_empty_local_storage_and_databases_check_button_toggled();
+                map => $on_empty_local_storage_and_databases_check_button_map();
+              }
+
+              CheckButton openRemoveSavedPasswordsButton {
+                halign: start;
+                label: _("Remove saved passwords");
+                toggled => $on_remove_saved_passwords_check_button_toggled();
+                map => $on_remove_saved_passwords_check_button_map();
+              }
+
+              CheckButton openRemoveAllExtensions {
+                halign: start;
+                label: _("Remove all extensions");
+                toggled => $on_remove_all_extensions_check_button_toggled();
+                map => $on_remove_all_extensions_check_button_map();
+              }
+
+              CheckButton openCloseAllWindows {
+                halign: start;
+                label: _("Close all windows");
+                toggled => $on_close_all_windows_check_button_toggled();
+                map => $on_close_all_windows_check_button_map();
+              }
+            }
           }
         }
       }
     }
-  }
-}
 
-SizeGroup {
-  mode: horizontal;
-  widgets [cancel_button, reset_button]
+    // 3. Action footer (populated with CirrusButtons in C++)
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
+    }
+  }
 }

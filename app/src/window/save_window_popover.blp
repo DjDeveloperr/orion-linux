@@ -1,108 +1,128 @@
 using Gtk 4.0;
 using Adw 1;
 
-//TODO: fix the styles to actually look good
-
 template $SaveWindowPopover: Popover {
-  //TODO: replace button8 with a composite widget including a custom size allocator to make the emoji chooser work correctly
-  default-widget:saveButton;
+  has-arrow: false;
   name: "save-window-popover";
+  styles ["cirrus-popover"]
 
-  Box {
-    spacing:10;
-    width-request: 350;
-    orientation:vertical;
-    halign:start;
+  Box glass_host {
+    orientation: vertical;
 
-    Entry name_entry {}
-    Box {//TODO: fix the resizing issues here
-      orientation:horizontal;
-      spacing:3;
-      margin-start:3;
-      margin-end:3;
-      Adw.ToggleGroup icon_toggle_group{
-        hexpand:true;
-        homogeneous:true;
-        Adw.Toggle {
-          icon-name:"window-flat-symbolic";
-        }
-        Adw.Toggle {
-          icon-name:"hand-openyay-symbolic";
-        }
-        Adw.Toggle {
-          icon-name:"bell-outline-symbolic";
-        }
-        Adw.Toggle {
-          icon-name:"search-folder-symbolic"; //TODO: folder-visiting-symbolic is the best we're getting but it looks out of place
-        }
-        Adw.Toggle {
-          icon-name:"flag-outline-thick-symbolic";
-        }
-        Adw.Toggle {
-          icon-name:"heart-outline-thick-symbolic";
-        }
-        Adw.Toggle {
-          icon-name:"diamond-outline-thick-symbolic"; //TODO: is this a good enough replacement?
-        }
-        Adw.Toggle {
-          icon-name:"star-outline-thick-symbolic";
-        }
-        Adw.Toggle emoji_toggle {
-          label:"🚀";
-        }
+    Box content_box {
+      orientation: vertical;
+      spacing: 12;
+      width-request: 360;
+      margin-top: 14;
+      margin-bottom: 14;
+      margin-start: 16;
+      margin-end: 16;
+
+      Label {
+        label: _("Save Window");
+        halign: start;
+        styles ["cirrus-sheet-title"]
       }
-    }
 
-    Grid {
-      hexpand:true;
+      Entry name_entry {
+        hexpand: true;
+        halign: fill;
+        placeholder-text: _("Window Name");
+      }
+
       Box {
-        layout {
-          row:0;
-          column:0;
-        }
-        hexpand:true;
-        orientation:horizontal;
-        Label {
-          hexpand:true;
-          halign:start;
-          label: _("Keyboard shortcut:");
+        orientation: horizontal;
+        spacing: 4;
+
+        Adw.ToggleGroup icon_toggle_group {
+          hexpand: true;
+          homogeneous: true;
+
+          Adw.Toggle {
+            icon-name: "window-flat-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "hand-openyay-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "bell-outline-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "search-folder-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "flag-outline-thick-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "heart-outline-thick-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "diamond-outline-thick-symbolic";
+          }
+          Adw.Toggle {
+            icon-name: "star-outline-thick-symbolic";
+          }
+          Adw.Toggle emoji_toggle {
+            label: "🚀";
+          }
         }
       }
-      $OrionAcceleratorEntry shortcut_entry {
-        layout {
-          row:1;
-          column:0;
+
+      Grid {
+        hexpand: true;
+        row-spacing: 6;
+        column-spacing: 8;
+
+        Box {
+          layout {
+            row: 0;
+            column: 0;
+          }
+          hexpand: true;
+          orientation: horizontal;
+
+          Label {
+            hexpand: true;
+            halign: start;
+            label: _("Keyboard shortcut:");
+            styles ["cirrus-row-subtitle"]
+          }
         }
-        valign:start;
-      }
-      MenuButton emoji_chooser_button {
-        layout {
-          row:0;
-          column:1;
+
+        $OrionAcceleratorEntry shortcut_entry {
+          layout {
+            row: 1;
+            column: 0;
+          }
+          valign: start;
         }
-        icon-name:"reaction-add-symbolic";
-        halign:end;
-        valign:start;
-        hexpand:true;
-        vexpand:false;
-        sensitive: bind $get_emoji_chooser_button_sensitivity(icon_toggle_group.active) as <bool>;
-        popover: EmojiChooser menu_button_emoji_chooser{
-          emoji-picked => $on_emoji_picked(emoji_toggle);
-        };
+
+        MenuButton emoji_chooser_button {
+          layout {
+            row: 0;
+            column: 1;
+          }
+          icon-name: "reaction-add-symbolic";
+          halign: end;
+          valign: start;
+          hexpand: true;
+          vexpand: false;
+          sensitive: bind $get_emoji_chooser_button_sensitivity(icon_toggle_group.active) as <bool>;
+          popover: EmojiChooser menu_button_emoji_chooser {
+            emoji-picked => $on_emoji_picked(emoji_toggle);
+          };
+        }
       }
-    }
-    Box {
-      orientation:horizontal;
-      halign:end;
-      spacing:5;
-      Button cancelButton {
-        label:_("Cancel");
-        clicked => $on_cancel_clicked();
+
+      Separator {
+        orientation: horizontal;
+        styles ["cirrus-row-divider"]
       }
-      Button saveButton {
-        label:_("Save");
-        styles ["suggested-action"]
-        clicked => $on_save_clicked();
+
+      Box actions_box {
+        orientation: horizontal;
+        halign: end;
+        spacing: 8;
       }
     }
   }

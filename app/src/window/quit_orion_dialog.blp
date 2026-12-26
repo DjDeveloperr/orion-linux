@@ -2,61 +2,72 @@ using Gtk 4.0;
 using Adw 1;
 
 template $QuitOrionDialog: Adw.Dialog {
+  content-width: 420;
   title: _("Quit Cirrus");
   name: "quit-orion-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Box {
+  Box sheet_body {
     orientation: vertical;
+    spacing: 14;
     halign: fill;
-    margin-top: 16;
-    margin-start: 16;
-    margin-end: 16;
-    margin-bottom: 16;
     hexpand: true;
-    vexpand: true;
-    spacing: 10;
-
-    Image {
-      name: "orion-logo";
-      icon-name: "orion-logo";
-      pixel-size: 60;
-    }
-
-    Label {
-      label: _("Are you sure you want to quit Cirrus?");
-      styles ["bold-text"]
-    }
-
-    Label body_label {
-      label: _("<dynamic>");
-      max-width-chars: 40;
-      wrap: true;
-    }
-
-    CheckButton show_warning_check_button {
-      label: _("Show warning before quitting");
-      active: true;
-    }
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
     Box {
-      halign: center;
+      orientation: vertical;
       spacing: 8;
+      halign: center;
+      hexpand: true;
 
-      Button cancel_button {
-        label: _("Cancel");
-        clicked => $on_cancel_clicked();
+      Image {
+        name: "orion-logo";
+        icon-name: "orion-logo";
+        pixel-size: 56;
+        halign: center;
       }
 
-      Button quit_button {
-        label: _("Quit");
-        styles ["suggested-action"]
-        clicked => $on_quit_clicked();
+      Label {
+        label: _("Are you sure you want to quit Cirrus?");
+        justify: center;
+        wrap: true;
+        styles ["cirrus-row-title", "bold-text"]
+      }
+
+      Label body_label {
+        label: "";
+        max-width-chars: 44;
+        wrap: true;
+        justify: center;
+        styles ["cirrus-row-subtitle"]
       }
     }
-  }
-}
 
-SizeGroup {
-  mode: horizontal;
-  widgets [cancel_button, quit_button]
+    Box options_card_host {
+      orientation: vertical;
+      hexpand: true;
+
+      Box options_card_content {
+        orientation: vertical;
+        hexpand: true;
+
+        CheckButton show_warning_check_button {
+          label: _("Show warning before quitting");
+          active: true;
+          halign: start;
+        }
+      }
+    }
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
+    }
+  }
 }

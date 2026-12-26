@@ -2,57 +2,56 @@ using Gtk 4.0;
 using Adw 1;
 
 template $MoveDownloadsToTrashDialog: Adw.Dialog {
-  width-request: 300;
-  height-request: 180;
+  content-width: 400;
+  title: _("Move Downloads to Trash");
+  name: "move-downloads-to-trash-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Box {
+  Box sheet_body {
     orientation: vertical;
+    spacing: 16;
+    halign: fill;
+    hexpand: true;
+    margin-top: 18;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
     Box {
       orientation: vertical;
+      spacing: 10;
+      halign: center;
+      hexpand: true;
 
       Image {
         icon-name: "orion-logo";
         pixel-size: 56;
         halign: center;
-        hexpand: true;
-        margin-top: 16;
       }
 
       Label {
         label: _("Are you sure you want to move your downloads to the Trash?");
-        styles ["bold-text"]
-        margin-top: 20;
-        max-width-chars: 10;
+        styles ["cirrus-row-title", "bold-text"]
+        max-width-chars: 36;
+        wrap: true;
+        justify: center;
+      }
+
+      Label {
+        label: _("Downloaded files will be moved to the system Trash.");
+        styles ["cirrus-row-subtitle"]
+        max-width-chars: 40;
         wrap: true;
         justify: center;
       }
     }
 
-    Box {
-      vexpand: false;
-      valign: end;
-      margin-top: 16;
-      margin-bottom: 16;
-      margin-start: 16;
-      margin-end: 16;
-
-      Button cancel_button {
-        label: _("Cancel");
-        clicked => $on_cancel_button_clicked();
-      }
-
-      Button move_to_trash_button {
-        label: _("Move to Trash");
-        styles ["destructive-action"]
-        margin-start: 8;
-        clicked => $on_confirm_button_clicked();
-      }
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
     }
   }
-}
-
-SizeGroup {
-  mode: horizontal;
-  widgets [cancel_button, move_to_trash_button]
 }

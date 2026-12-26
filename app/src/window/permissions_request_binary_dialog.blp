@@ -2,79 +2,64 @@ using Gtk 4.0;
 using Adw 1;
 
 template $PermissionsRequestBinaryDialog: Adw.Dialog {
-  content-width: 320;
-  content-height: 250;
-  title: _("Permissions Request Binary");
-  //TODO nastav jmeno
+  content-width: 400;
+  title: _("Website Permission");
+  name: "permissions-request-binary-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    //[top]
-   // Adw.HeaderBar {}
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-bottom: 18;
+    margin-start: 18;
+    margin-end: 18;
 
-    Box {
+    Box info_card_host {
       orientation: vertical;
-      Box {
-        margin-top: 20;
-        halign: center;
+      hexpand: true;
+
+      Box info_card_content {
+        orientation: vertical;
+        spacing: 10;
+        halign: fill;
+        hexpand: true;
+
         Image {
           name: "orion-logo";
           icon-name: "orion-logo";
-          pixel-size: 49;
-          margin-start: 40;
-          margin-end: 40;
+          pixel-size: 48;
+          halign: center;
         }
-      }
 
-      Box {
-        orientation: vertical;
-        margin-top: 20;
-        margin-bottom: 20;
-        margin-end: 20;
-        margin-start: 20;
-        spacing: 10;
-
-        Label perm_label{
+        Label perm_label {
           wrap: true;
-          max-width-chars: 60;
-          width-chars:15;
+          max-width-chars: 46;
           justify: center;
-          styles [
-            "bold-text"
-          ]
+          halign: center;
+          styles ["cirrus-row-title"]
           label: _("The website “https://kagi.com/” would like to use your current location.");
         }
 
-        Label change_label{
+        Label change_label {
           wrap: true;
-          max-width-chars: 60;
-          width-chars:15;
+          max-width-chars: 46;
           justify: center;
-          label: _("You can change this setting in Orion Websites preferences.");
-        }
-
-        Box {
-          orientation: horizontal;
-          spacing: 10;
-
-          Button dont_allow_button {
-            label: _("Don't Allow");
-            styles ["suggested-action"]
-            hexpand: true;
-            halign: fill;
-            clicked => $on_dont_allow_button_clicked();
-          }
-          Button allow_once_button {
-            label: _("Allow");
-            hexpand: true;
-            halign: fill;
-            clicked => $on_allow_once_button_clicked();
-          }
+          halign: center;
+          styles ["cirrus-row-subtitle"]
+          label: _("You can change this setting in Cirrus Websites preferences.");
         }
       }
     }
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 2;
+    }
   }
-}
-SizeGroup {
-  mode: horizontal;
-  widgets [allow_once_button, dont_allow_button]
 }

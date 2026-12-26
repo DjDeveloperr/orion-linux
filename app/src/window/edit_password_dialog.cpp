@@ -1,6 +1,10 @@
+#include <cstring>
+#include <ctime>
 #include <gdk/gdk.h>
+#include <glib/gi18n.h>
 
 #include "../app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "edit_password_dialog.h"
 #include "delete_verification_code_dialog.h"
 #include "invalid_setup_key_dialog.h"
@@ -8,7 +12,17 @@
 
 struct _EditPasswordDialog
 {
-	AdwDialog parent;
+    AdwDialog parent;
+
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* credentials_card_host;
+    GtkBox* credentials_card_content;
+    GtkBox* totp_card_host;
+    GtkBox* totp_card_content;
+    GtkBox* verification_key_entry_row;
+    GtkBox* setup_button_host;
+    GtkBox* footer_box;
 
     orion::PasswordItemId id;
     GString* url;
@@ -27,25 +41,46 @@ struct _EditPasswordDialog
     GtkLabel* setup_info_label;
     GtkBox* verification_code_box1;
     GtkBox* verification_code_box2;
-    AdwToolbarView* toolbar_view;
     GtkBox* delete_box;
 
     GtkBox* verification_key_box_header;
     GtkBox* verification_key_box_content;
-    GtkButton* delete_verification_code_button;
-    GtkButton* verification_code_setup_button;
+    CirrusButton* delete_verification_code_button;
+    CirrusButton* verification_code_setup_button;
     GtkLabel* validity_label;
-    GtkButton* save_password_button;
+    CirrusButton* save_password_button;
 
     guint timer_id;
 };
 
 G_DEFINE_TYPE(EditPasswordDialog, edit_password_dialog, ADW_TYPE_DIALOG)
 
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 14, 16, 14, 16);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
+on_edit_password_dialog_map(GtkWidget*, gpointer user_data)
+{
+    EditPasswordDialog* self = APP_EDIT_PASSWORD_DIALOG(user_data);
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+}
+
 AdwDialog*
 edit_password_dialog_new()
 {
-	return ADW_DIALOG(g_object_new(EDIT_PASSWORD_DIALOG_TYPE, NULL));
+    return ADW_DIALOG(g_object_new(EDIT_PASSWORD_DIALOG_TYPE, NULL));
 }
 
 static void
@@ -98,7 +133,7 @@ static void
 refresh_visibility(EditPasswordDialog* self)
 {
     bool is_key_setup = (self->verification_key->len > 0);
-    gtk_widget_set_margin_top(GTK_WIDGET(self->verification_key_box_header), is_key_setup ? 8 : 0);
+    set_visible(GTK_WIDGET(self->verification_key_entry_row), !is_key_setup);
     set_visible(GTK_WIDGET(self->verification_key_entry), !is_key_setup);
     set_visible(GTK_WIDGET(self->verification_key_box_content), is_key_setup);
     set_visible(GTK_WIDGET(self->verification_key_label), is_key_setup);
@@ -111,7 +146,10 @@ refresh_visibility(EditPasswordDialog* self)
     set_visible(GTK_WIDGET(self->verification_code_box1), is_key_setup);
     set_visible(GTK_WIDGET(self->verification_code_box2), is_key_setup);
     set_visible(GTK_WIDGET(self->delete_box), is_key_setup);
-    gtk_widget_queue_resize(GTK_WIDGET(self->toolbar_view));
+    gtk_widget_queue_resize(GTK_WIDGET(self->sheet_body));
+    if (self->chrome_card) {
+        gtk_widget_queue_resize(self->chrome_card);
+    }
     gtk_widget_queue_resize(GTK_WIDGET(self));
 }
 
@@ -148,13 +186,13 @@ void edit_password_dialog_set_verification_code(EditPasswordDialog* dialog, cons
 }
 
 static void
-on_cancel_clicked(GtkButton* button, gpointer user_data)
+on_cancel_clicked(CirrusButton*, gpointer user_data)
 {
     adw_dialog_close(ADW_DIALOG(user_data));
 }
 
 static void
-on_save_password_clicked(GtkButton* button, gpointer user_data)
+on_save_password_clicked(CirrusButton*, gpointer user_data)
 {
     EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(user_data);
 
@@ -186,7 +224,7 @@ on_save_password_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_delete_verification_code_clicked(GtkButton* button, gpointer user_data)
+on_delete_verification_code_clicked(CirrusButton*, gpointer user_data)
 {
     EditPasswordDialog* self = APP_EDIT_PASSWORD_DIALOG(user_data);
     AdwDialog* dialog = delete_verification_code_dialog_new();
@@ -225,7 +263,7 @@ on_delete_verification_code_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_setup_clicked(GtkButton* button, gpointer user_data)
+on_setup_clicked(CirrusButton*, gpointer user_data)
 {
     EditPasswordDialog* dialog = APP_EDIT_PASSWORD_DIALOG(user_data);
     const char* key = gtk_editable_get_text(GTK_EDITABLE(dialog->verification_key_entry));
@@ -247,7 +285,7 @@ on_setup_clicked(GtkButton* button, gpointer user_data)
         .id = APP_EDIT_PASSWORD_DIALOG(user_data)->id,
         .verification_key = key,
         .update_verification_key = true,
-    }, [dialog_weak,key_str](orion::Error err){
+    }, [dialog_weak, key_str](orion::Error err){
         VERIFY_LOG(err);
 
         auto dialog_strong = dialog_weak.lock();
@@ -264,7 +302,7 @@ on_setup_clicked(GtkButton* button, gpointer user_data)
 
 // enables Save Password button only if at least one field was changed and all fields are non-empty
 static void
-on_entry_changed(GtkEditable* editable, gpointer user_data)
+on_entry_changed(GtkEditable*, gpointer user_data)
 {
     EditPasswordDialog* self = APP_EDIT_PASSWORD_DIALOG(user_data);
 
@@ -308,7 +346,7 @@ on_timer(gpointer user_data)
 }
 
 static void
-edit_password_dialog_realize(EditPasswordDialog* self, gpointer user_data)
+edit_password_dialog_realize(EditPasswordDialog* self, gpointer)
 {
     refresh_labels(self);
     refresh_editables(self);
@@ -339,20 +377,59 @@ edit_password_dialog_finalize(GObject* object)
 static void
 edit_password_dialog_init(EditPasswordDialog* self)
 {
-    gtk_widget_init_template(GTK_WIDGET(self));
-
     std::construct_at(&self->id);
-
-    g_signal_connect(self, "realize", G_CALLBACK(edit_password_dialog_realize), NULL);
-    g_signal_connect(self->username_entry, "changed", G_CALLBACK(on_entry_changed), self);
-    g_signal_connect(self->password_entry, "changed", G_CALLBACK(on_entry_changed), self);
-    g_signal_connect(self->verification_key_entry, "changed", G_CALLBACK(on_entry_changed), self);
 
     self->url = g_string_new("");
     self->username = g_string_new("");
     self->password = g_string_new("");
     self->verification_key = g_string_new("");
     self->verification_code = g_string_new("");
+
+    gtk_widget_init_template(GTK_WIDGET(self));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(self), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(self), TRUE);
+
+    wrap_in_section_card(self->credentials_card_host, GTK_WIDGET(self->credentials_card_content));
+    wrap_in_section_card(self->totp_card_host, GTK_WIDGET(self->totp_card_content));
+
+    // Setup CirrusButton beside verification_key_entry
+    GtkWidget* setup_btn = cirrus_button_new(_("Setup"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_sensitive(setup_btn, FALSE);
+    g_signal_connect(setup_btn, "clicked", G_CALLBACK(on_setup_clicked), self);
+    self->verification_code_setup_button = CIRRUS_BUTTON(setup_btn);
+    gtk_box_append(self->setup_button_host, setup_btn);
+
+    // Delete Verification Code destructive CirrusButton inside delete_box
+    GtkWidget* delete_btn = cirrus_button_new(_("Delete Verification Code"), CK_BUTTON_DESTRUCTIVE);
+    g_signal_connect(delete_btn, "clicked", G_CALLBACK(on_delete_verification_code_clicked), self);
+    self->delete_verification_code_button = CIRRUS_BUTTON(delete_btn);
+    gtk_box_append(self->delete_box, delete_btn);
+
+    // Footer Cancel + Save Password CirrusButtons
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(cancel_btn, 88, -1);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel_clicked), self);
+    gtk_box_append(self->footer_box, cancel_btn);
+
+    GtkWidget* save_btn = cirrus_button_new(_("Save Password"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_sensitive(save_btn, FALSE);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save_password_clicked), self);
+    self->save_password_button = CIRRUS_BUTTON(save_btn);
+    gtk_box_append(self->footer_box, save_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(self->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), nullptr);
+    self->chrome_card = cirrus_sheet_chrome_new(_("Edit Password"), body, 500, ADW_DIALOG(self));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), self->chrome_card);
+
+    g_signal_connect(self, "map", G_CALLBACK(on_edit_password_dialog_map), self);
+    g_signal_connect(self, "realize", G_CALLBACK(edit_password_dialog_realize), NULL);
+    g_signal_connect(self->username_entry, "changed", G_CALLBACK(on_entry_changed), self);
+    g_signal_connect(self->password_entry, "changed", G_CALLBACK(on_entry_changed), self);
+    g_signal_connect(self->verification_key_entry, "changed", G_CALLBACK(on_entry_changed), self);
 
     self->timer_id = g_timeout_add_seconds(1, on_timer, self);
 
@@ -367,12 +444,16 @@ edit_password_dialog_class_init(EditPasswordDialogClass* klass)
 
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
 
-	gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/edit_password_dialog.ui");
+    gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/edit_password_dialog.ui");
 
-    gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_save_password_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_delete_verification_code_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_setup_clicked);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, credentials_card_host);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, credentials_card_content);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, totp_card_host);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, totp_card_content);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_key_entry_row);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, setup_button_host);
+    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, footer_box);
 
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, url_label);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, username_entry);
@@ -381,15 +462,11 @@ edit_password_dialog_class_init(EditPasswordDialogClass* klass)
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_key_entry);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_key_box_header);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_key_box_content);
-    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, delete_verification_code_button);
-    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_code_setup_button);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, validity_label);
-    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, save_password_button);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_code_label);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_code_header);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, setup_info_label);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_code_box1);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, verification_code_box2);
-    gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, toolbar_view);
     gtk_widget_class_bind_template_child(widget_class, EditPasswordDialog, delete_box);
 }

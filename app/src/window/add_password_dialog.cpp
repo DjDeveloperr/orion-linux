@@ -1,9 +1,8 @@
 #include <cerrno>
 #include <cstdint>
+#include <glib/gi18n.h>
 #include <gtk/gtk.h>
-#include <iostream>
 #include <openssl/rand.h>
-#include <sstream>
 #include <string_view>
 #include <sys/random.h>
 
@@ -12,6 +11,7 @@
 
 #include "app.h"
 #include "add_password_dialog.h"
+#include "cirruskit/cirrus_controls.h"
 #include "window/main_window/main_window.h"
 #include "util/text_util.h"
 
@@ -19,12 +19,19 @@ struct _AddPasswordDialog
 {
     AdwDialog parent;
 
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* details_card_host;
+    GtkBox* details_card_content;
+    GtkBox* generate_button_host;
+    GtkBox* footer_box;
+
     GtkEntry* url_entry;
     GtkEntry* username_entry;
     GtkEntry* password_entry;
-    GtkButton* generate_password_button;
+    CirrusButton* generate_password_button;
     GtkLabel* generated_feedback_label;
-    GtkButton* save_password_button;
+    CirrusButton* save_password_button;
 
     guint feedback_timeout_id;
 };
@@ -99,6 +106,28 @@ generate_strong_password(size_t length = 20)
 
 } // namespace
 
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 14, 16, 14, 16);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
+on_add_password_dialog_map(GtkWidget*, gpointer user_data)
+{
+    AddPasswordDialog* self = ADD_PASSWORD_DIALOG(user_data);
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+}
+
 AdwDialog*
 add_password_dialog_new()
 {
@@ -126,7 +155,7 @@ on_hide_feedback_timeout(gpointer user_data)
 }
 
 static void
-on_generate_password_clicked(GtkButton* button, gpointer user_data)
+on_generate_password_clicked(CirrusButton*, gpointer user_data)
 {
     AddPasswordDialog* self = ADD_PASSWORD_DIALOG(user_data);
     std::string pw = generate_strong_password(20);
@@ -147,7 +176,7 @@ on_generate_password_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_cancel_clicked(GtkButton* button, gpointer user_data)
+on_cancel_clicked(CirrusButton*, gpointer user_data)
 {
     adw_dialog_close(ADW_DIALOG(user_data));
 }
@@ -159,7 +188,7 @@ struct AlreadyExistsData {
 };
 
 static void
-on_already_exists_response(AdwAlertDialog* self, gchar* response, gpointer user_data)
+on_already_exists_response(AdwAlertDialog*, gchar* response, gpointer user_data)
 {
     AlreadyExistsData* data = static_cast<AlreadyExistsData*>(user_data);
     defer([data]{ delete data; });
@@ -177,7 +206,7 @@ on_already_exists_response(AdwAlertDialog* self, gchar* response, gpointer user_
             auto dialog_strong = dialog_weak.lock();
             if (!dialog_strong) return;
             AddPasswordDialog* dialog = ADD_PASSWORD_DIALOG(dialog_strong.get());
-            
+
             // close AddPasswordDialog only on success
             adw_dialog_close(ADW_DIALOG(dialog));
         });
@@ -185,14 +214,14 @@ on_already_exists_response(AdwAlertDialog* self, gchar* response, gpointer user_
 }
 
 static void
-on_save_password_clicked(GtkButton* button, gpointer user_data)
+on_save_password_clicked(CirrusButton*, gpointer user_data)
 {
     AddPasswordDialog* dialog = ADD_PASSWORD_DIALOG(user_data);
     MainWindow* main_window = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(dialog)));
     orion::ProfileId profile_id = main_window_get_current_profile_id(main_window);
-    std::string url = gtk_editable_get_text(GTK_EDITABLE(ADD_PASSWORD_DIALOG(user_data)->url_entry));
-    std::string username = gtk_editable_get_text(GTK_EDITABLE(ADD_PASSWORD_DIALOG(user_data)->username_entry));
-    std::string password = gtk_editable_get_text(GTK_EDITABLE(ADD_PASSWORD_DIALOG(user_data)->password_entry));
+    std::string url = gtk_editable_get_text(GTK_EDITABLE(dialog->url_entry));
+    std::string username = gtk_editable_get_text(GTK_EDITABLE(dialog->username_entry));
+    std::string password = gtk_editable_get_text(GTK_EDITABLE(dialog->password_entry));
 
     orion::Uri uri = orion::Uri::parse_strict(url.c_str());
     if (uri.scheme().empty()) {
@@ -210,7 +239,7 @@ on_save_password_clicked(GtkButton* button, gpointer user_data)
     orion::gtk::WeakRefWrapper dialog_weak(dialog);
 
     global_core_api->create_password_item(query,
-        [dialog_weak,url,username,password](orion::CreatePasswordItemReply reply){
+        [dialog_weak, url, username, password](orion::CreatePasswordItemReply reply){
             VERIFY_LOG(reply.err);
 
             auto dialog_strong = dialog_weak.lock();
@@ -254,7 +283,7 @@ on_save_password_clicked(GtkButton* button, gpointer user_data)
 
 // enables Save Password button only if all fields are non-empty
 static void
-on_entry_changed(GtkEditable* editable, gpointer user_data)
+on_entry_changed(GtkEditable*, gpointer user_data)
 {
     AddPasswordDialog* self = ADD_PASSWORD_DIALOG(user_data);
 
@@ -282,7 +311,38 @@ add_password_dialog_init(AddPasswordDialog* self)
 {
     self->feedback_timeout_id = 0;
     gtk_widget_init_template(GTK_WIDGET(self));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(self), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(self), TRUE);
 
+    wrap_in_section_card(self->details_card_host, GTK_WIDGET(self->details_card_content));
+
+    // Generate Strong Password CirrusButton beside password_entry
+    GtkWidget* generate_btn = cirrus_button_new(_("Generate Strong Password"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_tooltip_text(generate_btn, _("Generate a 20-character random password and copy to clipboard"));
+    g_signal_connect(generate_btn, "clicked", G_CALLBACK(on_generate_password_clicked), self);
+    self->generate_password_button = CIRRUS_BUTTON(generate_btn);
+    gtk_box_append(self->generate_button_host, generate_btn);
+
+    // Bottom Cancel + Save Password CirrusButtons
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(cancel_btn, 88, -1);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel_clicked), self);
+    gtk_box_append(self->footer_box, cancel_btn);
+
+    GtkWidget* save_btn = cirrus_button_new(_("Save Password"), CK_BUTTON_PRIMARY);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save_password_clicked), self);
+    self->save_password_button = CIRRUS_BUTTON(save_btn);
+    gtk_box_append(self->footer_box, save_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(self->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), nullptr);
+    self->chrome_card = cirrus_sheet_chrome_new(_("Add Password"), body, 520, ADW_DIALOG(self));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), self->chrome_card);
+
+    g_signal_connect(self, "map", G_CALLBACK(on_add_password_dialog_map), self);
     g_signal_connect(self->url_entry, "changed", G_CALLBACK(on_entry_changed), self);
     g_signal_connect(self->username_entry, "changed", G_CALLBACK(on_entry_changed), self);
     g_signal_connect(self->password_entry, "changed", G_CALLBACK(on_entry_changed), self);
@@ -299,14 +359,14 @@ add_password_dialog_class_init(AddPasswordDialogClass* klass)
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
     gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/add_password_dialog.ui");
 
-    gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_save_password_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_generate_password_clicked);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, details_card_host);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, details_card_content);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, generate_button_host);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, footer_box);
 
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, url_entry);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, username_entry);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, password_entry);
-    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, generate_password_button);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, generated_feedback_label);
-    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, save_password_button);
 }

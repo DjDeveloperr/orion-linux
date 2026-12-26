@@ -1,31 +1,62 @@
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 #include <gdk/gdk.h>
+#include <glib/gi18n.h>
 #include <common/src/log.h>
 #include <webkit/webkit.h>
 
 #include "../app.h"
 #include "auth_dialog.h"
+#include "cirruskit/cirrus_controls.h"
 #include "../util/text_util.h"
 
 struct _AuthDialog
 {
-	AdwDialog parent;
+    AdwDialog parent;
+
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* credentials_card_host;
+    GtkBox* credentials_card_content;
+    GtkBox* footer_box;
+
     WebKitAuthenticationRequest* request; //How to pass in this request
     GtkEntry* username_entry;
     GtkPasswordEntry* password_entry;
     GtkCheckButton* remember_checkbox;
-    gboolean auth_handeled = false;
+    gboolean auth_handeled;
     GtkLabel* log_in_host_label;
     GtkLabel* security_label;
 };
 
 G_DEFINE_TYPE(AuthDialog, auth_dialog, ADW_TYPE_DIALOG)
 
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 14, 16, 14, 16);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
+on_auth_dialog_map(GtkWidget*, gpointer user_data)
+{
+    AuthDialog* self = AUTH_DIALOG(user_data);
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+}
+
 AdwDialog*
 auth_dialog_new(WebKitAuthenticationRequest* request, gboolean is_secure)
-{   
+{
     AuthDialog* dialog = AUTH_DIALOG(g_object_new(AUTH_DIALOG_TYPE, NULL));
-    dialog->request = request; 
+    dialog->request = request;
 
     //TODO Implement that proposed_credential will acctually exist
     /*
@@ -33,9 +64,16 @@ auth_dialog_new(WebKitAuthenticationRequest* request, gboolean is_secure)
     webkit_authentication_request_set_proposed_credential(request, credential);
     */
 
-    WebKitSecurityOrigin* origin =  webkit_authentication_request_get_security_origin(request);
+    WebKitSecurityOrigin* origin = webkit_authentication_request_get_security_origin(request);
 
-    gtk_label_set_text(dialog->log_in_host_label, orion::text::translatef("Log in to %1$s:%2$d", webkit_security_origin_get_host(origin), webkit_security_origin_get_port(origin)).c_str());
+    gtk_label_set_text(
+        dialog->log_in_host_label,
+        orion::text::translatef(
+            "Log in to %1$s:%2$d",
+            webkit_security_origin_get_host(origin),
+            webkit_security_origin_get_port(origin)
+        ).c_str()
+    );
 
     //TODO check the security
     const char* security_message;
@@ -57,13 +95,12 @@ auth_dialog_new(WebKitAuthenticationRequest* request, gboolean is_secure)
         webkit_credential_free(proposed_credential);
     }
 
-
     webkit_security_origin_unref(origin);
     return ADW_DIALOG(dialog);
 }
 
 static void
-on_auth_dialog_close(AdwDialog* dialog, gpointer user_data)
+on_auth_dialog_close(AdwDialog* dialog, gpointer)
 {
     AuthDialog* self = AUTH_DIALOG(dialog);
 
@@ -74,28 +111,21 @@ on_auth_dialog_close(AdwDialog* dialog, gpointer user_data)
 }
 
 static void
-auth_dialog_init(AuthDialog* win)
-{
-	gtk_widget_init_template(GTK_WIDGET(win));
-    g_signal_connect(win, "closed", G_CALLBACK(on_auth_dialog_close), NULL);
-}
-
-static void
-on_cancel_button_clicked(GtkButton* button, gpointer user_data)
+on_cancel_button_clicked(CirrusButton*, gpointer user_data)
 {
     AuthDialog* self = AUTH_DIALOG(user_data);
-	orion::log_debug("auth_dialog: on_close_button_clicked()");
+    orion::log_debug("auth_dialog: on_close_button_clicked()");
     const gchar* realm = webkit_authentication_request_get_realm(self->request);
     const gchar* host = webkit_authentication_request_get_host(self->request);
     orion::log_debug("auth_dialog: Canceling authentification challenge - for realm: \"%s\", host: \"%s\"", realm, host);
     webkit_authentication_request_cancel(self->request);
 
     self->auth_handeled = TRUE;
-	adw_dialog_close(ADW_DIALOG(user_data));
+    adw_dialog_close(ADW_DIALOG(user_data));
 }
 
 static void
-on_log_in_button_clicked(GtkButton* button, gpointer user_data)
+on_log_in_button_clicked(CirrusButton*, gpointer user_data)
 {
     orion::log_debug("auth_dialog: on_log_in_button_clicked()");
     AuthDialog* self = AUTH_DIALOG(user_data);
@@ -117,16 +147,55 @@ on_log_in_button_clicked(GtkButton* button, gpointer user_data)
     adw_dialog_close(ADW_DIALOG(user_data));
 }
 
-static void 
+static void
+auth_dialog_init(AuthDialog* win)
+{
+    win->auth_handeled = FALSE;
+
+    gtk_widget_init_template(GTK_WIDGET(win));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(win), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(win), TRUE);
+
+    wrap_in_section_card(win->credentials_card_host, GTK_WIDGET(win->credentials_card_content));
+
+    // Bottom Cancel + Sign In CirrusButtons
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(cancel_btn, 88, -1);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel_button_clicked), win);
+    gtk_box_append(win->footer_box, cancel_btn);
+
+    GtkWidget* log_in_btn = cirrus_button_new(_("Sign In"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_size_request(log_in_btn, 88, -1);
+    g_signal_connect(log_in_btn, "clicked", G_CALLBACK(on_log_in_button_clicked), win);
+    gtk_box_append(win->footer_box, log_in_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(win->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(win), nullptr);
+    win->chrome_card = cirrus_sheet_chrome_new(_("Sign In"), body, 440, ADW_DIALOG(win));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(win), win->chrome_card);
+
+    g_signal_connect(win, "map", G_CALLBACK(on_auth_dialog_map), win);
+    g_signal_connect(win, "closed", G_CALLBACK(on_auth_dialog_close), NULL);
+}
+
+static void
 auth_dialog_class_init(AuthDialogClass* klass)
 {
-	gtk_widget_class_set_template_from_resource(GTK_WIDGET_CLASS(klass), GRESOURCE_PREFIX "/src/window/auth_dialog.ui");
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_cancel_button_clicked);
-    gtk_widget_class_bind_template_callback(GTK_WIDGET_CLASS(klass), on_log_in_button_clicked);
-    gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), AuthDialog, username_entry);
-    gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), AuthDialog, password_entry);
-    gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), AuthDialog, remember_checkbox);
-    gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), AuthDialog, log_in_host_label);
-    gtk_widget_class_bind_template_child(GTK_WIDGET_CLASS(klass), AuthDialog, security_label);
+    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+    gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/auth_dialog.ui");
+
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, credentials_card_host);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, credentials_card_content);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, footer_box);
+
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, username_entry);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, password_entry);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, remember_checkbox);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, log_in_host_label);
+    gtk_widget_class_bind_template_child(widget_class, AuthDialog, security_label);
 }
 #endif

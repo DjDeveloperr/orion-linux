@@ -2,55 +2,56 @@ using Gtk 4.0;
 using Adw 1;
 
 template $AllowDownloadsDialog: Adw.Dialog {
-  content-width: 500;
-  content-height: 200; 
+  content-width: 440;
+  title: _("Allow Downloads");
+  name: "allow-downloads-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-   
-     Box {
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-bottom: 18;
+    margin-start: 18;
+    margin-end: 18;
+
+    Box info_card_host {
       orientation: vertical;
-      valign: start;
-      halign: start;
-      margin-start: 30;      
-      margin-top: 10;                   
-        Box {
-        halign: start;
-          Label {
-            margin-start: 0;
-              margin-top: 30;
-              label: _("Do you want to allow downloads from www.example.com?");
-              styles ["bold-text"]                  
-          }
+      hexpand: true;
+
+      Box info_card_content {
+        orientation: vertical;
+        spacing: 8;
+        halign: fill;
+        hexpand: true;
+
+        Label {
+          label: _("Do you want to allow downloads from www.example.com?");
+          halign: start;
+          xalign: 0;
+          wrap: true;
+          styles ["cirrus-row-title"]
         }
-        Box {
-        halign: start;
-          Label {
-            margin-start: 0;
-            margin-end: 30;
-            margin-top: 30;
-            label: _("You can change which websites can download files in Orion Websites preferences.");
-          }
-        }                      
-        Box {
-          hexpand: true;
-          homogeneous: true;
-          halign: end;
-          margin-top: 40;
-          margin-bottom: 20;  
-          margin-start: 120;
-          margin-end: 30;          
-            Button {               
-              margin-end: 5;          
-              label: _("Deny");                         
-              styles ["suggested-action"]
-            }
-            Button {              
-              label: _("Allow");
-              margin-start: 5;
-                           
-            }                  
-        }              
+
+        Label {
+          label: _("You can change which websites can download files in Cirrus Websites preferences.");
+          halign: start;
+          xalign: 0;
+          wrap: true;
+          styles ["cirrus-row-subtitle"]
+        }
+      }
     }
-  }    
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 2;
+    }
+  }
 }
 

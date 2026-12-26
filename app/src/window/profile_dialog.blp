@@ -2,142 +2,117 @@ using Gtk 4.0;
 using Adw 1;
 
 template $ProfileDialog: Adw.Dialog {
-  content-width: 350;
-  content-height: 400;
-  name:"new-profile-dialog";
+  content-width: 460;
+  name: "new-profile-dialog";
   title: _("New Profile");
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    [top]
-    Adw.HeaderBar {}
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
-     Box {
+    Box {
       orientation: vertical;
-      valign: start;
-      halign: start;
-      margin-start: 30;
-      margin-top: 10;
-      margin-end:30;
-      margin-bottom:10;
-         
+      spacing: 6;
+      hexpand: true;
 
-        Grid {
-          hexpand:false;
-          row-spacing:0;
-          Box {
-            layout {
-            row:0;
-            column:0;
+      Label {
+        label: _("Profile Details");
+        halign: start;
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
+      }
+
+      Box details_card_host {
+        orientation: vertical;
+        hexpand: true;
+
+        Box details_card_content {
+          orientation: vertical;
+          spacing: 8;
+          hexpand: true;
+
+          Label {
+            label: _("Name");
+            halign: start;
+            xalign: 0;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry profile_name_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+            placeholder-text: _("Enter profile name");
+          }
+
+          Label {
+            label: _("Color & Icon");
+            halign: start;
+            xalign: 0;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          $ProfilesIconSelectionBox profiles_icon_selection_box {
+            halign: start;
+          }
+
+          Box setting_profile_template {
+            orientation: vertical;
+            spacing: 6;
+            margin-top: 6;
+            hexpand: true;
+
+            Label {
+              halign: start;
+              xalign: 0;
+              hexpand: true;
+              label: _("Profile template");
+              styles ["cirrus-row-subtitle"]
             }
-            margin-top:10;
-            margin-end:0;
-            hexpand:true;
-            Entry profile_name_entry {
-              hexpand:true; 
-              activates-default:false;
-              placeholder-text:"Enter profile name";
+
+            DropDown setting_profile_template_dropdown {
+              hexpand: true;
+              halign: fill;
+              model: StringList {
+                strings [
+                  _("Clean Profile"),
+                  _("Template"),
+                ]
+              };
             }
           }
-               Box {
-                layout {
-                  row:1;
-                  column:0;
-                }
-                orientation: horizontal;
-                spacing: 10;
-                margin-start: 0;
-                margin-top: 20;
-                $ProfilesIconSelectionBox profiles_icon_selection_box{}
-              }
-              Box setting_profile_template{
-                layout {
-                  row:2;
-                  column:0;
-                }
-                margin-top:20;
-                hexpand:true;
-                Label {
-                  halign:start;
-                  valign:center;
-                  hexpand:true;
-                  label:_("Profile template");
-                }
-              }
-              Box {
-               
-                layout {
-                  row:3;
-                  column:0;
-                }
-                margin-start:0;
-                margin-top: 10;
-                halign:start;
-                DropDown setting_profile_template_dropdown {
-                  hexpand:true;
-                  model: StringList {
-                    strings [
-                      _("Clean Profile"),
-                      _("Template"),
-                    ]
-                  };
-                }
-              }
-              Box {
-                layout {
-                  row:4;
-                  column:0;
-                }
-                margin-start:0;
-                margin-top: 20;
-                orientation: vertical;
-                homogeneous: true;
-                halign: start;
-        
-                Label {
-                  label: _("Profile keyboard shortcut (e.g. #F1)");
-                }
-              }
-              Box {
-                layout {
-                row:5;
-                column:0;
-                }
-                margin-top:10;
-                margin-end:50;
-                hexpand:true;
-                $OrionAcceleratorEntry accelerator_entry {
-                  hexpand:true; 
-                  activates-default:false;
-                }
-              }
-               
-              Box {
-                layout {
-                row:6;
-                column:0;
-                }
-                margin-top: 30;
-                hexpand: true;
-                halign: end;
 
-                Button cancel_button {
-                  label: _("Cancel");
-                  clicked => $on_cancel_clicked();
-                }
+          Label {
+            label: _("Profile keyboard shortcut (e.g. #F1)");
+            halign: start;
+            xalign: 0;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
+          }
 
-                Button finish_button {
-                  margin-start: 8;
-                  styles ["suggested-action"]
-                  sensitive:false;
-                } 
-               }
-              }
-           }
-      }   
+          $OrionAcceleratorEntry accelerator_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+          }
+        }
+      }
+    }
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
+    }
+  }
 }
-
-SizeGroup {
-  mode: horizontal;
-  widgets [cancel_button, finish_button]
-}
-

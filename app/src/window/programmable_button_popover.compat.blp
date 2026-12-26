@@ -1,182 +1,233 @@
 using Gtk 4.0;
 using Adw 1;
 
-//TODO: fix the styles to actually look good
-
 template $ProgrammableButtonPopover: Popover {
+  has-arrow: false;
   name: "programmable-button-popover";
-  Box {
-    orientation:vertical;
-    halign:fill;
-    spacing:15;
-    Entry {
-    }
-    //Adw.ToggleGroup { //TODO: add toggles here
-    //}
-    Label {
-      label:"Missing Adwaita ToggleGroup for compiling on Adwaita < 1.7";
-    }
-    Adw.ViewSwitcher {
-      stack:view_stack;
-    }
-    Adw.ViewStack view_stack{
-      Adw.ViewStackPage {
-        title:"Menu Action";
-        child: Box {
-          orientation: vertical;
-          hexpand:true;
-          Entry menu_item_name_entry {
-            hexpand:true;
-            primary-icon-name: "loupe-large-symbolic";
-            margin-bottom: 5;
-            placeholder-text: _("Menu item name");
-          }
+  styles ["cirrus-popover"]
+
+  Box glass_host {
+    orientation: vertical;
+
+    Box content_box {
+      orientation: vertical;
+      halign: fill;
+      spacing: 12;
+      margin-top: 14;
+      margin-bottom: 14;
+      margin-start: 16;
+      margin-end: 16;
+
+      Label {
+        label: _("Programmable Button");
+        halign: start;
+        styles ["cirrus-sheet-title"]
+      }
+
+      Entry title_entry {
+        placeholder-text: _("Title");
+        buffer: EntryBuffer {
+          text: _("Programmable Button");
         };
       }
-      Adw.ViewStackPage {
-        title:"Open URL";
-        child: Box {
-          orientation:vertical;
-          spacing:20;
-          Box {
-            orientation:vertical;
-            spacing:15;
-            Label {
-              halign:start;
-              label:_("URL (use %u and %t to replace current page URL or title):");
+
+      Label {
+        label: _("Missing Adwaita ToggleGroup for compiling on Adwaita < 1.7");
+        wrap: true;
+        styles ["cirrus-row-subtitle"]
+      }
+
+      Adw.ViewSwitcher {
+        stack: view_stack;
+      }
+
+      Adw.ViewStack view_stack {
+        Adw.ViewStackPage {
+          title: _("Menu Action");
+          name: "menu_action_page";
+          child: Box {
+            orientation: vertical;
+            hexpand: true;
+
+            DropDown menu_item_dropdown {
+              hexpand: true;
+              margin-bottom: 5;
             }
-            Entry target_url_entry {
-              placeholder-text: _("https://");
+          };
+        }
+
+        Adw.ViewStackPage {
+          title: _("Open URL");
+          name: "open_uri_page";
+          child: Box {
+            orientation: vertical;
+            spacing: 16;
+
+            Box {
+              orientation: vertical;
+              spacing: 8;
+
+              Label {
+                halign: start;
+                label: _("URL (use %u and %t to replace current page URL or title):");
+                styles ["cirrus-row-subtitle"]
+              }
+
+              Entry target_url_entry {
+                placeholder-text: _("https://");
+              }
             }
-          }
-          Box {
-            orientation:vertical;
-            spacing:15;
-            Label {
-              halign:start;
-              label:_("Open in:");
+
+            Box {
+              orientation: vertical;
+              spacing: 8;
+
+              Label {
+                halign: start;
+                label: _("Open in:");
+                styles ["cirrus-row-subtitle"]
+              }
+
+              DropDown open_in_dropdown {
+                halign: start;
+                model: StringList {
+                  strings [
+                    _("Current Tab"),
+                    _("New Tab"),
+                    _("Link Preview"),
+                    _("In Background"),
+                  ]
+                };
+              }
             }
-            DropDown open_in_dropdown {
-              halign:start;
-              model: StringList {
-                strings [
-                  _("Current Tab"),
-                  _("New Tab"),
-                  _("Link Preview"),
-                  _("In Background"),
-                ]
+          };
+        }
+
+        Adw.ViewStackPage {
+          title: _("Run Code");
+          name: "run_code_page";
+          child: Box {
+            orientation: vertical;
+            spacing: 12;
+
+            TextView code_text_view {
+              styles [
+                "frame",
+                "monospace-font",
+              ]
+              width-request: 350;
+              height-request: 300;
+              hexpand: true;
+              vexpand: true;
+              buffer: TextBuffer {
+                text: _("OrionInternals.clearSidebarContent();\nOrionInternals.setSidebarContent(\"Hello World\");");
               };
             }
-          }
-        };
-      }
-      Adw.ViewStackPage {
-        title:"Run Code";
-        child: Box {
-          orientation:vertical;
-          TextView {
-            styles [
-              "monospace-font",
-            ]
-            width-request:350;
-            height-request:300;
-            hexpand: true;
-            vexpand: true;
-            buffer: TextBuffer {
-              text: _("OrionInternals.clearSidebarContent();\nOrionInternals.setSidebarContent(\"Hello World\");");
-            };
-          }
-          Grid {
-            column-homogeneous: true;
-            row-spacing:20;
-            Box {
-              layout {
-                row:0;
-                column:0;
+
+            Grid {
+              column-homogeneous: true;
+              row-spacing: 14;
+              column-spacing: 12;
+
+              Box {
+                layout {
+                  row: 0;
+                  column: 0;
+                }
+                orientation: vertical;
+                spacing: 8;
+
+                Label {
+                  halign: start;
+                  label: _("Language:");
+                  styles ["cirrus-row-subtitle"]
+                }
+
+                DropDown code_language_dropdown {
+                  halign: start;
+                  model: StringList {
+                    strings [
+                      _("JavaScript"),
+                    ]
+                  };
+                }
               }
-              orientation: vertical;
-              spacing: 15;
-              Label {
-                halign:start;
-                label:_("Language:");
+
+              Box {
+                layout {
+                  row: 0;
+                  column: 1;
+                }
+                orientation: vertical;
+                spacing: 8;
+
+                Label {
+                  halign: start;
+                  label: _("Code Examples:");
+                  styles ["cirrus-row-subtitle"]
+                }
+
+                DropDown {
+                  halign: start;
+                  model: StringList {
+                    strings [
+                      _("New Script Template"),
+                      _("Dark Mode"),
+                      _("Kill Sticky"),
+                      _("Translate with Google"),
+                      _("Modern CSS"),
+                      _("Classic CSS"),
+                      _("Unbiased News"),
+                      _("Summarize"),
+                      _("Stock Analysis"),
+                    ]
+                  };
+                }
               }
-              DropDown language_dropdown {
-                halign: start;
-                model: StringList {
-                  strings [
-                    _("JavaScript"),
-                    _("AppleScript"),
-                  ]
-                };
-              }
-            }
-            Box {
-              layout {
-                row:0;
-                column:1;
-              }
-              orientation: vertical;
-              spacing: 15;
-              Label {
-                halign:start;
-                label:_("Code Examples:");
-              }
-              DropDown {
-                halign: start;
-                model: StringList {
-                  strings [
-                    _("New Script Template"),
-                    _("Dark Mode"),
-                    _("Kill Sticky"),
-                    _("Translate with Google"),
-                    _("Modern CSS"),
-                    _("Classic CSS"),
-                    _("Unbiased News"),
-                    _("Summarize"),
-                    _("Stock Analysis"),
-                  ]
-                };
-              }
-            }
-            Box {
-              layout {
-                row:1;
-                column:0;
-              }
-              CheckButton show_output_in_sidebar_checkbutton {
-                label:_("Show Output in Sidebar");
+
+              Box {
+                layout {
+                  row: 1;
+                  column: 0;
+                }
+                CheckButton show_output_in_sidebar_check_button {
+                  label: _("Show Output in Sidebar");
+                }
               }
             }
-          }
-        };
-      }
-    }
-    Label {
-      halign: start;
-      label:_("Keyboard shortcut:");
-    }
-    $OrionAcceleratorEntry keyboard_shortcut_entry{
-      hexpand:false;
-      halign:start;
-    }
-    Box {
-      hexpand:true;
-      halign:fill;
-      MenuButton {
-        icon-name: "share-symbolic";
-        menu-model: share_menu;
-      }
-      Box {
-        hexpand:true;
-        halign:end;
-        spacing:15;
-        Button cancel_button {
-          halign:end;
-          label:_("Cancel");
+          };
         }
-        Button save_button {
-          halign:end;
-          label:_("Save");
+      }
+
+      Label {
+        halign: start;
+        label: _("Keyboard shortcut:");
+        styles ["cirrus-row-subtitle"]
+      }
+
+      $OrionAcceleratorEntry accelerator_entry {
+        hexpand: false;
+        halign: start;
+      }
+
+      Separator {
+        orientation: horizontal;
+        styles ["cirrus-row-divider"]
+      }
+
+      Box {
+        hexpand: true;
+        halign: fill;
+
+        MenuButton menu_button {
+          icon-name: "share-symbolic";
+          menu-model: share_menu;
+        }
+
+        Box actions_box {
+          hexpand: true;
+          halign: end;
+          spacing: 8;
         }
       }
     }

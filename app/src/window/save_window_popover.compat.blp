@@ -1,93 +1,85 @@
 using Gtk 4.0;
-//using Adw 1;
-
-//TODO: fix the styles to actually look good
 
 template $SaveWindowPopover: Popover {
-  //TODO: replace button8 with a composite widget including a custom size allocator to make the emoji chooser work correctly
-  default-widget:saveButton;
+  has-arrow: false;
+  name: "save-window-popover";
+  styles ["cirrus-popover"]
 
+  Box glass_host {
+    orientation: vertical;
 
-  Box {
-    spacing:10;
-    orientation:vertical;
-    halign:start;
+    Box content_box {
+      orientation: vertical;
+      spacing: 12;
+      width-request: 360;
+      margin-top: 14;
+      margin-bottom: 14;
+      margin-start: 16;
+      margin-end: 16;
 
-    Entry name_entry {}
-    Box {//TODO: fix the resizing issues here
-      orientation:horizontal;
-      spacing:3;
-      margin-start:3;
-      margin-end:3;
-      /*
-      Adw.ToggleGroup icon_toggle_group{
-        hexpand:true;
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle {
-          icon-name:"orion-logo";
-        }
-        Adw.Toggle toggle8 {
-          icon-name:"orion-logo";
-        }
-      }
-      */
       Label {
-        label:_("Here belongs an AdwToggleGroup, removed for compatibility reasons because your libadwaita is older than 1.7");
-        wrap: true;
-        max-width-chars: 50;
+        label: _("Save Window");
+        halign: start;
+        styles ["cirrus-sheet-title"]
       }
-    }
 
-    Box {
-      orientation:vertical;
-      hexpand:true;
-      halign:start;
-      spacing:5;
+      Entry name_entry {
+        hexpand: true;
+        halign: fill;
+        placeholder-text: _("Window Name");
+      }
+
       Box {
-        hexpand:true;
-        orientation:horizontal;
+        orientation: horizontal;
+        spacing: 4;
+
         Label {
-          hexpand:true;
-          halign:start;
-          label: _("Keyboard shortcut:");
-        }
-        MenuButton {
-          icon-name:"notepad-symbolic";
-          halign:end;
-          hexpand:true;
-          popover: EmojiChooser menu_button_emoji_chooser{};
+          label: _("Here belongs an AdwToggleGroup, removed for compatibility reasons because your libadwaita is older than 1.7");
+          wrap: true;
+          max-width-chars: 50;
+          styles ["cirrus-row-subtitle"]
         }
       }
-      $OrionAcceleratorEntry shortcut_entry {
-        valign:start;
+
+      Box {
+        orientation: vertical;
+        hexpand: true;
+        halign: fill;
+        spacing: 6;
+
+        Box {
+          hexpand: true;
+          orientation: horizontal;
+
+          Label {
+            hexpand: true;
+            halign: start;
+            label: _("Keyboard shortcut:");
+            styles ["cirrus-row-subtitle"]
+          }
+
+          MenuButton {
+            icon-name: "notepad-symbolic";
+            halign: end;
+            hexpand: true;
+            popover: EmojiChooser menu_button_emoji_chooser {};
+          }
+        }
+
+        $OrionAcceleratorEntry shortcut_entry {
+          valign: start;
+        }
       }
-    }
-    Box {
-      orientation:horizontal;
-      halign:end;
-      spacing:5;
-      Button cancelButton {
-        label:_("Cancel");
+
+      Separator {
+        orientation: horizontal;
+        styles ["cirrus-row-divider"]
       }
-      Button saveButton {
-        label:_("Save");
+
+      Box actions_box {
+        orientation: horizontal;
+        halign: end;
+        spacing: 8;
       }
     }
   }

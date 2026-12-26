@@ -2,152 +2,202 @@ using Gtk 4.0;
 using Adw 1;
 
 template $InstallSiteAsAppDialog: Adw.Dialog {
-  content-width: 440;
+  content-width: 460;
   title: _("Install Site as App");
+  name: "install-site-as-app-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    [top]
-    Adw.HeaderBar {}
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
+    // App preview header
+    Box {
+      hexpand: true;
+      halign: center;
+      orientation: vertical;
+      spacing: 6;
+
+      Image app_icon_image {
+        name: "orion-logo";
+        icon-name: "orion-logo";
+        pixel-size: 56;
+        halign: center;
+      }
+
+      Label site_title_label {
+        label: _("Web App");
+        ellipsize: end;
+        max-width-chars: 40;
+        styles ["cirrus-row-title", "bold-text"]
+      }
+
+      Label site_url_label {
+        label: "";
+        ellipsize: end;
+        max-width-chars: 48;
+        styles ["cirrus-row-subtitle"]
+      }
+    }
+
+    // 1. App Details section
     Box {
       orientation: vertical;
-      spacing: 12;
-      margin-start: 16;
-      margin-end: 16;
-      margin-top: 8;
-      margin-bottom: 16;
+      spacing: 6;
+      hexpand: true;
 
-      Box {
-        hexpand: true;
-        halign: center;
-        orientation: vertical;
-        spacing: 6;
-
-        Image app_icon_image {
-          name: "orion-logo";
-          icon-name: "orion-logo";
-          pixel-size: 64;
-        }
-        Label site_title_label {
-          label: _("Web App");
-          ellipsize: end;
-          max-width-chars: 40;
-          styles ["title-4"]
-        }
-        Label site_url_label {
-          label: "";
-          ellipsize: end;
-          max-width-chars: 48;
-          styles ["dim-label", "caption"]
-        }
-      }
-
-      Box {
-        orientation: vertical;
-        spacing: 6;
-
-        Label {
-          halign: start;
-          label: _("App Name:");
-        }
-        Entry app_name_entry {
-          hexpand: true;
-          activates-default: false;
-          changed => $on_fields_changed();
-        }
-      }
-
-      Expander {
-        label-widget: Label {
-          label: _("Options");
-        };
-
-        Box {
-          orientation: vertical;
-          spacing: 12;
-          margin-top: 10;
-
-          Box {
-            orientation: vertical;
-            spacing: 6;
-            hexpand: true;
-            Label {
-              halign: start;
-              label: _("URL:");
-            }
-            Entry url_entry {
-              hexpand: true;
-              changed => $on_fields_changed();
-            }
-          }
-
-          Box {
-            orientation: horizontal;
-            spacing: 12;
-            hexpand: true;
-
-            Label {
-              label: _("App Icon:");
-              halign: start;
-              hexpand: true;
-            }
-            Button browse_button {
-              label: _("Choose Image…");
-              clicked => $on_app_icon_browse_clicked();
-            }
-          }
-
-          Box {
-            orientation: vertical;
-            spacing: 4;
-            Label {
-              label: _("Desktop Entry Location:");
-              halign: start;
-            }
-            Box {
-              hexpand: true;
-              spacing: 8;
-              Label location_label {
-                label: "~/.local/share/applications";
-                ellipsize: middle;
-                styles ["dim-label", "caption"]
-                halign: start;
-                hexpand: true;
-              }
-              Button {
-                tooltip-text: _("Open Applications Folder");
-                icon-name: "folder-open-symbolic";
-                clicked => $on_location_browse_clicked();
-              }
-            }
-          }
-        }
-      }
-
-      Label error_label {
+      Label {
+        label: _("App Details");
         halign: start;
-        wrap: true;
-        xalign: 0;
-        visible: false;
-        styles ["error", "caption"]
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
       }
 
-      Box {
-        margin-top: 8;
+      Box details_card_host {
+        orientation: vertical;
         hexpand: true;
-        halign: end;
-        spacing: 8;
 
-        Button cancel_button {
-          label: _("Cancel");
-          clicked => $on_cancel_clicked();
-        }
-        Button create_button {
-          label: _("Install");
-          styles ["suggested-action"]
-          clicked => $on_create_clicked();
+        Box details_card_content {
+          orientation: vertical;
+          spacing: 8;
+          hexpand: true;
+
+          Label {
+            label: _("App Name");
+            halign: start;
+            xalign: 0;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry app_name_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+            changed => $on_fields_changed();
+          }
         }
       }
+    }
+
+    // 2. Options section
+    Box options_card_host {
+      orientation: vertical;
+      hexpand: true;
+
+      Box options_card_content {
+        orientation: vertical;
+        hexpand: true;
+
+        Expander {
+          label-widget: Label {
+            label: _("Options");
+            margin-start: 6;
+            styles ["cirrus-row-title"]
+          };
+
+          Box {
+            orientation: vertical;
+            spacing: 10;
+            margin-top: 12;
+
+            Box {
+              orientation: vertical;
+              spacing: 6;
+              hexpand: true;
+
+              Label {
+                label: _("URL");
+                halign: start;
+                xalign: 0;
+                styles ["cirrus-row-subtitle"]
+              }
+
+              Entry url_entry {
+                hexpand: true;
+                halign: fill;
+                changed => $on_fields_changed();
+              }
+            }
+
+            Box {
+              orientation: horizontal;
+              spacing: 12;
+              hexpand: true;
+              valign: center;
+
+              Label {
+                label: _("App Icon");
+                halign: start;
+                xalign: 0;
+                hexpand: true;
+                styles ["cirrus-row-subtitle"]
+              }
+
+              Box browse_button_host {
+                orientation: horizontal;
+                halign: end;
+              }
+            }
+
+            Box {
+              orientation: vertical;
+              spacing: 4;
+              hexpand: true;
+
+              Label {
+                label: _("Desktop Entry Location");
+                halign: start;
+                xalign: 0;
+                styles ["cirrus-row-subtitle"]
+              }
+
+              Box {
+                orientation: horizontal;
+                spacing: 8;
+                hexpand: true;
+                valign: center;
+
+                Label location_label {
+                  label: "~/.local/share/applications";
+                  ellipsize: middle;
+                  styles ["cirrus-row-subtitle"]
+                  halign: start;
+                  xalign: 0;
+                  hexpand: true;
+                }
+
+                Box location_button_host {
+                  orientation: horizontal;
+                  halign: end;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Label error_label {
+      halign: start;
+      wrap: true;
+      xalign: 0;
+      visible: false;
+      styles ["error", "caption"]
+    }
+
+    // 3. Action footer (populated with CirrusButtons in C++)
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
     }
   }
 }

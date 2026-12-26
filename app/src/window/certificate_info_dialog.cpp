@@ -10,10 +10,19 @@
 
 #include "app.h"
 #include "certificate_info_dialog.h"
+#include "cirruskit/cirrus_controls.h"
 
 struct _CertificateInfoDialog
 {
     AdwDialog parent;
+
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* chain_card_host;
+    GtkBox* chain_card_content;
+    GtkBox* details_card_host;
+    GtkBox* details_card_content;
+    GtkBox* footer_box;
 
     GtkLabel* title_label;
     GtkListBox* certificate_list;
@@ -25,7 +34,27 @@ struct _CertificateInfoDialog
 
 G_DEFINE_TYPE(CertificateInfoDialog, certificate_info_dialog, ADW_TYPE_DIALOG)
 
-static void certificate_info_dialog_populate_details(CertificateInfoDialog* self, GTlsCertificate* certificate);
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child, int pad_v, int pad_h)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), pad_v, pad_h, pad_v, pad_h);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
+on_certificate_info_dialog_map(GtkWidget*, gpointer user_data)
+{
+    CertificateInfoDialog* self = CERTIFICATE_INFO_DIALOG(user_data);
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+}
 
 static void
 clear_box(GtkBox* box)
@@ -444,7 +473,7 @@ static void
 add_detail_row(GtkGrid* grid, int row, const char* name, const std::string& value)
 {
     GtkWidget* name_label = create_label(name, GTK_ALIGN_END, false, false);
-    gtk_widget_add_css_class(name_label, "title-6");
+    gtk_widget_add_css_class(name_label, "cirrus-row-subtitle");
     gtk_widget_set_valign(name_label, GTK_ALIGN_START);
 
     GtkWidget* value_label = create_label(value.c_str(), GTK_ALIGN_START, true, true);
@@ -456,7 +485,7 @@ add_detail_row(GtkGrid* grid, int row, const char* name, const std::string& valu
 }
 
 static void
-add_summary(CertificateInfoDialog* self, GtkBox* box, GTlsCertificate* certificate, GTlsCertificateFlags display_errors)
+add_summary(GtkBox* box, GTlsCertificate* certificate, GTlsCertificateFlags display_errors)
 {
     GtkWidget* summary_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
     gtk_widget_set_margin_bottom(summary_box, 12);
@@ -471,7 +500,7 @@ add_summary(CertificateInfoDialog* self, GtkBox* box, GTlsCertificate* certifica
     gtk_box_append(GTK_BOX(summary_box), text_box);
 
     GtkWidget* title = create_label(certificate_display_name(certificate).c_str(), GTK_ALIGN_START, true, true);
-    gtk_widget_add_css_class(title, "title-4");
+    gtk_widget_add_css_class(title, "cirrus-row-title");
     limit_label_size(GTK_LABEL(title), 70, 2);
     gtk_box_append(GTK_BOX(text_box), title);
 
@@ -481,6 +510,7 @@ add_summary(CertificateInfoDialog* self, GtkBox* box, GTlsCertificate* certifica
         true,
         true
     );
+    gtk_widget_add_css_class(issuer, "cirrus-row-subtitle");
     limit_label_size(GTK_LABEL(issuer), 90, 2);
     gtk_box_append(GTK_BOX(text_box), issuer);
 
@@ -491,6 +521,7 @@ add_summary(CertificateInfoDialog* self, GtkBox* box, GTlsCertificate* certifica
         true,
         true
     );
+    gtk_widget_add_css_class(expiry, "cirrus-row-subtitle");
     limit_label_size(GTK_LABEL(expiry), 90, 2);
     gtk_box_append(GTK_BOX(text_box), expiry);
     if (expires_at) {
@@ -509,6 +540,7 @@ add_summary(CertificateInfoDialog* self, GtkBox* box, GTlsCertificate* certifica
     gtk_box_append(GTK_BOX(status_box), status_icon);
 
     GtkWidget* status = create_label(certificate_status_text(display_errors).c_str(), GTK_ALIGN_START, true, true);
+    gtk_widget_add_css_class(status, "cirrus-row-subtitle");
     limit_label_size(GTK_LABEL(status), 90, 2);
     gtk_box_append(GTK_BOX(status_box), status);
 
@@ -546,7 +578,7 @@ add_mock_trust_controls(GtkBox* box)
     gtk_widget_set_margin_bottom(expander, 12);
 
     GtkWidget* title = create_label(_("Trust"), GTK_ALIGN_START, false, false);
-    gtk_widget_add_css_class(title, "title-6");
+    gtk_widget_add_css_class(title, "cirrus-row-title");
     gtk_expander_set_label_widget(GTK_EXPANDER(expander), title);
 
     GtkWidget* grid = gtk_grid_new();
@@ -556,11 +588,12 @@ add_mock_trust_controls(GtkBox* box)
     gtk_widget_set_margin_start(grid, 8);
 
     GtkWidget* use_label = create_label(_("When using this certificate:"), GTK_ALIGN_END, false, false);
+    gtk_widget_add_css_class(use_label, "cirrus-row-subtitle");
     gtk_grid_attach(GTK_GRID(grid), use_label, 0, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), create_mock_trust_dropdown(true), 1, 0, 1, 1);
 
     GtkWidget* ssl_label = create_label(_("Secure Sockets Layer (SSL)"), GTK_ALIGN_END, false, false);
-    gtk_widget_add_css_class(ssl_label, "title-6");
+    gtk_widget_add_css_class(ssl_label, "cirrus-row-subtitle");
     gtk_widget_set_margin_top(ssl_label, 16);
     gtk_grid_attach(GTK_GRID(grid), ssl_label, 0, 1, 1, 1);
 
@@ -569,7 +602,7 @@ add_mock_trust_controls(GtkBox* box)
     gtk_grid_attach(GTK_GRID(grid), ssl_dropdown, 1, 1, 1, 1);
 
     GtkWidget* policy_label = create_label(_("X.509 Basic Policy"), GTK_ALIGN_END, false, false);
-    gtk_widget_add_css_class(policy_label, "title-6");
+    gtk_widget_add_css_class(policy_label, "cirrus-row-subtitle");
     gtk_grid_attach(GTK_GRID(grid), policy_label, 0, 2, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), create_mock_trust_dropdown(false), 1, 2, 1, 1);
 
@@ -581,7 +614,7 @@ static GtkWidget*
 create_group_title(const char* text)
 {
     GtkWidget* title = create_label(text, GTK_ALIGN_START, false, false);
-    gtk_widget_add_css_class(title, "title-6");
+    gtk_widget_add_css_class(title, "cirrus-row-title");
     return title;
 }
 
@@ -592,11 +625,12 @@ add_raw_certificate_section(GtkBox* box, GTlsCertificate* certificate)
     gtk_widget_set_margin_bottom(expander, 12);
 
     GtkWidget* title = create_label(_("Raw Certificate"), GTK_ALIGN_START, false, false);
-    gtk_widget_add_css_class(title, "title-6");
+    gtk_widget_add_css_class(title, "cirrus-row-title");
     gtk_expander_set_label_widget(GTK_EXPANDER(expander), title);
 
     GtkWidget* scrolled = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(scrolled), 160);
     gtk_widget_set_margin_top(scrolled, 8);
 
     GtkWidget* text_view = gtk_text_view_new();
@@ -660,7 +694,7 @@ certificate_info_dialog_populate_details(
 
     if (!certificate) {
         GtkWidget* title = create_label(_("No certificate information available"), GTK_ALIGN_START, true, false);
-        gtk_widget_add_css_class(title, "title-4");
+        gtk_widget_add_css_class(title, "cirrus-row-title");
         gtk_box_append(self->details_box, title);
 
         GtkWidget* body = create_label(
@@ -669,12 +703,13 @@ certificate_info_dialog_populate_details(
             true,
             false
         );
-        gtk_widget_set_margin_top(body, 8);
+        gtk_widget_add_css_class(body, "cirrus-row-subtitle");
+        gtk_widget_set_margin_top(body, 6);
         gtk_box_append(self->details_box, body);
         return;
     }
 
-    add_summary(self, self->details_box, certificate, display_errors);
+    add_summary(self->details_box, certificate, display_errors);
     add_mock_trust_controls(self->details_box);
     add_details_group(self, self->details_box, certificate, display_errors);
     add_raw_certificate_section(self->details_box, certificate);
@@ -710,11 +745,12 @@ create_certificate_row(GTlsCertificate* certificate, int depth, const char* role
     gtk_box_append(GTK_BOX(box), labels);
 
     GtkWidget* name = create_label(certificate_display_name(certificate).c_str(), GTK_ALIGN_START, true, false);
+    gtk_widget_add_css_class(name, "cirrus-row-title");
     limit_label_size(GTK_LABEL(name), 70, 1);
     gtk_box_append(GTK_BOX(labels), name);
 
     GtkWidget* role_label = create_label(role, GTK_ALIGN_START, true, false);
-    gtk_widget_add_css_class(role_label, "dim-label");
+    gtk_widget_add_css_class(role_label, "cirrus-row-subtitle");
     gtk_box_append(GTK_BOX(labels), role_label);
 
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
@@ -791,7 +827,7 @@ certificate_info_dialog_new(GTlsCertificate* certificate, GTlsCertificateFlags t
 }
 
 static void
-on_certificate_list_row_selected(GtkListBox* list_box, GtkListBoxRow* row, gpointer user_data)
+on_certificate_list_row_selected(GtkListBox*, GtkListBoxRow* row, gpointer user_data)
 {
     auto self = CERTIFICATE_INFO_DIALOG(user_data);
     if (!row) {
@@ -809,7 +845,7 @@ on_certificate_list_row_selected(GtkListBox* list_box, GtkListBoxRow* row, gpoin
 }
 
 static void
-on_ok_button_clicked(GtkButton* button, gpointer user_data)
+on_ok_button_clicked(CirrusButton*, gpointer user_data)
 {
     auto win = CERTIFICATE_INFO_DIALOG(user_data);
     adw_dialog_close(ADW_DIALOG(win));
@@ -831,6 +867,27 @@ certificate_info_dialog_init(CertificateInfoDialog* win)
     win->uri = NULL;
     win->tls_errors = static_cast<GTlsCertificateFlags>(0);
     gtk_widget_init_template(GTK_WIDGET(win));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(win), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(win), TRUE);
+
+    wrap_in_section_card(win->chain_card_host, GTK_WIDGET(win->chain_card_content), 4, 4);
+    wrap_in_section_card(win->details_card_host, GTK_WIDGET(win->details_card_content), 4, 4);
+
+    // Action footer: Done primary CirrusButton
+    GtkWidget* done_btn = cirrus_button_new(_("Done"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_size_request(done_btn, 88, -1);
+    g_signal_connect(done_btn, "clicked", G_CALLBACK(on_ok_button_clicked), win);
+    gtk_box_append(win->footer_box, done_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(win->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(win), nullptr);
+    win->chrome_card = cirrus_sheet_chrome_new(_("Certificate Information"), body, 620, ADW_DIALOG(win));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(win), win->chrome_card);
+
+    g_signal_connect(win, "map", G_CALLBACK(on_certificate_info_dialog_map), win);
 }
 
 static void
@@ -842,10 +899,16 @@ certificate_info_dialog_class_init(CertificateInfoDialogClass* klass)
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
     gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/certificate_info_dialog.ui");
 
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, chain_card_host);
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, chain_card_content);
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, details_card_host);
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, details_card_content);
+    gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, footer_box);
+
     gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, title_label);
     gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, certificate_list);
     gtk_widget_class_bind_template_child(widget_class, CertificateInfoDialog, details_box);
 
     gtk_widget_class_bind_template_callback(widget_class, on_certificate_list_row_selected);
-    gtk_widget_class_bind_template_callback(widget_class, on_ok_button_clicked);
 }

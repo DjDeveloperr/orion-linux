@@ -2,82 +2,105 @@ using Gtk 4.0;
 using Adw 1;
 
 template $AuthDialog: Adw.Dialog {
-  content-width: 400;
-  content-height: 250;
-  title: _("Auth Dialog");
+  content-width: 440;
+  title: _("Sign In");
+  name: "auth-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Box {
+  Box sheet_body {
     orientation: vertical;
-    margin-start: 20;
-    margin-end: 20;
-    Box {
-      margin-top: 20;
-      orientation: vertical;
-      halign: start;
-      spacing: 5;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
-      Label log_in_host_label{
-       styles [
-        "bold-text"
-        ]
-        halign: start;
-        hexpand: false;
-        justify: left;
-      }
-      Label security_label{
-       styles [
-        "bold-text"
-        ]
-        halign: start;
-        hexpand: false;
-        justify: left;
-      }
-    }
-    Box{
-      margin-top: 20;
-      margin-bottom: 10;
-      orientation: vertical;
-      spacing: 5;
-      Entry username_entry{
-        placeholder-text: _("Username");
-      }
-      PasswordEntry password_entry{
-        placeholder-text: _("Password");
-      }
-      CheckButton remember_checkbox{
-        label: _("Remember this password");
-      }
-    }
-    Separator {
-      orientation: horizontal;
-    }
     Box {
+      orientation: vertical;
+      spacing: 4;
+      margin-start: 4;
+      margin-end: 4;
+
+      Label log_in_host_label {
+        styles ["cirrus-row-title"]
+        halign: start;
+        xalign: 0;
+        wrap: true;
+      }
+
+      Label security_label {
+        styles ["cirrus-row-subtitle"]
+        halign: start;
+        xalign: 0;
+        wrap: true;
+      }
+    }
+
+    Box {
+      orientation: vertical;
+      spacing: 6;
+      hexpand: true;
+
+      Label {
+        label: _("Credentials");
+        halign: start;
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
+      }
+
+      Box credentials_card_host {
+        orientation: vertical;
+        hexpand: true;
+
+        Box credentials_card_content {
+          orientation: vertical;
+          spacing: 8;
+          hexpand: true;
+
+          Label {
+            label: _("Username");
+            halign: start;
+            xalign: 0;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry username_entry {
+            hexpand: true;
+            halign: fill;
+            placeholder-text: _("Username");
+          }
+
+          Label {
+            label: _("Password");
+            halign: start;
+            xalign: 0;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          PasswordEntry password_entry {
+            hexpand: true;
+            halign: fill;
+            show-peek-icon: true;
+            placeholder-text: _("Password");
+          }
+
+          CheckButton remember_checkbox {
+            label: _("Remember this password");
+            margin-top: 6;
+          }
+        }
+      }
+    }
+
+    Box footer_box {
       orientation: horizontal;
-      margin-top: 10;
-      margin-bottom: 20;
       spacing: 10;
       halign: end;
-
-      Button cancel_button {
-        label: _("Cancel");
-        hexpand: true; 
-        halign: fill; 
-        valign: center;
-        clicked => $on_cancel_button_clicked();
-      }
-      Button log_in_button{
-        label: _("Log in");
-        styles ["suggested-action"]
-        hexpand: true; 
-        halign: fill; 
-        valign: center;
-        clicked => $on_log_in_button_clicked();
-      }
+      hexpand: true;
+      margin-top: 4;
     }
   }
-}
-
-SizeGroup {
-  mode: horizontal;
-  widgets [log_in_button, cancel_button]
 }

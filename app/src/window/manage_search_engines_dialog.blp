@@ -2,63 +2,65 @@ using Gtk 4.0;
 using Adw 1;
 
 template $ManageSearchEnginesDialog: Adw.Dialog {
-  content-width: 900;
-  content-height: 300;
+  content-width: 840;
   title: _("Manage Search Engines");
-  //TODO: set name
+  name: "manage-search-engines-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    content: Box { //inner table  
-      vexpand:true;
-      hexpand:true;
-      ScrolledWindow {
-        hexpand:true;
-        vexpand:true;
-        ColumnView search_engines_column_view {
-          margin-top:10;
-          margin-start:20;
-          margin-end:20;
-          styles ["frame"]
-        }
-      }
-    };
-    [bottom]
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 14;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
+
     Box {
-      valign:end;
-      hexpand:true;
-      Box {
-        margin-top:20;
-        margin-bottom:20;
-        margin-start:20;
-        margin-end:20;
-        spacing:0;
-        hexpand:true;
-        halign:start;
-        Button  {
-          valign:center;
-          icon-name: "plus-large-symbolic";
-          clicked => $on_plus_button_clicked();
-        }
-        Button  {
-          margin-start: 4;
-          valign:center;
-          icon-name: "minus-large-symbolic";
-          clicked => $on_minus_button_clicked();
+      orientation: vertical;
+      spacing: 6;
+      hexpand: true;
+      vexpand: true;
+
+      Label {
+        label: _("Search Engines");
+        halign: start;
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
+      }
+
+      Box list_card_host {
+        orientation: vertical;
+        hexpand: true;
+        vexpand: true;
+
+        Box list_card_content {
+          orientation: vertical;
+          hexpand: true;
+          vexpand: true;
+
+          ScrolledWindow {
+            hexpand: true;
+            vexpand: true;
+            min-content-height: 260;
+            max-content-height: 420;
+
+            ColumnView search_engines_column_view {
+              hexpand: true;
+              vexpand: true;
+            }
+          }
         }
       }
-      Box {
-        margin-top:20;
-        margin-bottom:20;
-        margin-start:20;
-        margin-end:20;
-        halign:end;
-        Button doneButton {
-          valign:center;
-          styles ["suggested-action"]
-          label:_("Done");
-          clicked => $on_done_button_clicked();
-        }
-      }
+    }
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 8;
+      halign: fill;
+      hexpand: true;
+      margin-top: 4;
     }
   }
 }

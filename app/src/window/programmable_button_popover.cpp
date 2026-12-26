@@ -1,6 +1,7 @@
 
 #include "app.h"
 
+#include <glib/gi18n.h>
 #include <gtk/gtk.h>
 #include <adwaita.h>
 
@@ -10,6 +11,7 @@
 #include <common/src/log.h>
 #include <common/src/defer.h>
 
+#include "cirruskit/cirrus_controls.h"
 #include "programmable_button_popover.h"
 #include "util/action_util.h"
 #include "util/menu_util.h"
@@ -17,7 +19,6 @@
 #include "window/columnview/orion_filter_selection_model.h"
 #include "window/accelerator_widget/orion_accelerator_entry.h"
 #include "window/main_menu/main_menu.h"
-#include "window/columnview/orion_filter_selection_model.h"
 
 #include "data_item/menu_item.h"
 
@@ -32,12 +33,18 @@ namespace {
 }
 struct _ProgrammableButtonPopover
 {
-	GtkPopover parent;
+    GtkPopover parent;
+
+    GtkBox* glass_host;
+    GtkBox* content_box;
+    GtkBox* actions_box;
+    CirrusGlassCard* glass_card;
 
     GtkEntry* title_entry;
 
 #ifdef ENABLE_ADW_17_API
     AdwToggleGroup* icon_toggle_group;
+    GtkGridView* icon_grid_view;
 #endif
     AdwViewStack* view_stack;
 
@@ -50,7 +57,6 @@ struct _ProgrammableButtonPopover
     GtkDropDown* code_language_dropdown;
     GtkCheckButton* show_output_in_sidebar_check_button;
 
-    GtkGridView* icon_grid_view;
     GtkFilter* icon_filter;
 
     OrionAcceleratorEntry* accelerator_entry;
@@ -114,13 +120,13 @@ programmable_button_popover_new(orion::ProgrammableButtonId id)
 }
 
 static void
-on_cancel_clicked(GtkButton* button, gpointer user_data)
+on_cancel_clicked(CirrusButton*, gpointer user_data)
 {
     gtk_popover_popdown(GTK_POPOVER(user_data));
 }
 
 static void
-on_save_clicked(GtkButton* button, ProgrammableButtonPopover* self)
+on_save_clicked(CirrusButton*, ProgrammableButtonPopover* self)
 {
     defer([self]{ gtk_popover_popdown(GTK_POPOVER(self)); });
 
@@ -320,8 +326,9 @@ join_strv_and_str(GObject* this_object, const char* str, const GStrv strv)
 }
 
 static void
-on_custom_icon_selection_changed(GtkSelectionModel* model, guint pos, guint n_items, ProgrammableButtonPopover* self)
+on_custom_icon_selection_changed(GtkSelectionModel* model, guint, guint, ProgrammableButtonPopover* self)
 {
+#ifdef ENABLE_ADW_17_API
     GtkBitset* selection = gtk_selection_model_get_selection(model);
     defer([selection]{ gtk_bitset_unref(selection); });
     if(!gtk_bitset_get_size(selection)) return;
@@ -334,6 +341,20 @@ on_custom_icon_selection_changed(GtkSelectionModel* model, guint pos, guint n_it
     {
         adw_toggle_set_icon_name(adw_toggle_group_get_toggle(self->icon_toggle_group, n_toggles-1), gtk_string_object_get_string(item));
     }
+#else
+    (void)model;
+    (void)self;
+#endif
+}
+
+static void
+programmable_button_popover_map(GtkWidget* widget)
+{
+    GTK_WIDGET_CLASS(programmable_button_popover_parent_class)->map(widget);
+    ProgrammableButtonPopover* self = PROGRAMMABLE_BUTTON_POPOVER(widget);
+    if (self->glass_card) {
+        cirrus_glass_card_animate_entrance(self->glass_card);
+    }
 }
 
 static void
@@ -341,7 +362,28 @@ programmable_button_popover_init(ProgrammableButtonPopover* win)
 {
     std::construct_at(&win->cpp_data);
     g_type_ensure(APP_TYPE_MENU_ITEM);
-	gtk_widget_init_template(GTK_WIDGET(win));
+    gtk_widget_init_template(GTK_WIDGET(win));
+
+    // Wrap template content_box inside a pure-GPU CirrusGlassCard (CK_CARD_POPOVER)
+    g_object_ref(win->content_box);
+    gtk_box_remove(win->glass_host, GTK_WIDGET(win->content_box));
+    GtkWidget* glass_card = cirrus_glass_card_new(CK_CARD_POPOVER, 16.0f);
+    gtk_widget_set_hexpand(glass_card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(glass_card), GTK_WIDGET(win->content_box));
+    gtk_box_append(win->glass_host, glass_card);
+    g_object_unref(win->content_box);
+    win->glass_card = CIRRUS_GLASS_CARD(glass_card);
+
+    // Footer CirrusButtons: Cancel (secondary) + Save (primary)
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(cancel_btn, 84, -1);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel_clicked), win);
+    gtk_box_append(win->actions_box, cancel_btn);
+
+    GtkWidget* save_btn = cirrus_button_new(_("Save"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_size_request(save_btn, 84, -1);
+    g_signal_connect(save_btn, "clicked", G_CALLBACK(on_save_clicked), win);
+    gtk_box_append(win->actions_box, save_btn);
 
 #ifdef ENABLE_ADW_17_API
     std::vector<std::string> toggle_icon_names = get_toggle_group_icons();
@@ -359,7 +401,6 @@ programmable_button_popover_init(ProgrammableButtonPopover* win)
         }
         adw_toggle_group_add(win->icon_toggle_group, toggle);
     }
-#endif
 
     OrionApp* app = ORION_APP(g_application_get_default());
     GtkStringList* list = orion_app_get_icon_theme_string_list(app);
@@ -371,9 +412,9 @@ programmable_button_popover_init(ProgrammableButtonPopover* win)
     win->icon_filter = GTK_FILTER(g_object_ref(gtk_custom_filter_new(icon_grid_view_filter, win, NULL)));
     orion_filter_selection_model_set_filter(filtered_model, win->icon_filter);
     gtk_grid_view_set_model(win->icon_grid_view, GTK_SELECTION_MODEL(filtered_model));
+#endif
 
     GListModel* main_menu_model = create_main_menu_list_model();
-    //orion::log_debug("%i", g_list_model_get_n_items(main_menu_model));
     GtkSelectionModel* main_menu_selection_model = GTK_SELECTION_MODEL(gtk_single_selection_new(main_menu_model));
     OrionFilterSelectionModel* main_menu_filtered_model = orion_filter_selection_model_new(main_menu_selection_model);
     g_object_unref(main_menu_selection_model);
@@ -387,6 +428,8 @@ programmable_button_popover_dispose(GObject* object)
 {
     ProgrammableButtonPopover* self = PROGRAMMABLE_BUTTON_POPOVER(object);
     g_clear_object(&self->icon_filter);
+    self->glass_card = nullptr;
+    gtk_widget_dispose_template(GTK_WIDGET(self), PROGRAMMABLE_BUTTON_POPOVER_TYPE);
     G_OBJECT_CLASS(programmable_button_popover_parent_class)->dispose(object);
 }
 
@@ -617,26 +660,30 @@ programmable_button_popover_class_init(ProgrammableButtonPopoverClass* klass)
     g_object_class_install_properties(object_class, N_PROPS, obj_properties);
 
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
-	gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/programmable_button_popover.ui");
+    widget_class->map = programmable_button_popover_map;
+    gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/programmable_button_popover.ui");
 
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, title_entry);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, glass_host);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, content_box);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, actions_box);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, title_entry);
 #ifdef ENABLE_ADW_17_API
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, icon_toggle_group);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, icon_toggle_group);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, icon_grid_view);
 #endif
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, view_stack);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, menu_item_dropdown);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, target_url_entry);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, open_in_dropdown);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, code_text_view);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, code_language_dropdown);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, icon_grid_view);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, accelerator_entry);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, menu_button);
-	gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, show_output_in_sidebar_check_button);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, view_stack);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, menu_item_dropdown);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, target_url_entry);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, open_in_dropdown);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, code_text_view);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, code_language_dropdown);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, accelerator_entry);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, menu_button);
+    gtk_widget_class_bind_template_child(widget_class, ProgrammableButtonPopover, show_output_in_sidebar_check_button);
 
-    gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_save_clicked);
+#ifdef ENABLE_ADW_17_API
     gtk_widget_class_bind_template_callback(widget_class, on_icon_search_entry_search_changed);
     gtk_widget_class_bind_template_callback(widget_class, path_to_string);
     gtk_widget_class_bind_template_callback(widget_class, join_strv_and_str);
+#endif
 }

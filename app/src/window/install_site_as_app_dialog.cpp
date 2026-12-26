@@ -14,6 +14,7 @@
 #include <common/src/uri.h>
 
 #include "../app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "install_site_as_app_dialog.h"
 #include "util/dialog_util.h"
 #include "util/ref_util.h"
@@ -24,6 +25,16 @@ struct _InstallSiteAsAppDialog
 {
     AdwDialog parent;
 
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* details_card_host;
+    GtkBox* details_card_content;
+    GtkBox* options_card_host;
+    GtkBox* options_card_content;
+    GtkBox* browse_button_host;
+    GtkBox* location_button_host;
+    GtkBox* footer_box;
+
     GtkImage* app_icon_image;
     GtkLabel* site_title_label;
     GtkLabel* site_url_label;
@@ -31,7 +42,7 @@ struct _InstallSiteAsAppDialog
     GtkEntry* url_entry;
     GtkLabel* location_label;
     GtkLabel* error_label;
-    GtkButton* create_button;
+    CirrusButton* create_button;
 
     GdkTexture* icon_texture;
     gboolean populated;
@@ -160,10 +171,27 @@ run_helper_async(std::vector<std::string> args)
 
 } // namespace
 
+static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child, int pad_v, int pad_h)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), pad_v, pad_h, pad_v, pad_h);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
 AdwDialog*
 install_site_as_app_dialog_new()
 {
-    return ADW_DIALOG(g_object_new(INSTALL_SITE_AS_APP_DIALOG_TYPE, NULL));
+    auto* dialog = INSTALL_SITE_AS_APP_DIALOG(g_object_new(INSTALL_SITE_AS_APP_DIALOG_TYPE, NULL));
+    if (dialog->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(dialog->chrome_card));
+    }
+    return ADW_DIALOG(dialog);
 }
 
 static void
@@ -177,7 +205,7 @@ update_install_button_state(InstallSiteAsAppDialog* self)
 }
 
 static void
-on_fields_changed(GtkEditable* editable, gpointer user_data)
+on_fields_changed(GtkEditable*, gpointer user_data)
 {
     InstallSiteAsAppDialog* self = INSTALL_SITE_AS_APP_DIALOG(user_data);
     gtk_widget_set_visible(GTK_WIDGET(self->error_label), FALSE);
@@ -185,13 +213,13 @@ on_fields_changed(GtkEditable* editable, gpointer user_data)
 }
 
 static void
-on_cancel_clicked(GtkButton* button, gpointer user_data)
+on_cancel_clicked(CirrusButton*, gpointer user_data)
 {
     adw_dialog_close(ADW_DIALOG(user_data));
 }
 
 static void
-on_create_clicked(GtkButton* button, gpointer user_data)
+on_create_clicked(CirrusButton*, gpointer user_data)
 {
     InstallSiteAsAppDialog* self = INSTALL_SITE_AS_APP_DIALOG(user_data);
 
@@ -312,7 +340,7 @@ on_icon_file_chosen(GObject* source_object, GAsyncResult* res, gpointer user_dat
 }
 
 static void
-on_app_icon_browse_clicked(GtkButton* button, gpointer user_data)
+on_app_icon_browse_clicked(CirrusButton*, gpointer user_data)
 {
     InstallSiteAsAppDialog* self = INSTALL_SITE_AS_APP_DIALOG(user_data);
     GtkFileDialog* file_dialog = gtk_file_dialog_new();
@@ -340,7 +368,7 @@ on_app_icon_browse_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
-on_location_browse_clicked(GtkButton* button, gpointer user_data)
+on_location_browse_clicked(CirrusButton*, gpointer user_data)
 {
     std::filesystem::path dir = applications_dir();
     std::error_code ec;
@@ -420,6 +448,42 @@ install_site_as_app_dialog_init(InstallSiteAsAppDialog* self)
     self->icon_texture = nullptr;
     self->populated = FALSE;
     gtk_widget_init_template(GTK_WIDGET(self));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(self), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(self), TRUE);
+
+    wrap_in_section_card(self->details_card_host, GTK_WIDGET(self->details_card_content), 12, 14);
+    wrap_in_section_card(self->options_card_host, GTK_WIDGET(self->options_card_content), 10, 14);
+
+    // Options CirrusButtons
+    GtkWidget* browse_btn = cirrus_button_new(_("Choose Image…"), CK_BUTTON_SECONDARY);
+    g_signal_connect(browse_btn, "clicked", G_CALLBACK(on_app_icon_browse_clicked), self);
+    gtk_box_append(self->browse_button_host, browse_btn);
+
+    GtkWidget* location_btn = cirrus_button_new_icon("folder-open-symbolic", CK_BUTTON_ICON_CIRCLE);
+    gtk_widget_set_tooltip_text(location_btn, _("Open Applications Folder"));
+    g_signal_connect(location_btn, "clicked", G_CALLBACK(on_location_browse_clicked), self);
+    gtk_box_append(self->location_button_host, location_btn);
+
+    // Action footer CirrusButtons
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_size_request(cancel_btn, 88, -1);
+    g_signal_connect(cancel_btn, "clicked", G_CALLBACK(on_cancel_clicked), self);
+    gtk_box_append(self->footer_box, cancel_btn);
+
+    GtkWidget* create_btn = cirrus_button_new(_("Install"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_size_request(create_btn, 96, -1);
+    g_signal_connect(create_btn, "clicked", G_CALLBACK(on_create_clicked), self);
+    self->create_button = CIRRUS_BUTTON(create_btn);
+    gtk_box_append(self->footer_box, create_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(self->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), nullptr);
+    self->chrome_card = cirrus_sheet_chrome_new(_("Install Site as App"), body, 460, ADW_DIALOG(self));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), self->chrome_card);
+
     g_signal_connect(self, "map", G_CALLBACK(on_dialog_map), nullptr);
 }
 
@@ -432,6 +496,15 @@ install_site_as_app_dialog_class_init(InstallSiteAsAppDialogClass* klass)
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
     gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/install_site_as_app_dialog.ui");
 
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, details_card_host);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, details_card_content);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, options_card_host);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, options_card_content);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, browse_button_host);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, location_button_host);
+    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, footer_box);
+
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, app_icon_image);
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, site_title_label);
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, site_url_label);
@@ -439,11 +512,6 @@ install_site_as_app_dialog_class_init(InstallSiteAsAppDialogClass* klass)
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, url_entry);
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, location_label);
     gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, error_label);
-    gtk_widget_class_bind_template_child(widget_class, InstallSiteAsAppDialog, create_button);
 
     gtk_widget_class_bind_template_callback(widget_class, on_fields_changed);
-    gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_create_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_app_icon_browse_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_location_browse_clicked);
 }
