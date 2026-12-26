@@ -161,6 +161,10 @@ private:
 
 };
 
+void apply_extension_action_state_to_button(
+    GtkWidget* extension_button_box,
+    const WebExtensionActionState& state);
+
 } // namespace WebExtensions
 
 using WebExtensions::WebExtensionWebViewFactory;

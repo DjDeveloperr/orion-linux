@@ -33,3 +33,10 @@ void orion_tab_anim_mark_closing(AdwTabPage* page);
 // then invoke `on_done` exactly once. If no bound box is visible/drawable or animations are disabled,
 // `on_done` is invoked immediately.
 void orion_tab_anim_animate_close(AdwTabPage* page, std::function<void()> on_done);
+
+// Capture visual positions of all currently visible tab boxes under `root` (or all windows if NULL)
+// before reordering/inserting/moving tabs so they smoothly FLIP-slide to their new slots on GPU.
+void orion_tab_anim_snapshot_positions(GtkWidget* root);
+
+// Track the currently dragged tab page so `.orion-tab-dragging` stays attached across GtkListView recycling.
+void orion_tab_anim_set_dragged_page(AdwTabPage* page);

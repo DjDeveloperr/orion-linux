@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="app/data/icons/dew-logo.png" alt="Dew logo" width="128" height="128">
+<img src="app/data/icons/cirrus-logo.png" alt="Cirrus logo" width="128" height="128">
 
-# Dew
+# Cirrus
 
 *(built on DoublOne Orion for Linux)*
 

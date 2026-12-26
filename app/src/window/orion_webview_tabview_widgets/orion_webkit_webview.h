@@ -26,4 +26,12 @@ void orion_webkit_webview_set_preview_erased(OrionWebkitWebview* self, std::stri
 void orion_webkit_webview_update_preview_erased_selectors(OrionWebkitWebview* self, std::string_view selectors);
 gboolean orion_webkit_webview_get_last_bar_background(OrionWebkitWebview* self, GdkRGBA* out_bg);
 
+const char* orion_webkit_webview_get_crashed_uri(OrionWebkitWebview* self);
+void orion_webkit_webview_clear_crashed_uri(OrionWebkitWebview* self);
+
+gboolean orion_webkit_webview_get_is_capturing_camera(OrionWebkitWebview* self);
+gboolean orion_webkit_webview_get_is_capturing_microphone(OrionWebkitWebview* self);
+gboolean orion_webkit_webview_get_is_capturing_display(OrionWebkitWebview* self);
+gboolean orion_webkit_webview_get_is_capturing_media(OrionWebkitWebview* self);
+
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT

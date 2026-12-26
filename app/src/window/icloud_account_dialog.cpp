@@ -530,7 +530,7 @@ icloud_account_dialog_present(
         AdwPreferencesGroup* grp = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
         adw_preferences_group_set_title(grp, "Connected Account");
         adw_preferences_group_set_description(
-            grp, "Dew reads passwords and verification codes from your local iCloud Keychain daemon."
+            grp, "Cirrus reads passwords and verification codes from your local iCloud Keychain daemon."
         );
 
         AdwActionRow* acc_row = ADW_ACTION_ROW(adw_action_row_new());

@@ -251,8 +251,68 @@ orion_webview_tab_view_transfer_page(
             orion::log_verbose("orion_webview_tab_view_transfer_page: tab_id=%lld target_window_id=%lld to_pos=%d",
                 tab_id.value, target_window_id.value, tmp_pos
             );
+            GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+            orion_tab_anim_snapshot_positions(root ? GTK_WIDGET(root) : nullptr);
             adw_tab_view_transfer_page(original_view, page, view->tab_view, tmp_pos);
         });
+}
+
+void
+orion_webview_tab_view_persist_page_order(OrionWebviewTabView* view, AdwTabPage* page)
+{
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_VIEW(view));
+    if (!page || !view->tab_view) return;
+
+    const int position = adw_tab_view_get_page_position(view->tab_view, page);
+    if (position < 0) return;
+
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
+    if (!container) return;
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+    if (!root || !IS_MAIN_WINDOW(root)) return;
+    MainWindow* win = MAIN_WINDOW(root);
+    orion::WindowId window_id = main_window_get_window_id(win);
+
+    const bool is_pinned = adw_tab_page_get_pinned(page);
+    const int n_pinned_pages = adw_tab_view_get_n_pinned_pages(view->tab_view);
+    const int n_pages = adw_tab_view_get_n_pages(view->tab_view);
+    const int n_unpinned_pages = n_pages - n_pinned_pages;
+
+    orion::TabId tab_after{};
+    orion::TabId parent_id{};
+    const int position_in_unpinned = position - n_pinned_pages;
+
+    if (!is_pinned && n_unpinned_pages > 1) {
+        if (position_in_unpinned == 0) {
+            AdwTabPage* next_page = adw_tab_view_get_nth_page(view->tab_view, position + 1);
+            OrionWebviewTabContainer* next_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(next_page));
+            tab_after = orion_webview_tab_container_get_id(next_container);
+            parent_id = 0;
+        } else if (position_in_unpinned == n_unpinned_pages - 1) {
+            parent_id = 0;
+        } else {
+            AdwTabPage* next_page = adw_tab_view_get_nth_page(view->tab_view, position + 1);
+            OrionWebviewTabContainer* next_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(next_page));
+            tab_after = orion_webview_tab_container_get_id(next_container);
+            parent_id = orion_webview_tab_container_get_parent_id(next_container);
+        }
+    } else if (is_pinned) {
+        parent_id = 0;
+        if (position + 1 < n_pinned_pages) {
+            AdwTabPage* next_page = adw_tab_view_get_nth_page(view->tab_view, position + 1);
+            OrionWebviewTabContainer* next_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(next_page));
+            tab_after = orion_webview_tab_container_get_id(next_container);
+        } else if (position + 1 < n_pages) {
+            AdwTabPage* next_page = adw_tab_view_get_nth_page(view->tab_view, position + 1);
+            OrionWebviewTabContainer* next_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(next_page));
+            tab_after = orion_webview_tab_container_get_id(next_container);
+        } else {
+            tab_after = 0;
+        }
+    }
+
+    orion_webview_tab_container_move_to_window(container, window_id, tab_after, parent_id, false);
 }
 
 OrionWebviewTabContent*
@@ -1312,9 +1372,14 @@ orion_webview_tab_view_reorder_page(OrionWebviewTabView* view, AdwTabPage* page,
         }
     }
     //if pos is higher than this page's original position, we should insert into pos-1 as new position
-    adw_tab_view_reorder_page(view->tab_view, page, pos<old_pos?pos:pos-1);
+    const int target_pos = pos < old_pos ? pos : pos - 1;
+    if (target_pos != old_pos && target_pos >= 0 && target_pos < len) {
+        GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
+        orion_tab_anim_snapshot_positions(root ? GTK_WIDGET(root) : nullptr);
+        adw_tab_view_reorder_page(view->tab_view, page, target_pos);
+    }
     orion_webview_tab_container_set_content_seq_num(container, seq_num, UpdateBackend::no);
-    orion::log_verbose("orion_webview_tab_view_reorder_page: attempted reordering page with id %ld to pos %i", orion_webview_tab_container_get_id(container).value, pos<old_pos?pos:pos-1);
+    orion::log_verbose("orion_webview_tab_view_reorder_page: attempted reordering page with id %ld to pos %i", orion_webview_tab_container_get_id(container).value, target_pos);
 }
 
 void

@@ -27,7 +27,7 @@ static_assert(alignof(std::atomic<uint32_t>) == alignof(uint32_t), "futex requir
 static_assert(std::atomic<uint32_t>::is_always_lock_free, "wake_seq must be lock-free");
 
 constexpr uint64_t kNsPerSec = 1'000'000'000ULL;
-constexpr uint64_t kCrtcProbeIntervalNs = 2'000'000'000ULL;
+constexpr uint64_t kCrtcProbeIntervalNs = 60'000'000'000ULL;
 constexpr uint64_t kMaxPhaseCarryNs = 500'000'000ULL;
 
 struct ThreadPacerState {
@@ -236,7 +236,12 @@ detect_on_battery_in_dir(const char* power_supply_dir) noexcept
                     any_battery_discharging = true;
                 }
             }
-        } else if (equals_ignore_case(buf, "Mains")) {
+        } else if (equals_ignore_case(buf, "Mains") ||
+                   equals_ignore_case(buf, "USB") ||
+                   equals_ignore_case(buf, "USB_PD") ||
+                   equals_ignore_case(buf, "USB_C") ||
+                   equals_ignore_case(buf, "USB_DCP") ||
+                   equals_ignore_case(buf, "USB_CDP")) {
             if (read_small_file_trimmed(base + "/online", buf, sizeof(buf))) {
                 if (std::string_view(buf) == "1") {
                     any_mains_online = true;

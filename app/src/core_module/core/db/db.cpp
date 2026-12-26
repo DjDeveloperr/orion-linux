@@ -36,17 +36,18 @@ Db::open(const std::string& path, int flags)
     }
 
     VERIFY(exec("PRAGMA foreign_keys = ON;"));    // enables foreign keys (they are disabled by default)
-    //VERIFY(exec("PRAGMA strict = ON;"));          // does not do anything (must be used in CREATE TABLE statements instead)
 
-    VERIFY(exec("PRAGMA journal_mode = WAL;"));   // better concurrency and performance (can still DROP/CREATE indexes mid-TX so DELETE mode not needed)
-    //VERIFY(exec("PRAGMA journal_mode = DELETE;"));   // can DROP/CREATE indexes mid-TX, but less performant than WAL mode
-    
-    VERIFY(exec("PRAGMA synchronous = FULL;"));   // slower, but very durable and safe
-    //VERIFY(exec("PRAGMA synchronous = NORMAL;")); // faster but less durable than FULL mode
-    //VERIFY(exec("PRAGMA synchronous = OFF;")); // fastest, but not durable (can lose data on crash)
+    if (m_path != ":memory:") {
+        VERIFY(exec("PRAGMA journal_mode = WAL;"));
+        // WAL + NORMAL is crash-safe and avoids per-commit fsync() stalls on NVMe/SSD.
+        VERIFY(exec("PRAGMA synchronous = NORMAL;"));
+        VERIFY(exec("PRAGMA busy_timeout = 5000;"));
+        // 64 MB mmap enables zero-copy reads (great on 16KB-page ARM64 Linux).
+        (void)exec("PRAGMA mmap_size = 67108864;");
+    }
 
     VERIFY(exec("PRAGMA temp_store = MEMORY;"));  // faster temp tables (used for sorting, etc.), uses RAM
-    VERIFY(exec("PRAGMA cache_size = -2000;"));   // sets page cache to 2 MB in memory (minus sign means KB)
+    VERIFY(exec("PRAGMA cache_size = -8000;"));   // 8 MB page cache in memory (minus sign means KB)
     
     //VERIFY(exec("PRAGMA locking_mode = EXCLUSIVE;")); // avoids "database is locked" errors, but requires exclusive access
 

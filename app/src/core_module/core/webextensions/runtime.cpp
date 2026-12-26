@@ -262,11 +262,41 @@ NativeBridgeContext::on_native_call(const std::string& message_json)
 #endif
     const bool is_v2 = payload.version.value_or(1) == 2;
     const auto permissions = permissions_for_extension(*extension_id);
-    const auto impls = WebExtensions::make_implementations(runtime);
-    const auto impls_v2 = WebExtensions::v2::make_implementations(runtime);
-    const bool handled = is_v2
-        ? v2::native_call_bridge_received(promise, clazz, function, arguments_json, *web_view_bridge, extension_id->value, m_script_world, m_security_profile, permissions, impls_v2, error)
-        : WebExtensions::native_call_bridge_received(promise, clazz, function, arguments_json, *web_view_bridge, extension_id->value, m_script_world, impls, error);
+    const auto has_perm = [&](const char* perm) {
+        return std::find(permissions.begin(), permissions.end(), perm) != permissions.end();
+    };
+    bool handled = false;
+    if(is_v2 && clazz == "Commands") {
+        handled = static_cast<CommandsImpl*>(runtime)->handle_call(
+            promise, function, arguments_json, *web_view_bridge,
+            extension_id->value, m_script_world, m_security_profile, error);
+    } else if(is_v2 && clazz == "Cookies") {
+        if(!has_perm("cookies")) {
+            error = "Missing cookies permission";
+            handled = false;
+        } else {
+            handled = static_cast<CookiesImpl*>(runtime)->handle_call(
+                promise, function, arguments_json, *web_view_bridge,
+                extension_id->value, m_script_world, m_security_profile, error);
+        }
+    } else if(is_v2 && clazz == "DeclarativeNetRequest") {
+        if(!has_perm("declarativeNetRequest")
+            && !has_perm("declarativeNetRequestWithHostAccess")
+            && !has_perm("declarativeNetRequestFeedback")) {
+            error = "Missing declarativeNetRequest permission";
+            handled = false;
+        } else {
+            handled = static_cast<DeclarativeNetRequestImpl*>(runtime)->handle_call(
+                promise, function, arguments_json, *web_view_bridge,
+                extension_id->value, m_script_world, m_security_profile, error);
+        }
+    } else {
+        const auto impls = WebExtensions::make_implementations(runtime);
+        const auto impls_v2 = WebExtensions::v2::make_implementations(runtime);
+        handled = is_v2
+            ? v2::native_call_bridge_received(promise, clazz, function, arguments_json, *web_view_bridge, extension_id->value, m_script_world, m_security_profile, permissions, impls_v2, error)
+            : WebExtensions::native_call_bridge_received(promise, clazz, function, arguments_json, *web_view_bridge, extension_id->value, m_script_world, impls, error);
+    }
     if(!handled) {
         error = "while calling " + clazz + "." + function + "(" + arguments_json +  "): " + error;
         handle_error(error);
@@ -320,11 +350,26 @@ NativeBridgeContext::on_native_event(const std::string& message_json)
 #endif
     const bool is_v2 = payload.version.value_or(1) == 2;
     const auto permissions = permissions_for_extension(*extension_id);
-    const auto impls = WebExtensions::make_implementations(runtime);
-    const auto impls_v2 = WebExtensions::v2::make_implementations(runtime);
-    const bool handled = is_v2
-        ? v2::native_event_bridge_received(listener, clazz, event, command, registration_arguments_json, *web_view_bridge, extension_id->value, m_script_world, m_security_profile, permissions, impls_v2, error)
-        : WebExtensions::native_event_bridge_received(listener, clazz, event, command, *web_view_bridge, extension_id->value, m_script_world, impls, error);
+    bool handled = false;
+    if(is_v2 && clazz == "Commands") {
+        handled = static_cast<CommandsImpl*>(runtime)->handle_event(
+            listener, event, command, registration_arguments_json, *web_view_bridge,
+            extension_id->value, m_script_world, m_security_profile, error);
+    } else if(is_v2 && clazz == "Cookies") {
+        handled = static_cast<CookiesImpl*>(runtime)->handle_event(
+            listener, event, command, registration_arguments_json, *web_view_bridge,
+            extension_id->value, m_script_world, m_security_profile, error);
+    } else if(is_v2 && clazz == "DeclarativeNetRequest") {
+        handled = static_cast<DeclarativeNetRequestImpl*>(runtime)->handle_event(
+            listener, event, command, registration_arguments_json, *web_view_bridge,
+            extension_id->value, m_script_world, m_security_profile, error);
+    } else {
+        const auto impls = WebExtensions::make_implementations(runtime);
+        const auto impls_v2 = WebExtensions::v2::make_implementations(runtime);
+        handled = is_v2
+            ? v2::native_event_bridge_received(listener, clazz, event, command, registration_arguments_json, *web_view_bridge, extension_id->value, m_script_world, m_security_profile, permissions, impls_v2, error)
+            : WebExtensions::native_event_bridge_received(listener, clazz, event, command, *web_view_bridge, extension_id->value, m_script_world, impls, error);
+    }
     if(!handled) {
         error = "while calling " + clazz + "." + event + "." + command + "(" + std::to_string(listener) +  "): " + error;
         handle_error(error);
@@ -385,6 +430,8 @@ WebExtensionsRuntimeImpl::initialize()
     auto* api = &profile_world->core_api();
     initialize_implementations(
         m_profile_world, static_cast<StorageV2Impl*>(this));
+    static_cast<TabsV2Impl*>(this)->initialize_observers();
+    static_cast<WindowsImpl*>(this)->initialize_observers();
     m_extensions_change_id = api->extensions_change().add_observer(
     [profile_world=m_profile_world](const ExtensionsChange& extensions_change){
         auto world = profile_world.lock();
@@ -404,8 +451,15 @@ WebExtensionsRuntimeImpl::~WebExtensionsRuntimeImpl()
         profile_world->core_api().extensions_change().remove_observer(
             m_extensions_change_id);
     }
+    static_cast<TabsV2Impl*>(this)->cleanup();
+    static_cast<WindowsImpl*>(this)->cleanup();
+    static_cast<RuntimeImpl*>(this)->close_all_native_ports();
     static_cast<ContextMenusV2Impl*>(this)->clear_all();
     static_cast<ActionV2Impl*>(this)->clear_all();
+    static_cast<ScriptingV2Impl*>(this)->clear_all();
+    static_cast<WebNavigationV2Impl*>(this)->clear_all();
+    static_cast<CommandsImpl*>(this)->clear_all();
+    static_cast<DeclarativeNetRequestImpl*>(this)->clear_all();
 
     if(profile_world) {
         orion::log_verbose(
@@ -503,6 +557,10 @@ WebExtensionsRuntimeImpl::add_extension(const ExtensionDto& extension)
     if(!runtime) co_return nullptr;
     auto ext = make_extension(extension.id, resources, api->debug_mode());
     runtime->m_extensions[extension.id] = ext;
+    if(ext) {
+        static_cast<CommandsImpl*>(runtime)->load_extension(*ext);
+        static_cast<DeclarativeNetRequestImpl*>(runtime)->load_extension(*ext);
+    }
     co_return ext;
 }
 
@@ -512,6 +570,9 @@ WebExtensionsRuntimeImpl::remove_extension(const ExtensionId& extension_id)
     if(m_extensions.erase(extension_id)) {
         static_cast<ContextMenusV2Impl*>(this)->clear_extension(extension_id.value);
         static_cast<ActionV2Impl*>(this)->clear_extension(extension_id.value);
+        static_cast<ScriptingV2Impl*>(this)->clear_extension(extension_id.value);
+        static_cast<CommandsImpl*>(this)->clear_extension(extension_id.value);
+        static_cast<DeclarativeNetRequestImpl*>(this)->clear_extension(extension_id.value);
         log_debug("WebExtensionsRuntime> Removed extension {%s}", extension_id.value.c_str());
         return true;
     }
@@ -611,6 +672,9 @@ WebExtensionsRuntimeImpl::reload_extension(const ExtensionId& extension_id)
 
     static_cast<ContextMenusV2Impl*>(runtime)->clear_extension(extension_id.value);
     static_cast<ActionV2Impl*>(runtime)->clear_extension(extension_id.value);
+    static_cast<ScriptingV2Impl*>(runtime)->clear_extension(extension_id.value);
+    static_cast<CommandsImpl*>(runtime)->clear_extension(extension_id.value);
+    static_cast<DeclarativeNetRequestImpl*>(runtime)->clear_extension(extension_id.value);
     const auto extension = co_await runtime->add_extension(reply.extensions.front());
     if (!extension) {
         co_return MAKE_ERROR(ErrorCode::invalid_state, "extension runtime was destroyed");
@@ -630,6 +694,9 @@ void WebExtensionsRuntimeImpl::clear_extensions()
 {
     static_cast<ContextMenusV2Impl*>(this)->clear_all();
     static_cast<ActionV2Impl*>(this)->clear_all();
+    static_cast<ScriptingV2Impl*>(this)->clear_all();
+    static_cast<CommandsImpl*>(this)->clear_all();
+    static_cast<DeclarativeNetRequestImpl*>(this)->clear_all();
     m_extensions.clear();
 }
 
@@ -682,8 +749,73 @@ std::optional<std::string>
 WebExtensionsRuntimeImpl::document_uri(
     ExtensionId extension_id, WebExtensionDocumentKind kind) const
 {
+    if(kind == WebExtensionDocumentKind::popup) {
+        return static_cast<const ActionV2Impl*>(this)->effective_popup_uri(extension_id.value);
+    }
     auto extension = extension_for_id(extension_id);
     return extension ? extension->document_uri(kind) : std::nullopt;
+}
+
+void
+WebExtensionsRuntimeImpl::set_platform_bridge(WebExtensionPlatformBridge bridge)
+{
+    m_platform_bridge = std::move(bridge);
+    static_cast<DeclarativeNetRequestImpl*>(this)->reapply_all_filters();
+}
+
+const WebExtensionPlatformBridge&
+WebExtensionsRuntimeImpl::platform_bridge() const
+{
+    return m_platform_bridge;
+}
+
+std::optional<WebExtensionActionState>
+WebExtensionsRuntimeImpl::action_state_for_extension(
+    ExtensionId extension_id,
+    std::optional<int> tab_id) const
+{
+    return static_cast<const ActionV2Impl*>(this)->action_state_for_extension(
+        extension_id.value, tab_id);
+}
+
+std::vector<WebExtensionCommandInfo>
+WebExtensionsRuntimeImpl::commands_for_extension(ExtensionId extension_id) const
+{
+    return static_cast<const CommandsImpl*>(this)->commands_for_extension(extension_id.value);
+}
+
+void
+WebExtensionsRuntimeImpl::trigger_command(
+    const std::string& command,
+    std::optional<ExtensionId> extension_id)
+{
+    static_cast<CommandsImpl*>(this)->trigger_command(
+        command,
+        extension_id ? std::optional<std::string>(extension_id->value) : std::nullopt,
+        this);
+}
+
+void
+WebExtensionsRuntimeImpl::notify_navigation_event(
+    WebExtensionNavigationPhase phase,
+    int64_t tab_id,
+    const std::string& url,
+    int frame_id,
+    int parent_frame_id,
+    const std::string& error)
+{
+    static_cast<WebNavigationV2Impl*>(this)->notify_navigation_event(
+        phase, tab_id, url, frame_id, parent_frame_id, error);
+}
+
+void
+WebExtensionsRuntimeImpl::notify_tab_updated(
+    int64_t tab_id,
+    const std::optional<std::string>& status,
+    const std::optional<std::string>& url,
+    const std::optional<std::string>& title)
+{
+    static_cast<TabsV2Impl*>(this)->notify_tab_updated(tab_id, status, url, title);
 }
 
 std::vector<std::string>
@@ -703,15 +835,114 @@ WebExtensionsRuntimeImpl::script_source_for_extension(
         .security_profile = security_profile,
         .permissions = extension->permissions(),
     }));
+    const std::string extra_js = extra_apis_script_source(
+        extension->permissions(), security_profile);
+    if(!extra_js.empty()) {
+        scripts.push_back(extra_js);
+    }
     scripts.push_back(R"compat(
 (function(){
     window.chrome = window.chrome || {};
     window.browser = window.browser || {};
+    const bridge = window.__bridge_v2__;
+
+    // Serialize function arguments in scripting.executeScript({func, args, ...})
+    // because JSON.stringify drops functions on the native message boundary.
+    if(bridge && window.chrome.scripting && typeof window.chrome.scripting.executeScript === "function") {
+        const origExecuteScript = window.chrome.scripting.executeScript;
+        window.chrome.scripting.executeScript = function(injection, callback) {
+            if(injection && typeof injection === "object" && typeof injection.func === "function") {
+                const payload = Object.assign({}, injection, {
+                    func: Function.prototype.toString.call(injection.func)
+                });
+                const p = bridge.postMessage("ScriptingV2", "executeScript", {injection: payload});
+                if(typeof callback === "function") {
+                    p.then(
+                        value => callback(value),
+                        error => bridge.callbackWithError(callback, error)
+                    );
+                    return undefined;
+                }
+                return p;
+            }
+            return origExecuteScript.apply(this, arguments);
+        };
+    }
+
+    // Convert ImageData passed to action.setIcon({imageData}) into a PNG data URL
+    // so the native toolbar icon can update dynamically from canvas-drawn icons.
+    if(bridge && window.chrome.action && typeof window.chrome.action.setIcon === "function") {
+        const origSetIcon = window.chrome.action.setIcon;
+        function imageDataToDataUrl(img) {
+            if(!img || typeof img.width !== "number" || typeof img.height !== "number" || !img.data) {
+                return null;
+            }
+            try {
+                const canvas = document.createElement("canvas");
+                canvas.width = img.width;
+                canvas.height = img.height;
+                const ctx = canvas.getContext("2d");
+                if(!ctx) return null;
+                const clamped = img.data instanceof Uint8ClampedArray
+                    ? img.data
+                    : new Uint8ClampedArray(img.data);
+                const imageData = typeof ImageData === "function"
+                    ? new ImageData(clamped, img.width, img.height)
+                    : img;
+                ctx.putImageData(imageData, 0, 0);
+                return canvas.toDataURL("image/png");
+            } catch(_) {
+                return null;
+            }
+        }
+        window.chrome.action.setIcon = function(details, callback) {
+            if(details && typeof details === "object" && details.imageData) {
+                let dataUrl = null;
+                if(typeof details.imageData.width === "number" && details.imageData.data) {
+                    dataUrl = imageDataToDataUrl(details.imageData);
+                } else if(typeof details.imageData === "object") {
+                    let bestSize = -1;
+                    let bestImg = null;
+                    for(const key of Object.keys(details.imageData)) {
+                        const sz = Number(key) || 0;
+                        if(sz >= bestSize) {
+                            bestSize = sz;
+                            bestImg = details.imageData[key];
+                        }
+                    }
+                    if(bestImg) dataUrl = imageDataToDataUrl(bestImg);
+                }
+                if(dataUrl) {
+                    const next = Object.assign({}, details, {path: dataUrl});
+                    delete next.imageData;
+                    return origSetIcon.call(this, next, callback);
+                }
+            }
+            return origSetIcon.apply(this, arguments);
+        };
+    }
+
     if(window.chrome.action) {
         window.chrome.browserAction = window.chrome.action;
+        if(!window.chrome.pageAction) {
+            const act = window.chrome.action;
+            window.chrome.pageAction = {
+                show(...args) { return act.enable(...args); },
+                hide(...args) { return act.disable(...args); },
+                setTitle(...args) { return act.setTitle(...args); },
+                getTitle(...args) { return act.getTitle(...args); },
+                setIcon(...args) { return act.setIcon(...args); },
+                setPopup(...args) { return act.setPopup(...args); },
+                getPopup(...args) { return act.getPopup(...args); },
+                onClicked: act.onClicked
+            };
+        }
     }
     if(window.browser.action) {
         window.browser.browserAction = window.browser.action;
+        if(!window.browser.pageAction && window.chrome.pageAction) {
+            window.browser.pageAction = window.chrome.pageAction;
+        }
     }
     for(const key of Object.keys(window.chrome)) {
         if(window.browser[key] === undefined) {
@@ -854,7 +1085,13 @@ WebExtensionsRuntimeImpl::configure_web_view(
             extension.get(), v2::SecurityProfile::BackgroundScript,
             extension_background_matches, {});
 
-        const auto content_scripts = extension->content_scripts();
+        auto content_scripts = extension->content_scripts();
+        auto dynamic_scripts = static_cast<const ScriptingV2Impl*>(this)
+            ->dynamic_content_scripts_for_extension(extension->extension_id().value);
+        content_scripts.insert(
+            content_scripts.end(),
+            std::make_move_iterator(dynamic_scripts.begin()),
+            std::make_move_iterator(dynamic_scripts.end()));
         const std::string isolated_world =
             content_script_world(extension->extension_id());
         std::vector<std::string> isolated_api_matches;
@@ -869,6 +1106,16 @@ WebExtensionsRuntimeImpl::configure_web_view(
                 isolated_api_matches.end(), matches.begin(), matches.end());
             isolated_api_all_frames =
                 isolated_api_all_frames || content_script.all_frames;
+        }
+        if(isolated_api_matches.empty()) {
+            const auto& perms = extension->permissions();
+            const bool can_inject_dynamically =
+                std::find(perms.begin(), perms.end(), "scripting") != perms.end()
+                || std::find(perms.begin(), perms.end(), "activeTab") != perms.end()
+                || std::find(perms.begin(), perms.end(), "tabs") != perms.end();
+            if(can_inject_dynamically) {
+                isolated_api_matches.push_back("*://*/*");
+            }
         }
         std::sort(isolated_api_matches.begin(), isolated_api_matches.end());
         isolated_api_matches.erase(

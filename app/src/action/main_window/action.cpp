@@ -2,13 +2,17 @@
 
 #include "action.h"
 
+#include <atomic>
+#include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <unistd.h>
 #include <adwaita.h>
 #include <gtk/gtkunixprint.h>
 #include <glib/gi18n.h>
 #include <regex>
 #include <rfl.hpp>
+#include <rfl/json.hpp>
 
 #include <common/src/log.h>
 #include <core/settings.h>
@@ -22,6 +26,7 @@
 #include "util/data_util.h"
 #include "util/favorites_util.h"
 #include "util/ref_util.h"
+#include "util/jsc_util.h"
 #include "util/html_description_util.h"
 #include "util/menu_util.h"
 #include "util/dialog_util.h"
@@ -1000,6 +1005,14 @@ command_bar(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 }
 
 void
+command_bar_tabs(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    command_bar_set_next_open_scope(GTK_WIDGET(win), orion::command_bar::Kind::tab);
+    main_window_show_command_bar(win, "", true);
+}
+
+void
 new_private_tab(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
@@ -1175,36 +1188,21 @@ close_current_tab_tree(GSimpleAction* self, GVariant* parameter, gpointer user_d
     close_tab_tracking_recent_internal(tab_id, profile_id, window_id, TabType::tree);
 }
 
-static void
-on_save_page_ready(GObject* source_object, GAsyncResult* result, gpointer data)
+static std::string
+sanitize_filename_stem(const char* title, const char* fallback)
 {
-	orion::log_info("on_save_page_ready()");
-
-	GError* error_ptr = NULL;
-
-	GFile* file = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source_object), result, &error_ptr);
-
-	if (error_ptr != NULL) {
-		if (error_ptr->code == GTK_DIALOG_ERROR_DISMISSED) {
-			orion::log_info("on_save_page_ready: user dismissed the dialog by clicking Cancel button");
-		}
-		orion::log_error("on_save_page_ready: failed to save file: %s (GError code %d)", error_ptr->message, error_ptr->code);
-		g_error_free(error_ptr);
-	}
-
-	if (file != NULL) {
-		orion::log_info("on_save_page_ready: %s", g_file_peek_path(file));
-		g_object_unref(file);
-	}
-}
-
-void
-save_page(GSimpleAction* self, GVariant* parameter, gpointer user_data)
-{
-    MainWindow* win = MAIN_WINDOW(user_data);
-	auto file_dialog = gtk_file_dialog_new();
-	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, on_save_page_ready, NULL);
-	g_object_unref(file_dialog);
+    std::string name = (title && *title) ? title : fallback;
+    for (char& c : name) {
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+            c == '"' || c == '<' || c == '>' || c == '|' || static_cast<unsigned char>(c) < 0x20) {
+            c = '-';
+        }
+    }
+    while (!name.empty() && (name.front() == ' ' || name.front() == '.')) name.erase(name.begin());
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+    if (name.empty()) name = fallback;
+    if (name.size() > 120) name.resize(120);
+    return name;
 }
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
@@ -1217,6 +1215,188 @@ current_web_view(MainWindow* win)
     // Print what the user sees, which is the reader mode view while reader mode is on.
     return orion_webview_tab_content_get_displayed_webview(content);
 }
+
+static void
+save_page_html_fallback(WebKitWebView* web_view, GFile* file)
+{
+    if (!web_view || !file) return;
+    g_object_ref(file);
+    static constexpr const char* k_dump_html_js = R"JS(
+        (() => {
+            let dt = '';
+            if (document.doctype) {
+                dt = '<!DOCTYPE ' + document.doctype.name
+                    + (document.doctype.publicId ? ' PUBLIC "' + document.doctype.publicId + '"' : '')
+                    + (!document.doctype.publicId && document.doctype.systemId ? ' SYSTEM' : '')
+                    + (document.doctype.systemId ? ' "' + document.doctype.systemId + '"' : '')
+                    + '>\n';
+            }
+            return dt + (document.documentElement ? document.documentElement.outerHTML : '');
+        })();
+    )JS";
+
+    webkit_web_view_evaluate_javascript(
+        web_view,
+        k_dump_html_js,
+        -1,
+        nullptr,
+        nullptr,
+        nullptr,
+        [](GObject* source_object, GAsyncResult* res, gpointer user_data) {
+            GFile* target_file = G_FILE(user_data);
+            defer([target_file] { g_object_unref(target_file); });
+
+            GError* js_err = nullptr;
+            JSCValue* value = webkit_web_view_evaluate_javascript_finish(
+                WEBKIT_WEB_VIEW(source_object), res, &js_err);
+            if (js_err) {
+                orion::log_error("save_page_html_fallback: JS evaluation failed: %s", js_err->message);
+                g_error_free(js_err);
+                return;
+            }
+            if (!value) return;
+            defer([value] { g_object_unref(value); });
+
+            std::string html = orion::jsc::value_to_string(value);
+            GError* io_err = nullptr;
+            if (!g_file_replace_contents(
+                    target_file,
+                    html.data(),
+                    html.size(),
+                    nullptr,
+                    FALSE,
+                    G_FILE_CREATE_REPLACE_DESTINATION,
+                    nullptr,
+                    nullptr,
+                    &io_err)) {
+                orion::log_error("save_page_html_fallback: failed to write %s: %s",
+                    g_file_peek_path(target_file), io_err ? io_err->message : "unknown error");
+                if (io_err) g_error_free(io_err);
+            } else {
+                orion::log_info("save_page_html_fallback: saved HTML to %s", g_file_peek_path(target_file));
+            }
+        },
+        file);
+}
+
+struct SavePageContext {
+    orion::gtk::WeakRefWrapper web_view_weak;
+    GFile* file = nullptr;
+
+    ~SavePageContext() {
+        if (file) g_object_unref(file);
+    }
+};
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+
+static void
+on_save_page_ready(GObject* source_object, GAsyncResult* result, gpointer data)
+{
+	orion::log_info("on_save_page_ready()");
+
+    auto* web_view_weak = static_cast<orion::gtk::WeakRefWrapper*>(data);
+    defer([web_view_weak]{ delete web_view_weak; });
+
+	GError* error_ptr = NULL;
+	GFile* file = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source_object), result, &error_ptr);
+
+	if (error_ptr != NULL) {
+		if (error_ptr->code == GTK_DIALOG_ERROR_DISMISSED) {
+			orion::log_info("on_save_page_ready: user dismissed the dialog by clicking Cancel button");
+		} else {
+		    orion::log_error("on_save_page_ready: failed to save file: %s (GError code %d)", error_ptr->message, error_ptr->code);
+        }
+		g_error_free(error_ptr);
+	}
+
+	if (file == NULL) return;
+    defer([file]{ g_object_unref(file); });
+    const char* path_cstr = g_file_peek_path(file);
+    orion::log_info("on_save_page_ready: %s", path_cstr ? path_cstr : "(non-local)");
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    auto web_view_strong = web_view_weak->lock();
+    if (!web_view_strong) return;
+    WebKitWebView* web_view = WEBKIT_WEB_VIEW(web_view_strong.get());
+
+    std::string lower_path = path_cstr ? path_cstr : "";
+    std::transform(lower_path.begin(), lower_path.end(), lower_path.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    bool wants_html = lower_path.ends_with(".html") || lower_path.ends_with(".htm");
+
+    if (wants_html) {
+        save_page_html_fallback(web_view, file);
+        return;
+    }
+
+    auto* ctx = new SavePageContext{
+        .web_view_weak = orion::gtk::WeakRefWrapper(web_view),
+        .file = G_FILE(g_object_ref(file)),
+    };
+    webkit_web_view_save_to_file(
+        web_view,
+        file,
+        WEBKIT_SAVE_MODE_MHTML,
+        nullptr,
+        [](GObject* source, GAsyncResult* res, gpointer user_data) {
+            auto* ctx = static_cast<SavePageContext*>(user_data);
+            defer([ctx] { delete ctx; });
+
+            GError* save_err = nullptr;
+            gboolean ok = webkit_web_view_save_to_file_finish(WEBKIT_WEB_VIEW(source), res, &save_err);
+            if (!ok) {
+                orion::log_warning("save_page: MHTML save failed (%s), falling back to HTML",
+                    save_err ? save_err->message : "unknown error");
+                if (save_err) g_error_free(save_err);
+                if (auto wv = ctx->web_view_weak.lock()) {
+                    save_page_html_fallback(WEBKIT_WEB_VIEW(wv.get()), ctx->file);
+                }
+            } else {
+                orion::log_info("save_page: saved MHTML to %s", g_file_peek_path(ctx->file));
+            }
+        },
+        ctx);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+}
+
+void
+save_page(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
+	auto file_dialog = gtk_file_dialog_new();
+    std::string name = sanitize_filename_stem(webkit_web_view_get_title(web_view), "page") + ".mhtml";
+    gtk_file_dialog_set_initial_name(file_dialog, name.c_str());
+
+    GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    GtkFileFilter* mhtml_filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(mhtml_filter, _("Web Archive (*.mhtml)"));
+    gtk_file_filter_add_suffix(mhtml_filter, "mhtml");
+    gtk_file_filter_add_suffix(mhtml_filter, "mht");
+    g_list_store_append(filters, mhtml_filter);
+
+    GtkFileFilter* html_filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(html_filter, _("Webpage, HTML Only (*.html)"));
+    gtk_file_filter_add_suffix(html_filter, "html");
+    gtk_file_filter_add_suffix(html_filter, "htm");
+    g_list_store_append(filters, html_filter);
+
+    gtk_file_dialog_set_filters(file_dialog, G_LIST_MODEL(filters));
+    gtk_file_dialog_set_default_filter(file_dialog, mhtml_filter);
+    g_object_unref(mhtml_filter);
+    g_object_unref(html_filter);
+    g_object_unref(filters);
+
+	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, on_save_page_ready,
+        new orion::gtk::WeakRefWrapper(web_view));
+	g_object_unref(file_dialog);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+}
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 
 struct FilePrinterSearch {
     std::string name;
@@ -1966,14 +2146,45 @@ redo_tab_close(GSimpleAction* self, GVariant* parameter, gpointer user_data)
     });
 }
 
+static void
+execute_editing_action(MainWindow* win, const char* webkit_cmd, const char* widget_action, bool is_select_all = false)
+{
+    if (!win) return;
+    GtkWidget* focus = gtk_window_get_focus(GTK_WINDOW(win));
+    if (focus) {
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+        if (WEBKIT_IS_WEB_VIEW(focus)) {
+            webkit_web_view_execute_editing_command(WEBKIT_WEB_VIEW(focus), webkit_cmd);
+            return;
+        }
+#endif
+        if (GTK_IS_TEXT(focus) || GTK_IS_TEXT_VIEW(focus) || GTK_IS_EDITABLE(focus)) {
+            if (gtk_widget_activate_action(focus, widget_action, nullptr)) {
+                return;
+            }
+            if (is_select_all && GTK_IS_EDITABLE(focus)) {
+                gtk_editable_select_region(GTK_EDITABLE(focus), 0, -1);
+                return;
+            }
+        }
+    }
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    if (WebKitWebView* web_view = current_web_view(win)) {
+        webkit_web_view_execute_editing_command(web_view, webkit_cmd);
+    }
+#endif
+}
+
 void
 cut(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    execute_editing_action(MAIN_WINDOW(user_data), WEBKIT_EDITING_COMMAND_CUT, "clipboard.cut");
 }
 
 void
 copy(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    execute_editing_action(MAIN_WINDOW(user_data), WEBKIT_EDITING_COMMAND_COPY, "clipboard.copy");
 }
 
 static orion::Uri
@@ -2040,16 +2251,19 @@ paste_and_go(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 void
 paste(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    execute_editing_action(MAIN_WINDOW(user_data), WEBKIT_EDITING_COMMAND_PASTE, "clipboard.paste");
 }
 
 void
 paste_and_match_style(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    execute_editing_action(MAIN_WINDOW(user_data), WEBKIT_EDITING_COMMAND_PASTE_AS_PLAIN_TEXT, "clipboard.paste");
 }
 
 void
 select_all(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    execute_editing_action(MAIN_WINDOW(user_data), WEBKIT_EDITING_COMMAND_SELECT_ALL, "selection.select-all", true);
 }
 
 void
@@ -2068,6 +2282,12 @@ find_next(GSimpleAction* self, GVariant* parameter, gpointer user_data)
         main_window_show_find_bar(win);
         return;
     }
+    gpointer raw_bar = g_object_get_data(G_OBJECT(win), "dew-find-bar");
+    if (raw_bar && APP_IS_FIND_BAR(raw_bar))
+    {
+        find_bar_next_match(APP_FIND_BAR(raw_bar));
+        return;
+    }
     OrionWebviewTabContent* content = main_window_get_current_tab_content(win);
     if (content) orion_webview_tab_content_find_next(content);
 }
@@ -2079,6 +2299,12 @@ find_previous(GSimpleAction* self, GVariant* parameter, gpointer user_data)
     if (!main_window_get_find_bar_visible(win))
     {
         main_window_show_find_bar(win);
+        return;
+    }
+    gpointer raw_bar = g_object_get_data(G_OBJECT(win), "dew-find-bar");
+    if (raw_bar && APP_IS_FIND_BAR(raw_bar))
+    {
+        find_bar_previous_match(APP_FIND_BAR(raw_bar));
         return;
     }
     OrionWebviewTabContent* content = main_window_get_current_tab_content(win);
@@ -2710,9 +2936,309 @@ reload_all_tabs_in_window(GSimpleAction* self, GVariant* parameter, gpointer use
     main_window_reload_all_tabs(win);
 }
 
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+namespace {
+
+struct PipVideoInfo {
+    bool found = false;
+    std::optional<bool> nativeRequested;
+    std::optional<std::string> src;
+    std::optional<double> currentTime;
+    std::optional<double> playbackRate;
+    std::optional<bool> muted;
+    std::optional<double> volume;
+    std::optional<bool> paused;
+    std::optional<std::string> title;
+    std::optional<std::string> youtubeId;
+};
+
+static std::string
+escape_html(std::string_view input)
+{
+    std::string out;
+    out.reserve(input.size() + input.size() / 8);
+    for (char c : input) {
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+static GWeakRef s_active_pip_window;
+static bool s_active_pip_window_inited = false;
+
+static void
+ensure_pip_weak_ref_init()
+{
+    if (!s_active_pip_window_inited) {
+        g_weak_ref_init(&s_active_pip_window, nullptr);
+        s_active_pip_window_inited = true;
+    }
+}
+
+static void
+eval_js_on_weak_webview(const orion::gtk::WeakRefWrapper& wv_weak, const char* script)
+{
+    auto wv_strong = wv_weak.lock();
+    if (!wv_strong) return;
+    webkit_web_view_evaluate_javascript(
+        WEBKIT_WEB_VIEW(wv_strong.get()), script, -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+}
+
+static void
+open_pip_window(MainWindow* win, WebKitWebView* source_webview, const PipVideoInfo& info)
+{
+    ensure_pip_weak_ref_init();
+    if (GObject* prev = static_cast<GObject*>(g_weak_ref_get(&s_active_pip_window))) {
+        gtk_window_close(GTK_WINDOW(prev));
+        g_object_unref(prev);
+    }
+
+    GtkWidget* pip_win = gtk_window_new();
+    gtk_window_set_title(GTK_WINDOW(pip_win), "Picture-in-Picture");
+    gtk_window_set_resizable(GTK_WINDOW(pip_win), TRUE);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(pip_win), FALSE);
+    g_weak_ref_set(&s_active_pip_window, G_OBJECT(pip_win));
+
+    GtkWidget* header = gtk_header_bar_new();
+    gtk_header_bar_set_show_title_buttons(GTK_HEADER_BAR(header), TRUE);
+    std::string display_title = (info.title && !info.title->empty())
+        ? *info.title
+        : std::string(_("Picture-in-Picture"));
+    GtkWidget* title_label = gtk_label_new(display_title.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(title_label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars(GTK_LABEL(title_label), 32);
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), title_label);
+
+    GtkWidget* return_btn = gtk_button_new_from_icon_name("go-previous-symbolic");
+    gtk_widget_set_tooltip_text(return_btn, _("Return to Tab"));
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), return_btn);
+    gtk_window_set_titlebar(GTK_WINDOW(pip_win), header);
+
+    auto* return_ctx = new std::pair<orion::gtk::WeakRefWrapper, orion::gtk::WeakRefWrapper>(
+        orion::gtk::WeakRefWrapper(win),
+        orion::gtk::WeakRefWrapper(pip_win));
+    auto on_pip_return = +[](GtkButton*, gpointer data) {
+        auto* ctx = static_cast<std::pair<orion::gtk::WeakRefWrapper, orion::gtk::WeakRefWrapper>*>(data);
+        if (auto w = ctx->first.lock()) {
+            gtk_window_present(GTK_WINDOW(w.get()));
+        }
+        if (auto p = ctx->second.lock()) {
+            gtk_window_close(GTK_WINDOW(p.get()));
+        }
+    };
+    g_signal_connect_data(
+        return_btn,
+        "clicked",
+        G_CALLBACK(on_pip_return),
+        return_ctx,
+        [](gpointer data, GClosure*) {
+            delete static_cast<std::pair<orion::gtk::WeakRefWrapper, orion::gtk::WeakRefWrapper>*>(data);
+        },
+        G_CONNECT_DEFAULT);
+
+    std::string src_str = info.src.value_or("");
+    std::string yt_id = info.youtubeId.value_or("");
+    double cur_time = info.currentTime.value_or(0.0);
+    double pb_rate = info.playbackRate.value_or(1.0);
+    double vol = info.volume.value_or(1.0);
+    bool is_muted = info.muted.value_or(false);
+
+    bool direct_url = src_str.starts_with("http://") || src_str.starts_with("https://") || src_str.starts_with("file://");
+    bool has_youtube = !yt_id.empty();
+
+    if (direct_url || has_youtube) {
+        gtk_window_set_default_size(GTK_WINDOW(pip_win), 480, 270);
+
+        // Pause source video so audio doesn't double-play.
+        webkit_web_view_evaluate_javascript(
+            source_webview,
+            "document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch(e) {} });",
+            -1, nullptr, nullptr, nullptr, nullptr, nullptr);
+
+        WebExtensionWebViewFactory& factory = main_window_get_current_webview_factory(win);
+        WebKitNetworkSession* session = reinterpret_cast<WebKitNetworkSession*>(factory.network_session());
+        WebKitWebView* pip_wv = session
+            ? WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "network-session", session, nullptr))
+            : WEBKIT_WEB_VIEW(webkit_web_view_new());
+
+        WebKitSettings* settings = webkit_web_view_get_settings(pip_wv);
+        webkit_settings_set_media_playback_requires_user_gesture(settings, FALSE);
+
+        GdkRGBA black{0.0f, 0.0f, 0.0f, 1.0f};
+        webkit_web_view_set_background_color(pip_wv, &black);
+
+        if (direct_url) {
+            std::string escaped_src = escape_html(src_str);
+            std::string html = std::format(
+                "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+                "<style>html,body{{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}}"
+                "video{{width:100%;height:100%;object-fit:contain;}}</style></head>"
+                "<body><video id=\"v\" src=\"{}\" controls autoplay playsinline></video>"
+                "<script>const v=document.getElementById('v');"
+                "v.addEventListener('loadedmetadata',()=>{{"
+                "try{{v.currentTime={:.3f};v.playbackRate={:.3f};v.volume={:.3f};v.muted={};}}catch(e){{}}"
+                "}},{{once:true}});</script></body></html>",
+                escaped_src,
+                std::max(0.0, cur_time),
+                (pb_rate > 0.1 && pb_rate <= 8.0) ? pb_rate : 1.0,
+                std::clamp(vol, 0.0, 1.0),
+                is_muted ? "true" : "false");
+            webkit_web_view_load_html(pip_wv, html.c_str(), src_str.c_str());
+        } else {
+            int start_sec = static_cast<int>(std::max(0.0, cur_time));
+            std::string embed_url = std::format(
+                "https://www.youtube.com/embed/{}?autoplay=1&start={}",
+                yt_id, start_sec);
+            webkit_web_view_load_uri(pip_wv, embed_url.c_str());
+        }
+
+        gtk_window_set_child(GTK_WINDOW(pip_win), GTK_WIDGET(pip_wv));
+    } else {
+        // Fallback compact floating controller synced to MSE / blob: <video> in source tab.
+        gtk_window_set_default_size(GTK_WINDOW(pip_win), 360, 100);
+        GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+        gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+        gtk_widget_set_margin_top(box, 12);
+        gtk_widget_set_margin_bottom(box, 12);
+        gtk_widget_set_margin_start(box, 16);
+        gtk_widget_set_margin_end(box, 16);
+
+        auto add_ctrl_btn = [&](const char* icon, const char* tooltip, const char* js) {
+            GtkWidget* btn = gtk_button_new_from_icon_name(icon);
+            gtk_widget_set_tooltip_text(btn, tooltip);
+            auto* payload = new std::pair<orion::gtk::WeakRefWrapper, std::string>(
+                orion::gtk::WeakRefWrapper(source_webview), js);
+            auto on_pip_ctrl = +[](GtkButton*, gpointer data) {
+                auto* p = static_cast<std::pair<orion::gtk::WeakRefWrapper, std::string>*>(data);
+                eval_js_on_weak_webview(p->first, p->second.c_str());
+            };
+            g_signal_connect_data(
+                btn,
+                "clicked",
+                G_CALLBACK(on_pip_ctrl),
+                payload,
+                [](gpointer data, GClosure*) {
+                    delete static_cast<std::pair<orion::gtk::WeakRefWrapper, std::string>*>(data);
+                },
+                G_CONNECT_DEFAULT);
+            gtk_box_append(GTK_BOX(box), btn);
+        };
+
+        add_ctrl_btn("media-seek-backward-symbolic", _("Back 10s"),
+            "(() => { const v = document.querySelector('video'); if (v) v.currentTime = Math.max(0, v.currentTime - 10); })();");
+        add_ctrl_btn("media-playback-start-symbolic", _("Play / Pause"),
+            "(() => { const v = document.querySelector('video'); if (v) { if (v.paused) v.play(); else v.pause(); } })();");
+        add_ctrl_btn("media-seek-forward-symbolic", _("Forward 10s"),
+            "(() => { const v = document.querySelector('video'); if (v) v.currentTime += 10; })();");
+        add_ctrl_btn("audio-volume-muted-symbolic", _("Mute / Unmute"),
+            "(() => { const v = document.querySelector('video'); if (v) v.muted = !v.muted; })();");
+
+        gtk_window_set_child(GTK_WINDOW(pip_win), box);
+    }
+
+    gtk_window_present(GTK_WINDOW(pip_win));
+}
+
+} // namespace
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+
 void
 show_picture_in_picture_video(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
+    MainWindow* win = MAIN_WINDOW(user_data);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
+    static constexpr const char* k_pip_query_js = R"JS(
+        (() => {
+            const videos = Array.from(document.querySelectorAll('video'));
+            if (!videos.length) return JSON.stringify({found: false});
+            let best = videos.find(v => !v.paused && !v.ended && v.readyState > 0)
+                || videos.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight))[0];
+            if (!best) return JSON.stringify({found: false});
+            if (document.pictureInPictureEnabled && typeof best.requestPictureInPicture === 'function') {
+                try {
+                    if (document.pictureInPictureElement === best) {
+                        document.exitPictureInPicture().catch(() => {});
+                        return JSON.stringify({found: true, nativeRequested: true});
+                    }
+                    best.requestPictureInPicture().catch(() => {});
+                    return JSON.stringify({found: true, nativeRequested: true});
+                } catch (e) {}
+            }
+            const src = best.currentSrc || best.src || '';
+            const href = location.href || '';
+            let ytId = '';
+            try {
+                const u = new URL(href);
+                if (u.hostname.includes('youtube.com')) {
+                    ytId = u.searchParams.get('v') || '';
+                    if (!ytId && u.pathname.startsWith('/shorts/')) ytId = u.pathname.split('/')[2] || '';
+                } else if (u.hostname === 'youtu.be') {
+                    ytId = u.pathname.slice(1);
+                }
+            } catch (e) {}
+            return JSON.stringify({
+                found: true,
+                nativeRequested: false,
+                src: src,
+                currentTime: Number.isFinite(best.currentTime) ? best.currentTime : 0,
+                playbackRate: Number.isFinite(best.playbackRate) ? best.playbackRate : 1,
+                muted: !!best.muted,
+                volume: Number.isFinite(best.volume) ? best.volume : 1,
+                paused: !!best.paused,
+                title: document.title || 'Picture-in-Picture',
+                youtubeId: ytId
+            });
+        })();
+    )JS";
+
+    auto* ctx = new std::pair<orion::gtk::WeakRefWrapper, orion::gtk::WeakRefWrapper>(
+        orion::gtk::WeakRefWrapper(win),
+        orion::gtk::WeakRefWrapper(web_view));
+    webkit_web_view_evaluate_javascript(
+        web_view,
+        k_pip_query_js,
+        -1,
+        nullptr,
+        nullptr,
+        nullptr,
+        [](GObject* source_object, GAsyncResult* res, gpointer data) {
+            auto* ctx = static_cast<std::pair<orion::gtk::WeakRefWrapper, orion::gtk::WeakRefWrapper>*>(data);
+            defer([ctx] { delete ctx; });
+
+            GError* err = nullptr;
+            JSCValue* val = webkit_web_view_evaluate_javascript_finish(
+                WEBKIT_WEB_VIEW(source_object), res, &err);
+            if (err) {
+                orion::log_debug("show_picture_in_picture_video: JS failed: %s", err->message);
+                g_error_free(err);
+                return;
+            }
+            if (!val) return;
+            defer([val] { g_object_unref(val); });
+
+            std::string json = orion::jsc::value_to_string(val);
+            auto parsed = rfl::json::read<PipVideoInfo>(json);
+            if (!parsed || !parsed->found || parsed->nativeRequested.value_or(false)) return;
+
+            auto win_strong = ctx->first.lock();
+            auto wv_strong = ctx->second.lock();
+            if (!win_strong || !wv_strong) return;
+
+            open_pip_window(MAIN_WINDOW(win_strong.get()), WEBKIT_WEB_VIEW(wv_strong.get()), *parsed);
+        },
+        ctx);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
 void
@@ -3018,22 +3544,122 @@ passwords(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 	bookmarks_dialog_sidebar_select(BOOKMARKS_DIALOG(dialog), 3);
 }
 
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+struct ScreenshotSaveContext {
+    orion::gtk::WeakRefWrapper web_view_weak;
+    WebKitSnapshotRegion region;
+};
+
+static void
+on_screenshot_snapshot_ready(GObject* source_object, GAsyncResult* res, gpointer data)
+{
+    GFile* file = G_FILE(data);
+    defer([file] { g_object_unref(file); });
+
+    GError* err = nullptr;
+    GdkTexture* texture = webkit_web_view_get_snapshot_finish(
+        WEBKIT_WEB_VIEW(source_object), res, &err);
+    if (err) {
+        orion::log_error("take_screenshot: snapshot failed: %s", err->message);
+        g_error_free(err);
+        return;
+    }
+    if (!texture) {
+        orion::log_error("take_screenshot: snapshot returned null texture");
+        return;
+    }
+    defer([texture] { g_object_unref(texture); });
+
+    const char* path = g_file_peek_path(file);
+    if (!path) {
+        orion::log_error("take_screenshot: target file has no local path");
+        return;
+    }
+
+    if (!gdk_texture_save_to_png(texture, path)) {
+        orion::log_error("take_screenshot: failed to encode PNG to %s", path);
+    } else {
+        orion::log_info("take_screenshot: saved PNG screenshot to %s", path);
+    }
+}
+
+static void
+on_screenshot_file_chosen(GObject* source_object, GAsyncResult* res, gpointer data)
+{
+    auto* ctx = static_cast<ScreenshotSaveContext*>(data);
+    defer([ctx] { delete ctx; });
+
+    GError* err = nullptr;
+    GFile* file = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source_object), res, &err);
+    if (err) {
+        if (err->code != GTK_DIALOG_ERROR_DISMISSED) {
+            orion::log_error("take_screenshot: save dialog failed: %s", err->message);
+        }
+        g_error_free(err);
+        return;
+    }
+    if (!file) return;
+
+    auto wv_strong = ctx->web_view_weak.lock();
+    if (!wv_strong) {
+        g_object_unref(file);
+        return;
+    }
+
+    webkit_web_view_get_snapshot(
+        WEBKIT_WEB_VIEW(wv_strong.get()),
+        ctx->region,
+        WEBKIT_SNAPSHOT_OPTIONS_NONE,
+        nullptr,
+        on_screenshot_snapshot_ready,
+        file); // ownership of file transferred to callback
+}
+
+static void
+take_screenshot_internal(MainWindow* win, WebKitSnapshotRegion region, const char* prefix)
+{
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
+    GtkFileDialog* file_dialog = gtk_file_dialog_new();
+    std::string filename = std::string(prefix) + sanitize_filename_stem(webkit_web_view_get_title(web_view), "page") + ".png";
+    gtk_file_dialog_set_initial_name(file_dialog, filename.c_str());
+
+    GListStore* filters = g_list_store_new(GTK_TYPE_FILE_FILTER);
+    GtkFileFilter* png_filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(png_filter, _("PNG Image (*.png)"));
+    gtk_file_filter_add_suffix(png_filter, "png");
+    g_list_store_append(filters, png_filter);
+    gtk_file_dialog_set_filters(file_dialog, G_LIST_MODEL(filters));
+    gtk_file_dialog_set_default_filter(file_dialog, png_filter);
+    g_object_unref(png_filter);
+    g_object_unref(filters);
+
+    auto* ctx = new ScreenshotSaveContext{
+        .web_view_weak = orion::gtk::WeakRefWrapper(web_view),
+        .region = region,
+    };
+    gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), nullptr, on_screenshot_file_chosen, ctx);
+    g_object_unref(file_dialog);
+}
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+
 void
 take_screenshot(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
-	auto file_dialog = gtk_file_dialog_new();
-	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, NULL, NULL); // TODO: fill callback
-	g_object_unref(file_dialog);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    take_screenshot_internal(win, WEBKIT_SNAPSHOT_REGION_VISIBLE, "screenshot-");
+#endif
 }
 
 void
 take_screenshot_entire_page(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
-	auto file_dialog = gtk_file_dialog_new();
-	gtk_file_dialog_save(file_dialog, GTK_WINDOW(win), NULL, NULL, NULL); // TODO: fill callback
-	g_object_unref(file_dialog);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    take_screenshot_internal(win, WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, "screenshot-full-");
+#endif
 }
 
 void
@@ -3423,39 +4049,450 @@ show_design_tools(GSimpleAction* self, GVariant* parameter, gpointer user_data) 
 void
 enter_responsive_design_mode(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
 
-void
-open_console(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+static void
+open_web_inspector_for_window(MainWindow* win)
+{
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    if (!win) return;
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) {
+        OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
+        if (tab_view) orion_webview_tab_view_show_web_inspector(tab_view);
+        return;
+    }
+    if (WebKitSettings* settings = webkit_web_view_get_settings(web_view)) {
+        webkit_settings_set_enable_developer_extras(settings, TRUE);
+    }
+    if (WebKitWebInspector* inspector = webkit_web_view_get_inspector(web_view)) {
+        webkit_web_inspector_show(inspector);
+    }
+#endif
+}
 
 void
-open_network(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_console(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-open_storage(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_network(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-open_resources(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_storage(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-open_layers(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_resources(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-open_graphics(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_layers(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-start_performance_profile(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+open_graphics(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-edit_cookies(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+start_performance_profile(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-empty_cache(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+edit_cookies(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    open_web_inspector_for_window(MAIN_WINDOW(user_data));
+}
 
 void
-view_source(GSimpleAction* self, GVariant* parameter, gpointer user_data) {}
+empty_cache(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebExtensionWebViewFactory& factory = main_window_get_current_webview_factory(win);
+    WebKitNetworkSession* session = reinterpret_cast<WebKitNetworkSession*>(factory.network_session());
+    if (!session) return;
+    WebKitWebsiteDataManager* mgr = webkit_network_session_get_website_data_manager(session);
+    if (!mgr) return;
+
+    webkit_website_data_manager_clear(
+        mgr,
+        static_cast<WebKitWebsiteDataTypes>(WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE),
+        0,
+        nullptr,
+        [](GObject* source, GAsyncResult* res, gpointer) {
+            GError* err = nullptr;
+            webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(source), res, &err);
+            if (err) {
+                orion::log_error("empty_cache: failed to clear cache: %s", err->message);
+                g_error_free(err);
+            } else {
+                orion::log_info("empty_cache: cleared disk and memory caches");
+            }
+        },
+        nullptr);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+}
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+static std::string
+build_view_source_document(const std::string& page_url, const std::string& raw_source)
+{
+    std::string escaped_url = escape_html(page_url);
+    std::string escaped_src = escape_html(raw_source);
+
+    std::string doc;
+    doc.reserve(escaped_src.size() + 4096);
+    doc += "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">";
+    doc += "<title>View Source — " + escaped_url + "</title>";
+    doc += R"CSS(<style>
+:root { color-scheme: light dark; --bg:#ffffff; --fg:#1f2328; --bar:#f6f8fa; --border:#d0d7de; --gutter:#656d76; --tag:#116329; --attr:#0550ae; --val:#0a3069; --com:#6e7781; --doc:#8250df; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0d1117; --fg:#e6edf3; --bar:#161b22; --border:#30363d; --gutter:#7d8590; --tag:#7ee787; --attr:#79c0ff; --val:#a5d6ff; --com:#8b949e; --doc:#d2a8ff; }
+}
+* { box-sizing: border-box; }
+html, body { margin:0; padding:0; background:var(--bg); color:var(--fg); font:13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+header { position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; padding:8px 14px; background:var(--bar); border-bottom:1px solid var(--border); font-family:system-ui, -apple-system, sans-serif; font-size:12px; }
+header .url { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+header button { padding:4px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--fg); cursor:pointer; font-size:12px; }
+header button:hover { opacity:0.85; }
+main { padding:10px 0; overflow-x:auto; }
+table { border-collapse:collapse; width:100%; }
+td.ln { width:1%; min-width:48px; padding:0 12px 0 10px; text-align:right; color:var(--gutter); user-select:none; vertical-align:top; border-right:1px solid var(--border); }
+td.code { padding:0 14px; white-space:pre; tab-size:2; }
+body.wrap td.code { white-space:pre-wrap; word-break:break-word; }
+.tok-com { color:var(--com); font-style:italic; }
+.tok-doc { color:var(--doc); }
+.tok-tag { color:var(--tag); }
+.tok-attr { color:var(--attr); }
+.tok-val { color:var(--val); }
+</style></head><body>
+<header>
+  <span class="url">view-source:)CSS";
+    doc += escaped_url;
+    doc += R"HTML(</span>
+  <span id="meta"></span>
+  <button id="wrapBtn" type="button">Wrap lines</button>
+  <button id="copyBtn" type="button">Copy</button>
+</header>
+<main><table id="tbl"><tbody></tbody></table></main>
+<script id="raw" type="text/plain">)HTML";
+
+    // Prevent any accidental </script> sequence inside the raw payload.
+    size_t pos = 0;
+    while (pos < escaped_src.size()) {
+        size_t found = escaped_src.find("</script", pos);
+        if (found == std::string::npos) {
+            doc.append(escaped_src, pos, std::string::npos);
+            break;
+        }
+        doc.append(escaped_src, pos, found - pos);
+        doc += "&lt;/script";
+        pos = found + 8;
+    }
+
+    doc += R"JS(</script>
+<script>
+(() => {
+  const rawEl = document.getElementById('raw');
+  const tmp = document.createElement('textarea');
+  tmp.innerHTML = rawEl.textContent;
+  const plain = tmp.value;
+  const lines = plain.split(/\r\n|\n|\r/);
+  document.getElementById('meta').textContent = lines.length + ' lines';
+
+  function esc(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+  function highlightLine(line) {
+    return esc(line).replace(
+      /(&lt;!--[\s\S]*?--&gt;|&lt;![A-Za-z][^&]*?&gt;|&lt;\/?[A-Za-z][A-Za-z0-9:-]*([^&]*?)&gt;)/g,
+      (m) => {
+        if (m.startsWith('&lt;!--')) return '<span class="tok-com">' + m + '</span>';
+        if (m.startsWith('&lt;!')) return '<span class="tok-doc">' + m + '</span>';
+        return m.replace(/^(&lt;\/?[A-Za-z][A-Za-z0-9:-]*)/, '<span class="tok-tag">$1</span>')
+                .replace(/(\s+[A-Za-z_:][A-Za-z0-9_.:-]*)(=)(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;|"[^"]*"|'[^']*')/g,
+                         '<span class="tok-attr">$1</span>$2<span class="tok-val">$3</span>');
+      }
+    );
+  }
+  const tbody = document.querySelector('#tbl tbody');
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < lines.length; i++) {
+    const tr = document.createElement('tr');
+    const tdLn = document.createElement('td');
+    tdLn.className = 'ln';
+    tdLn.textContent = String(i + 1);
+    const tdCode = document.createElement('td');
+    tdCode.className = 'code';
+    tdCode.innerHTML = highlightLine(lines[i]);
+    tr.appendChild(tdLn);
+    tr.appendChild(tdCode);
+    frag.appendChild(tr);
+  }
+  tbody.appendChild(frag);
+  document.getElementById('wrapBtn').onclick = () => document.body.classList.toggle('wrap');
+  document.getElementById('copyBtn').onclick = () => {
+    navigator.clipboard && navigator.clipboard.writeText(plain).catch(() => {});
+  };
+})();
+</script></body></html>)JS";
+    return doc;
+}
+
+static void
+open_view_source_tab(MainWindow* win, const std::string& page_url, const std::string& raw_source)
+{
+    if (!win) return;
+    OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
+    if (!tab_view) return;
+
+    std::string html = build_view_source_document(page_url, raw_source);
+    std::string target_uri;
+
+    static std::atomic<uint64_t> s_view_source_seq{0};
+    const char* cache_dir = g_get_user_cache_dir();
+    if (cache_dir && *cache_dir) {
+        std::filesystem::path dir = std::filesystem::path(cache_dir) / APPLICATION_COMMAND / "view-source";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (!ec) {
+            std::string fname = std::format("source-{}-{}.html",
+                static_cast<long long>(getpid()),
+                static_cast<unsigned long long>(++s_view_source_seq));
+            std::filesystem::path out_path = dir / fname;
+            std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+            if (ofs) {
+                ofs.write(html.data(), static_cast<std::streamsize>(html.size()));
+                ofs.close();
+                if (gchar* file_uri = g_filename_to_uri(out_path.c_str(), nullptr, nullptr)) {
+                    target_uri = file_uri;
+                    g_free(file_uri);
+                }
+            }
+        }
+    }
+
+    if (target_uri.empty()) {
+        gchar* b64 = g_base64_encode(reinterpret_cast<const guchar*>(html.data()), html.size());
+        if (b64) {
+            target_uri = std::string("data:text/html;charset=utf-8;base64,") + b64;
+            g_free(b64);
+        }
+    }
+
+    if (!target_uri.empty()) {
+        OrionWebviewTabViewNewTabOptions opts;
+        opts.autoselect = true;
+        opts.ignore_when_opening_setting = true;
+        opts.force_open_next_to_current = true;
+        orion_webview_tab_view_new_tab_with_uri(tab_view, target_uri.c_str(), opts);
+    }
+}
+
+static void
+view_source_via_js_fallback(MainWindow* win, WebKitWebView* web_view, const std::string& page_url)
+{
+    auto* ctx = new std::pair<orion::gtk::WeakRefWrapper, std::string>(
+        orion::gtk::WeakRefWrapper(win), page_url);
+    webkit_web_view_evaluate_javascript(
+        web_view,
+        "document.documentElement ? document.documentElement.outerHTML : '';",
+        -1,
+        nullptr,
+        nullptr,
+        nullptr,
+        [](GObject* source_object, GAsyncResult* res, gpointer data) {
+            auto* ctx = static_cast<std::pair<orion::gtk::WeakRefWrapper, std::string>*>(data);
+            defer([ctx] { delete ctx; });
+            GError* err = nullptr;
+            JSCValue* val = webkit_web_view_evaluate_javascript_finish(
+                WEBKIT_WEB_VIEW(source_object), res, &err);
+            if (err) {
+                g_error_free(err);
+                return;
+            }
+            if (!val) return;
+            defer([val] { g_object_unref(val); });
+            auto win_strong = ctx->first.lock();
+            if (!win_strong) return;
+            open_view_source_tab(MAIN_WINDOW(win_strong.get()), ctx->second, orion::jsc::value_to_string(val));
+        },
+        ctx);
+}
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+
+void
+view_source(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* web_view = current_web_view(win);
+    if (!web_view) return;
+
+    const char* uri_cstr = webkit_web_view_get_uri(web_view);
+    std::string page_url = uri_cstr ? uri_cstr : "";
+    if (page_url.empty()) return;
+
+    WebKitWebResource* main_resource = webkit_web_view_get_main_resource(web_view);
+    if (!main_resource) {
+        view_source_via_js_fallback(win, web_view, page_url);
+        return;
+    }
+
+    struct ViewSourceCtx {
+        orion::gtk::WeakRefWrapper win_weak;
+        orion::gtk::WeakRefWrapper wv_weak;
+        std::string page_url;
+    };
+    auto* ctx = new ViewSourceCtx{
+        .win_weak = orion::gtk::WeakRefWrapper(win),
+        .wv_weak = orion::gtk::WeakRefWrapper(web_view),
+        .page_url = page_url,
+    };
+
+    webkit_web_resource_get_data(
+        main_resource,
+        nullptr,
+        [](GObject* source, GAsyncResult* res, gpointer data) {
+            auto* ctx = static_cast<ViewSourceCtx*>(data);
+            defer([ctx] { delete ctx; });
+
+            gsize len = 0;
+            GError* err = nullptr;
+            guchar* bytes = webkit_web_resource_get_data_finish(
+                WEBKIT_WEB_RESOURCE(source), res, &len, &err);
+            auto win_strong = ctx->win_weak.lock();
+            if (!win_strong) {
+                if (err) g_error_free(err);
+                if (bytes) g_free(bytes);
+                return;
+            }
+            if (err || !bytes || len == 0) {
+                if (err) g_error_free(err);
+                if (bytes) g_free(bytes);
+                if (auto wv_strong = ctx->wv_weak.lock()) {
+                    view_source_via_js_fallback(
+                        MAIN_WINDOW(win_strong.get()),
+                        WEBKIT_WEB_VIEW(wv_strong.get()),
+                        ctx->page_url);
+                }
+                return;
+            }
+            std::string raw(reinterpret_cast<const char*>(bytes), len);
+            g_free(bytes);
+            open_view_source_tab(MAIN_WINDOW(win_strong.get()), ctx->page_url, raw);
+        },
+        ctx);
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+}
+
+static std::string
+resolve_menu_ua_string(orion::settings::UserAgentWebsiteSetting setting, const std::string& custom_ua)
+{
+    using UA = orion::settings::UserAgentWebsiteSetting;
+    switch (setting) {
+        case UA::chrome:
+            return "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36";
+        case UA::firefox:
+            return "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) Gecko/20100101 Firefox/126.0";
+        case UA::safari:
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+        case UA::safari_iphone:
+            return "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Mobile/15E148 Safari/604.1";
+        case UA::safari_ipad:
+            return "Mozilla/5.0 (iPad; CPU OS 17_4_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4.1 Mobile/15E148 Safari/604.1";
+        case UA::edge:
+            return "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0";
+        case UA::custom:
+            if (!custom_ua.empty()) return custom_ua;
+            [[fallthrough]];
+        default:
+            return "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+    }
+}
 
 void
 user_agent(GSimpleAction* action, GVariant* parameter, gpointer user_data)
 {
+    if (!parameter || !g_variant_is_of_type(parameter, G_VARIANT_TYPE_STRING)) return;
+    MainWindow* win = MAIN_WINDOW(user_data);
+    const char* target = g_variant_get_string(parameter, nullptr);
+    if (!target) return;
+
+    g_simple_action_set_state(action, parameter);
+
+    using UA = orion::settings::UserAgentWebsiteSetting;
+    UA ua_setting = UA::automatic;
+    std::string_view sv(target);
+    if (sv == "custom") ua_setting = UA::custom;
+    else if (sv == "chrome") ua_setting = UA::chrome;
+    else if (sv == "firefox") ua_setting = UA::firefox;
+    else if (sv == "safari") ua_setting = UA::safari;
+    else if (sv == "safari_iphone") ua_setting = UA::safari_iphone;
+    else if (sv == "safari_ipad") ua_setting = UA::safari_ipad;
+    else if (sv == "edge") ua_setting = UA::edge;
+
+    orion::ProfileId profile_id = main_window_get_current_profile_id(win);
+    std::string website = main_window_get_current_website(win);
+    orion::gtk::WeakRefWrapper win_weak(win);
+
+    if (!website.empty()) {
+        global_core_api->set_setting(
+            profile_id,
+            WEBSITE_SETTING(user_agent, website),
+            ua_setting,
+            [](orion::SetSettingReply<UA> reply) {
+                VERIFY_LOG(reply.err);
+            });
+    } else {
+        global_core_api->set_setting(
+            profile_id,
+            orion::settings::websites::user_agent_default_setting_for_all_websites,
+            ua_setting,
+            [](orion::SetSettingReply<UA> reply) {
+                VERIFY_LOG(reply.err);
+            });
+    }
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    auto apply_now = [win_weak, ua_setting](const std::string& custom_ua) {
+        auto win_strong = win_weak.lock();
+        if (!win_strong) return;
+        MainWindow* w = MAIN_WINDOW(win_strong.get());
+        if (WebKitWebView* wv = current_web_view(w)) {
+            std::string ua_str = resolve_menu_ua_string(ua_setting, custom_ua);
+            if (WebKitSettings* settings = webkit_web_view_get_settings(wv)) {
+                webkit_settings_set_user_agent(settings, ua_str.c_str());
+            }
+            webkit_web_view_reload_bypass_cache(wv);
+        }
+    };
+
+    if (ua_setting == UA::custom) {
+        global_core_api->get_setting(
+            profile_id,
+            orion::settings::privacy::custom_user_agent,
+            [apply_now](orion::GetSettingReply<std::string> reply) {
+                apply_now(reply.err ? "" : reply.value);
+            });
+    } else {
+        apply_now("");
+    }
+#endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
 //-------------------------------------------------------------------------
@@ -4589,8 +5626,11 @@ suspend_non_active_non_pinned_tabs(MainWindow* win, bool only_inactive_for_some_
             std::vector<orion::TabId> suspend_ids;
 
             for (const orion::TabId& tab_id : reply.other_tab_ids) {
+                OrionWebviewTabContainer* container = main_window_get_orion_webview_tab_container_by_tab_id(win, tab_id);
+                if (container && orion_webview_tab_container_get_is_playing_audio(container)) {
+                    continue;
+                }
                 if (only_inactive_for_some_time) {
-                    OrionWebviewTabContainer* container = main_window_get_orion_webview_tab_container_by_tab_id(win, tab_id);
                     if (!container) continue;
                     orion::UnixTimeUtc64 last_active_time = orion_webview_tab_container_get_last_active_time(container);
                     int64_t age_seconds = orion::tm::duration_seconds(orion::tm::unix_time_utc64_now(), last_active_time);

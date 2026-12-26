@@ -827,6 +827,10 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
                     gtk_snapshot_restore(snapshot);
                 }
             }
+        } else if (!self->extend_content_to_top_edge) {
+            // Direct scanout fast path: skip intermediate GskRenderNode wrapper so
+            // GtkGraphicsOffload can scan out WebKit DMABuf surfaces directly to Wayland/DCP.
+            gtk_widget_snapshot_child(widget, self->content, snapshot);
         } else {
             // Fast path: no overscroll and no gesture pills visible
             GtkSnapshot* content_snap = gtk_snapshot_new();
@@ -1327,6 +1331,11 @@ struct _OrionWallpaperGlass {
 
     GtkWidget* child;
     GdkTexture* wallpaper;
+    GdkTexture* blurred_wallpaper_cache;
+    gboolean blurred_cache_dark;
+    int blurred_cache_w;
+    int blurred_cache_h;
+    gboolean last_synced_dark;
     GFileMonitor* state_monitor;
     GFileMonitor* config_monitor;
     guint reload_timeout_id;
@@ -1383,6 +1392,7 @@ reload_wallpaper_texture(OrionWallpaperGlass* self)
     std::string path = resolve_wallpaper_path();
     if (path.empty()) {
         g_clear_object(&self->wallpaper);
+        g_clear_object(&self->blurred_wallpaper_cache);
         gtk_widget_queue_draw(GTK_WIDGET(self));
         return;
     }
@@ -1395,6 +1405,7 @@ reload_wallpaper_texture(OrionWallpaperGlass* self)
     }
 
     g_clear_object(&self->wallpaper);
+    g_clear_object(&self->blurred_wallpaper_cache);
     self->wallpaper = tex;
     gtk_widget_queue_draw(GTK_WIDGET(self));
 }
@@ -1597,13 +1608,23 @@ static void
 orion_wallpaper_glass_map(GtkWidget* widget)
 {
     GTK_WIDGET_CLASS(orion_wallpaper_glass_parent_class)->map(widget);
-    sync_compositor_glass_state(ORION_WALLPAPER_GLASS(widget), false);
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(widget);
+    sync_compositor_glass_state(self, false);
+    const char* hypr_sig = g_getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    if (self->plugin_poll_id == 0 && hypr_sig && hypr_sig[0] != '\0') {
+        self->plugin_poll_id = g_timeout_add_seconds(3, on_plugin_poll_tick, self);
+    }
 }
 
 static void
 orion_wallpaper_glass_unmap(GtkWidget* widget)
 {
-    sync_compositor_glass_state(ORION_WALLPAPER_GLASS(widget), true);
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(widget);
+    if (self->plugin_poll_id != 0) {
+        g_source_remove(self->plugin_poll_id);
+        self->plugin_poll_id = 0;
+    }
+    sync_compositor_glass_state(self, true);
     GTK_WIDGET_CLASS(orion_wallpaper_glass_parent_class)->unmap(widget);
 }
 
@@ -1615,7 +1636,11 @@ orion_wallpaper_glass_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     const float h = static_cast<float>(gtk_widget_get_height(widget));
     if (w <= 0.0f || h <= 0.0f) return;
 
-    sync_compositor_glass_state(self, false);
+    const bool dark = is_dark_theme_active(widget);
+    if (self->last_synced_dark != (dark ? TRUE : FALSE)) {
+        self->last_synced_dark = dark ? TRUE : FALSE;
+        sync_compositor_glass_state(self, false);
+    }
 
     // Real-time 240 Hz compositor-native Liquid Glass path (liborion_glass.so):
     // leave the sidebar background completely transparent (alpha = 0) so Hyprland's
@@ -1627,7 +1652,6 @@ orion_wallpaper_glass_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
         return;
     }
 
-    const bool dark = is_dark_theme_active(widget);
     const graphene_rect_t rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
 
     // 1. Solid OLED base behind wallpaper blur
@@ -1636,53 +1660,86 @@ orion_wallpaper_glass_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
         : GdkRGBA{0.95f, 0.95f, 0.97f, 1.0f};
     gtk_snapshot_append_color(snapshot, &base_bg, &rect);
 
-    // 2. Desktop wallpaper mapped at 1:1 monitor aspect-fill scale through GPU Liquid Glass frost
+    // 2. Desktop wallpaper mapped at 1:1 monitor aspect-fill scale through cached GPU Liquid Glass frost
+    //    (pre-rendered once at 1/4 resolution so non-libglass compositors never pay per-frame radius-34 blur!)
     if (self->wallpaper) {
-        float mon_w = 1920.0f;
-        float mon_h = 1080.0f;
-        GtkNative* native = gtk_widget_get_native(widget);
-        if (native) {
-            if (GdkSurface* surface = gtk_native_get_surface(native)) {
-                if (GdkDisplay* display = gdk_surface_get_display(surface)) {
-                    if (GdkMonitor* mon = gdk_display_get_monitor_at_surface(display, surface)) {
-                        GdkRectangle geom{};
-                        gdk_monitor_get_geometry(mon, &geom);
-                        if (geom.width > 0 && geom.height > 0) {
-                            mon_w = static_cast<float>(geom.width);
-                            mon_h = static_cast<float>(geom.height);
+        const int iw = std::max(1, static_cast<int>(std::lround(w)));
+        const int ih = std::max(1, static_cast<int>(std::lround(h)));
+        const gboolean dark_b = dark ? TRUE : FALSE;
+
+        if (!self->blurred_wallpaper_cache ||
+            self->blurred_cache_dark != dark_b ||
+            std::abs(self->blurred_cache_w - iw) > 4 ||
+            std::abs(self->blurred_cache_h - ih) > 4) {
+            g_clear_object(&self->blurred_wallpaper_cache);
+
+            float mon_w = 1920.0f;
+            float mon_h = 1080.0f;
+            GtkNative* native = gtk_widget_get_native(widget);
+            GskRenderer* renderer = native ? gtk_native_get_renderer(native) : nullptr;
+            if (native) {
+                if (GdkSurface* surface = gtk_native_get_surface(native)) {
+                    if (GdkDisplay* display = gdk_surface_get_display(surface)) {
+                        if (GdkMonitor* mon = gdk_display_get_monitor_at_surface(display, surface)) {
+                            GdkRectangle geom{};
+                            gdk_monitor_get_geometry(mon, &geom);
+                            if (geom.width > 0 && geom.height > 0) {
+                                mon_w = static_cast<float>(geom.width);
+                                mon_h = static_cast<float>(geom.height);
+                            }
                         }
                     }
                 }
             }
+            mon_w = std::max(mon_w, w);
+            mon_h = std::max(mon_h, h);
+
+            const float tex_nat_w = static_cast<float>(std::max(1, gdk_texture_get_width(self->wallpaper)));
+            const float tex_nat_h = static_cast<float>(std::max(1, gdk_texture_get_height(self->wallpaper)));
+            const float scale = std::max(mon_w / tex_nat_w, mon_h / tex_nat_h);
+            const float draw_w = tex_nat_w * scale;
+            const float draw_h = tex_nat_h * scale;
+            const float draw_x = (mon_w - draw_w) * 0.5f;
+            const float draw_y = (mon_h - draw_h) * 0.5f;
+
+            if (renderer) {
+                constexpr float kDownscale = 0.25f;
+                const float cw = std::max(8.0f, std::round(w * kDownscale));
+                const float ch = std::max(8.0f, std::round(h * kDownscale));
+                GtkSnapshot* cache_snap = gtk_snapshot_new();
+                const graphene_rect_t cache_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, cw, ch);
+                gtk_snapshot_push_clip(cache_snap, &cache_rect);
+                {
+                    const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.34f : 1.22f);
+                    const graphene_vec4_t zero_offset = *graphene_vec4_zero();
+                    gtk_snapshot_push_color_matrix(cache_snap, &sat, &zero_offset);
+                    gtk_snapshot_push_blur(cache_snap, 34.0 * kDownscale);
+
+                    const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(-16.0f, -16.0f, cw + 32.0f, ch + 32.0f);
+                    gtk_snapshot_append_color(cache_snap, &base_bg, &pad_rect);
+
+                    const graphene_rect_t tex_rect = GRAPHENE_RECT_INIT(
+                        draw_x * kDownscale, draw_y * kDownscale, draw_w * kDownscale, draw_h * kDownscale);
+                    gtk_snapshot_append_texture(cache_snap, self->wallpaper, &tex_rect);
+
+                    gtk_snapshot_pop(cache_snap); // blur
+                    gtk_snapshot_pop(cache_snap); // color matrix
+                }
+                gtk_snapshot_pop(cache_snap); // clip
+
+                if (GskRenderNode* node = gtk_snapshot_free_to_node(cache_snap)) {
+                    self->blurred_wallpaper_cache = gsk_renderer_render_texture(renderer, node, &cache_rect);
+                    self->blurred_cache_dark = dark_b;
+                    self->blurred_cache_w = iw;
+                    self->blurred_cache_h = ih;
+                    gsk_render_node_unref(node);
+                }
+            }
         }
-        mon_w = std::max(mon_w, w);
-        mon_h = std::max(mon_h, h);
 
-        const float tex_nat_w = static_cast<float>(std::max(1, gdk_texture_get_width(self->wallpaper)));
-        const float tex_nat_h = static_cast<float>(std::max(1, gdk_texture_get_height(self->wallpaper)));
-        const float scale = std::max(mon_w / tex_nat_w, mon_h / tex_nat_h);
-        const float draw_w = tex_nat_w * scale;
-        const float draw_h = tex_nat_h * scale;
-        const float draw_x = (mon_w - draw_w) * 0.5f;
-        const float draw_y = (mon_h - draw_h) * 0.5f;
-
-        gtk_snapshot_push_clip(snapshot, &rect);
-        {
-            const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.34f : 1.22f);
-            const graphene_vec4_t zero_offset = *graphene_vec4_zero();
-            gtk_snapshot_push_color_matrix(snapshot, &sat, &zero_offset);
-            gtk_snapshot_push_blur(snapshot, 34.0);
-
-            const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(-64.0f, -64.0f, w + 128.0f, h + 128.0f);
-            gtk_snapshot_append_color(snapshot, &base_bg, &pad_rect);
-
-            const graphene_rect_t tex_rect = GRAPHENE_RECT_INIT(draw_x, draw_y, draw_w, draw_h);
-            gtk_snapshot_append_texture(snapshot, self->wallpaper, &tex_rect);
-
-            gtk_snapshot_pop(snapshot); // blur
-            gtk_snapshot_pop(snapshot); // color matrix
+        if (self->blurred_wallpaper_cache) {
+            gtk_snapshot_append_texture(snapshot, self->blurred_wallpaper_cache, &rect);
         }
-        gtk_snapshot_pop(snapshot); // clip
     }
 
     // 3. Translucent OLED Liquid Glass tint scrim for crisp tab legibility
@@ -1751,6 +1808,7 @@ orion_wallpaper_glass_dispose(GObject* object)
         g_clear_object(&self->config_monitor);
     }
     g_clear_object(&self->wallpaper);
+    g_clear_object(&self->blurred_wallpaper_cache);
     g_clear_pointer(&self->child, gtk_widget_unparent);
     G_OBJECT_CLASS(orion_wallpaper_glass_parent_class)->dispose(object);
 }
@@ -1812,10 +1870,14 @@ orion_wallpaper_glass_init(OrionWallpaperGlass* self)
     self->surface_id = next_sidebar_surface_id();
     self->shm_slot = -1;
     self->compositor_glass_active = FALSE;
+    self->blurred_wallpaper_cache = nullptr;
+    self->blurred_cache_dark = FALSE;
+    self->blurred_cache_w = 0;
+    self->blurred_cache_h = 0;
+    self->last_synced_dark = FALSE;
     gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
     reload_wallpaper_texture(self);
     setup_wallpaper_monitors(self);
-    self->plugin_poll_id = g_timeout_add_seconds(1, on_plugin_poll_tick, self);
 }
 
 OrionWallpaperGlass*

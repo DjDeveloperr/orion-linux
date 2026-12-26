@@ -10,6 +10,8 @@
 class PermissionHandler {
 
 public:
+    virtual ~PermissionHandler() = default;
+
     enum class TypeOfDialog{
         binary,
         quadruplet
@@ -32,6 +34,11 @@ public:
         WebKitPermissionRequest* request,
         orion::ProfileId profile_id
     );
+
+    static PermissionHandler* get_camera_handler(orion::ProfileId profile_id);
+    static PermissionHandler* get_microphone_handler(orion::ProfileId profile_id);
+    static PermissionHandler* get_camera_and_microphone_handler(orion::ProfileId profile_id);
+    static PermissionHandler* get_screen_sharing_handler(orion::ProfileId profile_id);
 };
 
 #endif

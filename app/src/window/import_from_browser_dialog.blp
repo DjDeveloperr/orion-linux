@@ -2,10 +2,9 @@ using Gtk 4.0;
 using Adw 1;
 
 template $ImportFromBrowserDialog: Adw.Dialog {
-  content-width: 400;
-  content-height: 200;
+  content-width: 440;
   name: "import-from-browser-dialog";
-  title: _("Import from Mozilla Firefox"); // TODO: fill the name dynamically
+  title: _("Import from Browser");
 
   Adw.ToolbarView {
     [top]
@@ -13,77 +12,92 @@ template $ImportFromBrowserDialog: Adw.Dialog {
 
     Box {
       orientation: vertical;
-      spacing: 8;
+      spacing: 12;
       margin-top: 8;
       margin-end: 16;
       margin-bottom: 16;
       margin-start: 16;
 
       Box {
-        spacing: 8;
+        spacing: 10;
         Image {
           icon-name: "orion-logo";
           pixel-size: 32;
         }
-        Label {
-          label: _("Mozilla Firefox");
-          styles ["title-4"]
+        Box {
+          orientation: vertical;
+          valign: center;
+
+          Label browser_title_label {
+            label: _("Import Browser Data");
+            halign: start;
+            styles ["title-4"]
+          }
+          Label browser_subtitle_label {
+            label: _("Chrome, Chromium, Brave, and Firefox");
+            halign: start;
+            styles ["dim-label", "caption"]
+          }
         }
       }
 
       Separator {}
 
       Label {
-        label: _("Select profile:");
+        label: _("Select browser profile:");
         halign: start;
-        margin-top: 8;
       }
 
-      DropDown {
-        model: StringList {
-          strings [
-            "default-release", // no localization
-          ]
-        };
+      DropDown profile_dropdown {
+        hexpand: true;
+        notify::selected => $on_profile_selected();
       }
 
       Label {
         label: _("Select the items to import:");
         halign: start;
-        margin-top: 8;
+        margin-top: 4;
       }
 
       Box {
         orientation: vertical;
-        spacing: 0;
+        spacing: 4;
 
-        CheckButton {
+        CheckButton bookmarks_check {
           label: _("Bookmarks");
+          active: true;
+          toggled => $on_option_toggled();
         }
 
-        CheckButton {
+        CheckButton history_check {
           label: _("History");
+          active: true;
+          toggled => $on_option_toggled();
         }
+      }
 
-        CheckButton {
-          label: _("Passwords");
-        }
+      Label status_label {
+        halign: start;
+        wrap: true;
+        xalign: 0;
+        visible: false;
+        styles ["dim-label", "caption"]
       }
 
       Box {
         halign: end;
         hexpand: true;
-        homogeneous: true;
+        spacing: 8;
+        margin-top: 8;
 
-        Button {
-          label: _("Cancel");
+        Button cancel_button {
+          label: _("Close");
           clicked => $on_cancel_clicked();
         }
-        Button {
+        Button import_button {
           label: _("Import");
           clicked => $on_import_clicked();
           styles ["suggested-action"]
-          margin-start: 8;
         }
       }
     }

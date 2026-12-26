@@ -1,8 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 #include <common/src/coroutine.h>
 #include <core/core_api.h>
@@ -13,6 +16,8 @@ class WebExtensionsRuntimeImpl;
 
 class RuntimeImpl : public v2::Runtime {
 public:
+    ~RuntimeImpl();
+
     static std::string script_source_for_extension(WebExtension* extension);
     void set_profile_world(std::weak_ptr<orion::bridge::ProfileWorld> profile_world);
     void __sendMessageLocal(v2::Promise<rfl::Generic> promise, const rfl::Generic& message, const v2::SendMessageOptions* options) override;
@@ -35,6 +40,7 @@ public:
         v2::Promise<rfl::Generic> promise,
         int tab_id,
         const rfl::Generic& message);
+    void close_all_native_ports();
 
 private:
     detached_task reload_extension(
@@ -53,16 +59,29 @@ private:
         v2::RuntimeInternalMessageSenderStorage sender;
         std::vector<rfl::Generic> pending_messages;
     };
+    struct NativePort {
+        std::string socket;
+        std::string extension_id;
+        std::string application;
+        int stdin_fd = -1;
+        std::atomic<int> stdout_fd{-1};
+        std::atomic<int64_t> pid{-1};
+        std::mutex write_mutex;
+        std::atomic<bool> closed{false};
+        std::thread reader_thread;
+    };
 
     bool has_extension(const std::string& extension_id) const;
     v2::RuntimeInternalMessageSenderStorage sender_for(
         const std::string& extension_id,
         orion::bridge::WebViewBridge& webview) const;
+    void close_native_port(const std::shared_ptr<NativePort>& port, bool join_thread);
 
     std::weak_ptr<orion::bridge::ProfileWorld> m_profile_world;
     uint64_t m_next_request_id = 1;
     std::map<std::string, PendingMessage> m_pending_messages;
     std::map<std::string, PortConnection> m_ports;
+    std::map<std::string, std::shared_ptr<NativePort>> m_native_ports;
 };
 
 } // namespace WebExtensions

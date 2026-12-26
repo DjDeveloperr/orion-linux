@@ -50,6 +50,10 @@ gboolean orion_webview_tab_content_get_is_readerable(OrionWebviewTabContent* con
 gboolean orion_webview_tab_content_get_reader_mode_enabled(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_playing_audio(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_muted(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_get_is_capturing_camera(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_get_is_capturing_microphone(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_get_is_capturing_display(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_get_is_capturing_media(OrionWebviewTabContent* content);
 orion::TlsStatus orion_webview_tab_content_get_tls_status(OrionWebviewTabContent* content);
 orion::BackForwardList* orion_webview_tab_content_get_back_list(OrionWebviewTabContent* content);
 orion::BackForwardList* orion_webview_tab_content_get_forward_list(OrionWebviewTabContent* content);

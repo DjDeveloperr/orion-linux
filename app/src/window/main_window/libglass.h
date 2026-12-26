@@ -222,8 +222,15 @@ static inline bool libglass_open(LibGlassClient* client) {
     char name[64];
     libglass_shm_name(name, sizeof(name));
 
-    int fd = shm_open(name, O_RDWR | O_CREAT, 0600);
-    if (fd < 0) return false;
+    int fd = shm_open(name, O_RDWR, 0600);
+    if (fd < 0) {
+        const char* hypr_sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+        if (!hypr_sig || hypr_sig[0] == '\0') {
+            return false;
+        }
+        fd = shm_open(name, O_RDWR | O_CREAT, 0600);
+        if (fd < 0) return false;
+    }
 
     struct stat st;
     if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(LibGlassShm)) {
@@ -314,8 +321,9 @@ static inline bool libglass_update_slot(LibGlassClient* client, int slot, const 
     uint32_t seq = __atomic_load_n(&dst->seq, __ATOMIC_RELAXED);
     if ((seq & 1u) != 0u) seq += 1u;
 
-    /* Begin seqlock write (odd) */
+    /* Begin seqlock write (odd) — full release fence prevents ARM64 store reordering above seq */
     __atomic_store_n(&dst->seq, seq + 1u, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
 
     dst->pid             = (in->pid != 0) ? in->pid : (int32_t)getpid();
     dst->surface_id      = in->surface_id;
@@ -362,6 +370,7 @@ static inline void libglass_clear_slot(LibGlassClient* client, int slot) {
     uint32_t seq = __atomic_load_n(&dst->seq, __ATOMIC_RELAXED);
     if ((seq & 1u) != 0u) seq += 1u;
     __atomic_store_n(&dst->seq, seq + 1u, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     dst->flags   = 0u;
     dst->opacity = 0.0f;
     dst->w       = 0.0f;

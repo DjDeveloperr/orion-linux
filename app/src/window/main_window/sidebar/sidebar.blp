@@ -520,6 +520,14 @@ template $Sidebar: Box {
                       //   halign:end;
                       //   label: bind $id_to_string(template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.parent-id) as <string>;
                       // }
+                      Box {
+                        styles ["orion-capture-dot"]
+                        valign: center;
+                        width-request: 7;
+                        height-request: 7;
+                        visible: bind template.item as <Adw.TabPage>.child as <$OrionWebviewTabContainer>.is-capturing-media;
+                        tooltip-text: _("Camera, microphone, or screen is being shared");
+                      }
                       Button {
                         styles ["small-padding", "hover-only"]
                         vexpand: false;

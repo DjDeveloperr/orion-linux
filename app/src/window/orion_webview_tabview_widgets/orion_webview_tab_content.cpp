@@ -143,6 +143,10 @@ struct _OrionWebviewTabContent
     gboolean is_loading;
     gboolean is_playing_audio;
     gboolean is_muted;
+    gboolean is_capturing_camera;
+    gboolean is_capturing_microphone;
+    gboolean is_capturing_display;
+    gboolean is_capturing_media;
 
     gboolean is_login_pending;
     std::string login_url;
@@ -184,6 +188,10 @@ enum {
     PROP_READER_MODE_ENABLED,
     PROP_IS_PLAYING_AUDIO,
     PROP_IS_MUTED,
+    PROP_IS_CAPTURING_CAMERA,
+    PROP_IS_CAPTURING_MICROPHONE,
+    PROP_IS_CAPTURING_DISPLAY,
+    PROP_IS_CAPTURING_MEDIA,
     PROP_TLS_STATUS,
     PROP_BACK_LIST,
     PROP_FORWARD_LIST,
@@ -1354,6 +1362,25 @@ orion_webview_tab_content_restore_or_load_current_page(
         return;
     }
 
+    // If this tab is currently showing a crash recovery page, reload the preserved original URI directly
+    if (ORION_IS_WEBKIT_WEBVIEW(webview))
+    {
+        if (const char* crashed_uri = orion_webkit_webview_get_crashed_uri(ORION_WEBKIT_WEBVIEW(webview)))
+        {
+            std::string target_uri(crashed_uri);
+            orion_webkit_webview_clear_crashed_uri(ORION_WEBKIT_WEBVIEW(webview));
+            if (webkit_web_view_is_loading(webview))
+            {
+                webkit_web_view_stop_loading(webview);
+            }
+            if (!target_uri.empty() && target_uri != "about:blank")
+            {
+                webkit_web_view_load_uri(webview, target_uri.c_str());
+                return;
+            }
+        }
+    }
+
     WebKitBackForwardList* list = webkit_web_view_get_back_forward_list(webview);
     WebKitBackForwardListItem* current_item = list ? webkit_back_forward_list_get_current_item(list) : nullptr;
     const char* item_uri = current_item ? webkit_back_forward_list_item_get_uri(current_item) : nullptr;
@@ -2001,6 +2028,62 @@ on_webview_is_muted_changed(WebKitWebView* self, GParamSpec* pspec, OrionWebview
 {
     content->is_muted = webkit_web_view_get_is_muted(self);
     g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_MUTED]);
+}
+
+static void
+on_webview_media_capture_changed(WebKitWebView* self, GParamSpec* /*pspec*/, OrionWebviewTabContent* content)
+{
+    if (!ORION_IS_WEBKIT_WEBVIEW(self)) return;
+    OrionWebkitWebview* orion_wv = ORION_WEBKIT_WEBVIEW(self);
+    gboolean cam = orion_webkit_webview_get_is_capturing_camera(orion_wv);
+    gboolean mic = orion_webkit_webview_get_is_capturing_microphone(orion_wv);
+    gboolean disp = orion_webkit_webview_get_is_capturing_display(orion_wv);
+    gboolean any = orion_webkit_webview_get_is_capturing_media(orion_wv);
+
+    if (content->is_capturing_camera != cam) {
+        content->is_capturing_camera = cam;
+        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_CAPTURING_CAMERA]);
+    }
+    if (content->is_capturing_microphone != mic) {
+        content->is_capturing_microphone = mic;
+        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_CAPTURING_MICROPHONE]);
+    }
+    if (content->is_capturing_display != disp) {
+        content->is_capturing_display = disp;
+        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_CAPTURING_DISPLAY]);
+    }
+    if (content->is_capturing_media != any) {
+        content->is_capturing_media = any;
+        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_CAPTURING_MEDIA]);
+    }
+}
+
+gboolean
+orion_webview_tab_content_get_is_capturing_camera(OrionWebviewTabContent* content)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content), FALSE);
+    return content->is_capturing_camera;
+}
+
+gboolean
+orion_webview_tab_content_get_is_capturing_microphone(OrionWebviewTabContent* content)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content), FALSE);
+    return content->is_capturing_microphone;
+}
+
+gboolean
+orion_webview_tab_content_get_is_capturing_display(OrionWebviewTabContent* content)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content), FALSE);
+    return content->is_capturing_display;
+}
+
+gboolean
+orion_webview_tab_content_get_is_capturing_media(OrionWebviewTabContent* content)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content), FALSE);
+    return content->is_capturing_media;
 }
 
 static void
@@ -4793,6 +4876,18 @@ orion_webview_tab_content_web_view_obtained(OrionWebviewTabContent* self, bool r
         self->content_webview, "notify::is-muted", G_CALLBACK(on_webview_is_muted_changed), self, G_CONNECT_DEFAULT
     );
     g_signal_connect_object(
+        self->content_webview, "notify::is-capturing-camera", G_CALLBACK(on_webview_media_capture_changed), self, G_CONNECT_DEFAULT
+    );
+    g_signal_connect_object(
+        self->content_webview, "notify::is-capturing-microphone", G_CALLBACK(on_webview_media_capture_changed), self, G_CONNECT_DEFAULT
+    );
+    g_signal_connect_object(
+        self->content_webview, "notify::is-capturing-display", G_CALLBACK(on_webview_media_capture_changed), self, G_CONNECT_DEFAULT
+    );
+    g_signal_connect_object(
+        self->content_webview, "notify::is-capturing-media", G_CALLBACK(on_webview_media_capture_changed), self, G_CONNECT_DEFAULT
+    );
+    g_signal_connect_object(
         self->content_webview, "notify::tls-status", G_CALLBACK(notify_tls_status), self, G_CONNECT_SWAPPED
     );
     g_signal_connect_object(
@@ -4877,6 +4972,7 @@ orion_webview_tab_content_web_view_obtained(OrionWebviewTabContent* self, bool r
     self->is_muted = webkit_web_view_get_is_muted(self->content_webview);
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_PLAYING_AUDIO]);
     g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_MUTED]);
+    on_webview_media_capture_changed(self->content_webview, nullptr, self);
     notify_tls_status(self);
 }
 #endif
@@ -5175,6 +5271,18 @@ orion_webview_tab_content_get_property(GObject* object, guint property_id, GValu
             break;
         case PROP_IS_MUTED:
             g_value_set_boolean(value, orion_webview_tab_content_get_is_muted(self));
+            break;
+        case PROP_IS_CAPTURING_CAMERA:
+            g_value_set_boolean(value, orion_webview_tab_content_get_is_capturing_camera(self));
+            break;
+        case PROP_IS_CAPTURING_MICROPHONE:
+            g_value_set_boolean(value, orion_webview_tab_content_get_is_capturing_microphone(self));
+            break;
+        case PROP_IS_CAPTURING_DISPLAY:
+            g_value_set_boolean(value, orion_webview_tab_content_get_is_capturing_display(self));
+            break;
+        case PROP_IS_CAPTURING_MEDIA:
+            g_value_set_boolean(value, orion_webview_tab_content_get_is_capturing_media(self));
             break;
         case PROP_TLS_STATUS:
             g_value_set_int64(value, gint64(orion_webview_tab_content_get_tls_status(self)));
@@ -5731,6 +5839,14 @@ orion_webview_tab_content_class_init(OrionWebviewTabContentClass* klass)
         GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_IS_MUTED] = g_param_spec_boolean("is-muted", NULL, NULL, false,
         GParamFlags(G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_CAMERA] = g_param_spec_boolean("is-capturing-camera", NULL, NULL, false,
+        GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MICROPHONE] = g_param_spec_boolean("is-capturing-microphone", NULL, NULL, false,
+        GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_DISPLAY] = g_param_spec_boolean("is-capturing-display", NULL, NULL, false,
+        GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MEDIA] = g_param_spec_boolean("is-capturing-media", NULL, NULL, false,
+        GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_TLS_STATUS] = g_param_spec_int64("tls-status", NULL, NULL, INT64_MIN, INT64_MAX, gint64(orion::TlsStatus::none),
         GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_BACK_LIST] = g_param_spec_boxed("back-list", NULL, NULL, APP_TYPE_BACK_FORWARD_LIST,

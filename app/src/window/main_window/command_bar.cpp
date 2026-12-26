@@ -1222,18 +1222,43 @@ command_bar_update_layout(CommandBar* self, int window_height)
 }
 
 void
+command_bar_set_next_open_scope(GtkWidget* window, orion::command_bar::Kind scope)
+{
+    if (!window) return;
+    g_object_set_data(
+        G_OBJECT(window),
+        "dew-command-bar-initial-scope",
+        GINT_TO_POINTER(static_cast<int>(scope) + 1));
+}
+
+void
 command_bar_open(CommandBar* self, const std::string& initial_text, bool replace_current_tab)
 {
     g_return_if_fail(APP_IS_COMMAND_BAR(self));
     MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(self));
     if (!win) return;
 
+    std::optional<Kind> requested_scope;
+    gpointer raw_scope = g_object_get_data(G_OBJECT(win), "dew-command-bar-initial-scope");
+    if (raw_scope != nullptr) {
+        g_object_set_data(G_OBJECT(win), "dew-command-bar-initial-scope", nullptr);
+        int encoded = GPOINTER_TO_INT(raw_scope);
+        if (encoded > 0) {
+            requested_scope = static_cast<Kind>(encoded - 1);
+        }
+    }
+
     if (self->state->is_open) {
         bool next_mode = !replace_current_tab;
-        if (self->state->new_tab_mode != next_mode) {
+        bool mode_changed = self->state->new_tab_mode != next_mode;
+        bool scope_changed = requested_scope.has_value() && self->state->scope != requested_scope;
+        if (mode_changed || scope_changed) {
             self->state->new_tab_mode = next_mode;
+            if (requested_scope.has_value()) {
+                self->state->scope = requested_scope;
+            }
             command_bar_update_chrome(self);
-            if (trim_copy(self->state->query).empty()) {
+            if (scope_changed || trim_copy(self->state->query).empty()) {
                 command_bar_rebuild(self, false);
             }
         }
@@ -1250,7 +1275,7 @@ command_bar_open(CommandBar* self, const std::string& initial_text, bool replace
 
     self->state->is_open = true;
     self->state->new_tab_mode = !replace_current_tab;
-    self->state->scope.reset();
+    self->state->scope = requested_scope;
     self->state->session_generation++;
     guint64 generation = self->state->session_generation;
 

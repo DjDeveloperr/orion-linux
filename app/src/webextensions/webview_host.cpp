@@ -4,6 +4,7 @@
 
 #include <common/src/coalesce.h>
 #include <common/src/memory.h>
+#include <core/webextensions/runtime.h>
 
 #include <optional>
 #include <string>
@@ -40,11 +41,27 @@ class GtkWebViewHost final : public bridge::WebViewHost {
 public:
     GtkWebViewHost(
         bridge::WebViewBridge& bridge,
-        OpaqueWebView* webview)
+        OpaqueWebView* webview,
+        std::weak_ptr<bridge::ProfileWorld> profile_world)
         : m_attachment(bridge.attach(*this))
         , m_bridge(bridge.weak_from_this())
+        , m_profile_world(std::move(profile_world))
         , m_web_view(webview)
     {
+        if(m_web_view) {
+            m_webview_signal_handlers.push_back(g_signal_connect(
+                m_web_view, "load-changed",
+                G_CALLBACK(&GtkWebViewHost::on_load_changed), this));
+            m_webview_signal_handlers.push_back(g_signal_connect(
+                m_web_view, "load-failed",
+                G_CALLBACK(&GtkWebViewHost::on_load_failed), this));
+            m_webview_signal_handlers.push_back(g_signal_connect(
+                m_web_view, "notify::title",
+                G_CALLBACK(&GtkWebViewHost::on_notify_title), this));
+            m_webview_signal_handlers.push_back(g_signal_connect(
+                m_web_view, "notify::uri",
+                G_CALLBACK(&GtkWebViewHost::on_notify_uri), this));
+        }
     }
 
     std::weak_ptr<bridge::WebViewBridge> bridge() const
@@ -54,6 +71,13 @@ public:
 
     ~GtkWebViewHost() override
     {
+        if(m_web_view) {
+            for(gulong handler_id : m_webview_signal_handlers) {
+                if(g_signal_handler_is_connected(G_OBJECT(m_web_view), handler_id)) {
+                    g_signal_handler_disconnect(G_OBJECT(m_web_view), handler_id);
+                }
+            }
+        }
         for(const auto& [manager, signal_handler] : m_signal_handlers) {
             g_signal_handler_disconnect(manager, signal_handler);
             g_object_unref(manager);
@@ -222,9 +246,112 @@ public:
     }
 
 private:
+    static void
+    on_load_changed(WebKitWebView* web_view, WebKitLoadEvent load_event, gpointer user_data)
+    {
+        auto* self = static_cast<GtkWebViewHost*>(user_data);
+        auto world = self->m_profile_world.lock();
+        auto* runtime = world ? world->runtime() : nullptr;
+        if(!runtime) return;
+        const auto tab_id = self->web_view_tab_id();
+        if(!tab_id || *tab_id <= 0) return;
+
+        const char* raw_uri = webkit_web_view_get_uri(web_view);
+        const std::string uri = raw_uri ? raw_uri : "";
+        const std::optional<std::string> opt_uri = uri.empty()
+            ? std::nullopt
+            : std::optional<std::string>(uri);
+
+        switch(load_event) {
+        case WEBKIT_LOAD_STARTED:
+            runtime->notify_navigation_event(
+                WebExtensionNavigationPhase::before_navigate, *tab_id, uri);
+            runtime->notify_tab_updated(*tab_id, std::string("loading"), opt_uri, std::nullopt);
+            break;
+        case WEBKIT_LOAD_REDIRECTED:
+            runtime->notify_tab_updated(*tab_id, std::string("loading"), opt_uri, std::nullopt);
+            break;
+        case WEBKIT_LOAD_COMMITTED:
+            runtime->notify_navigation_event(
+                WebExtensionNavigationPhase::committed, *tab_id, uri);
+            runtime->notify_tab_updated(*tab_id, std::string("loading"), opt_uri, std::nullopt);
+            break;
+        case WEBKIT_LOAD_FINISHED: {
+            runtime->notify_navigation_event(
+                WebExtensionNavigationPhase::dom_content_loaded, *tab_id, uri);
+            runtime->notify_navigation_event(
+                WebExtensionNavigationPhase::completed, *tab_id, uri);
+            const char* raw_title = webkit_web_view_get_title(web_view);
+            const std::optional<std::string> opt_title = (raw_title && *raw_title)
+                ? std::optional<std::string>(raw_title)
+                : std::nullopt;
+            runtime->notify_tab_updated(*tab_id, std::string("complete"), opt_uri, opt_title);
+            break;
+        }
+        }
+    }
+
+    static gboolean
+    on_load_failed(
+        WebKitWebView*,
+        WebKitLoadEvent,
+        const gchar* failing_uri,
+        GError* error,
+        gpointer user_data)
+    {
+        auto* self = static_cast<GtkWebViewHost*>(user_data);
+        auto world = self->m_profile_world.lock();
+        auto* runtime = world ? world->runtime() : nullptr;
+        if(runtime) {
+            const auto tab_id = self->web_view_tab_id();
+            if(tab_id && *tab_id > 0) {
+                runtime->notify_navigation_event(
+                    WebExtensionNavigationPhase::error_occurred,
+                    *tab_id,
+                    failing_uri ? failing_uri : "",
+                    0,
+                    -1,
+                    (error && error->message) ? error->message : "net::ERR_FAILED");
+            }
+        }
+        return FALSE;
+    }
+
+    static void
+    on_notify_title(GObject* obj, GParamSpec*, gpointer user_data)
+    {
+        auto* self = static_cast<GtkWebViewHost*>(user_data);
+        auto world = self->m_profile_world.lock();
+        auto* runtime = world ? world->runtime() : nullptr;
+        if(!runtime) return;
+        const auto tab_id = self->web_view_tab_id();
+        if(!tab_id || *tab_id <= 0) return;
+        const char* raw_title = webkit_web_view_get_title(WEBKIT_WEB_VIEW(obj));
+        if(raw_title && *raw_title) {
+            runtime->notify_tab_updated(*tab_id, std::nullopt, std::nullopt, std::string(raw_title));
+        }
+    }
+
+    static void
+    on_notify_uri(GObject* obj, GParamSpec*, gpointer user_data)
+    {
+        auto* self = static_cast<GtkWebViewHost*>(user_data);
+        auto world = self->m_profile_world.lock();
+        auto* runtime = world ? world->runtime() : nullptr;
+        if(!runtime) return;
+        const auto tab_id = self->web_view_tab_id();
+        if(!tab_id || *tab_id <= 0) return;
+        const char* raw_uri = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(obj));
+        if(raw_uri && *raw_uri) {
+            runtime->notify_tab_updated(*tab_id, std::nullopt, std::string(raw_uri), std::nullopt);
+        }
+    }
+
     bridge::HostAttachment m_attachment;
     std::weak_ptr<bridge::WebViewBridge> m_bridge;
+    std::weak_ptr<bridge::ProfileWorld> m_profile_world;
     OpaqueWebView* m_web_view;
+    std::vector<gulong> m_webview_signal_handlers;
     std::vector<std::pair<WebKitUserContentManager*, gulong>> m_signal_handlers;
 };
 
@@ -232,9 +359,12 @@ private:
 
 std::unique_ptr<bridge::WebViewHost>
 create_app_web_view_host(
-    bridge::WebViewBridge& web_view_bridge, OpaqueWebView* web_view)
+    bridge::WebViewBridge& web_view_bridge,
+    OpaqueWebView* web_view,
+    std::weak_ptr<bridge::ProfileWorld> profile_world)
 {
-    return std::make_unique<GtkWebViewHost>(web_view_bridge, web_view);
+    return std::make_unique<GtkWebViewHost>(
+        web_view_bridge, web_view, std::move(profile_world));
 }
 
 std::weak_ptr<bridge::WebViewBridge>
@@ -248,7 +378,10 @@ app_web_view_bridge(OpaqueWebView* web_view)
 #else
 
 std::unique_ptr<bridge::WebViewHost>
-create_app_web_view_host(bridge::WebViewBridge&, OpaqueWebView*)
+create_app_web_view_host(
+    bridge::WebViewBridge&,
+    OpaqueWebView*,
+    std::weak_ptr<bridge::ProfileWorld>)
 {
     return nullptr;
 }

@@ -3,13 +3,13 @@
 set(DEVELOPER_ID "dev.djdeveloperr")
 set(DEVELOPER_NAME "DjDeveloperr")
 
-set(APPLICATION_ID_SUFFIX "Dew")
+set(APPLICATION_ID_SUFFIX "Cirrus")
 set(NATIVE_APPLICATION_ID_SUFFIX "native")
 
 # lower case, no dashes
-set(APPLICATION_COMMAND "dew")
+set(APPLICATION_COMMAND "cirrus")
 
-set(APPLICATION_NAME "Dew")
+set(APPLICATION_NAME "Cirrus")
 
 # Note: When the version string is in the form "0.1.0-dev", GNOME Software will only show "0.1.0" and the description
 # of Release Notes will be displayed as empty.
@@ -17,7 +17,7 @@ set(APPLICATION_VERSION "0.6.0")
 
 set(APPLICATION_IS_BETA FALSE)
 
-set(APPLICATION_SUMMARY "Dew — Liquid Glass WebKit browser for Linux")
+set(APPLICATION_SUMMARY "Cirrus — Liquid Glass WebKit browser for Linux")
 
 set(APPLICATION_HOMEPAGE "https://github.com/DjDeveloperr/dew")
 set(APPLICATION_BUGTRACKER "https://github.com/DjDeveloperr/dew/issues")

@@ -29,8 +29,9 @@ static const std::vector<ActionAccel> action_accels
 	// Ctrl+T opens a new tab directly and focuses the address bar; Ctrl+K opens the command bar.
 	{ "win.new-tab", {"<Control>t"}, GTK_PHASE_CAPTURE },
 	{ "win.command-bar", {"<Control>k"}, GTK_PHASE_BUBBLE },
+	{ "win.command-bar-tabs", {"<Control><Shift>a"}, GTK_PHASE_CAPTURE },
 	{ "win.new-window", {"<Control>n"}, GTK_PHASE_CAPTURE },
-	{ "win.new-focus-window", {"<Control>u"}, GTK_PHASE_CAPTURE },
+	{ "win.new-focus-window", {"<Control><Shift>u"}, GTK_PHASE_CAPTURE },
 	{ "win.new-private-window", {"<Control><Shift>n"}, GTK_PHASE_CAPTURE },
 	{ "win.open-file", {"<Control>o"} },
 	{ "win.edit-current-window-group", {"<Control><Shift>s"} },
@@ -102,8 +103,6 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.show-fonts", {"<Control><Alt><Shift>f"} },
 
 	// Main Menu: Develop
-	// Note: open_console and view_source are unregistered TODO stubs in action_map.cpp;
-	// <Control><Shift>j opens Web Inspector alongside F12 and <Control><Shift>i.
 	{ "win.toggle-web-inspector", {"F12", "<Control><Shift>i", "<Control><Shift>j"}, GTK_PHASE_CAPTURE },
 	{ "win.show-design-tools", {"<Control><Alt><Shift>d"}, GTK_PHASE_CAPTURE },
 	{ "win.enter-responsive-design-mode", {"<Control><Super>r"} },
@@ -115,7 +114,7 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.start-performance-profile", {"<Alt><Super>p"}, GTK_PHASE_CAPTURE },
 	{ "win.edit-cookies", {"<Control><Super>c"}, GTK_PHASE_CAPTURE },
 	{ "win.empty-cache", {"<Alt><Super>e"}, GTK_PHASE_CAPTURE },
-	{ "win.view-source", {"<Alt><Super>u"}, GTK_PHASE_CAPTURE },
+	{ "win.view-source", {"<Control>u", "<Alt><Super>u"}, GTK_PHASE_CAPTURE },
 
 	// Main Menu: Window
 	{ "win.minimize", {"<Super>m"}, GTK_PHASE_CAPTURE },

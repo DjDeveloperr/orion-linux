@@ -42,6 +42,7 @@
 #include "util/download_cleanup.h"
 #include "util/action_util.h"
 #include "util/css_util.h"
+#include "util/mpris_service.h"
 
 #include "platform/libsecret/libsecret.h"
 #include "content_block/filter_store.h"
@@ -1576,7 +1577,19 @@ font_file_replaced_cb(GObject* source, GAsyncResult* res, gpointer data)
     PangoFcFontMap* map = PANGO_FC_FONT_MAP(orion_app_get_reader_mode_font_map());
     FcConfig* config = pango_fc_font_map_get_config(map);
     FcConfigAppFontAddFile(config, (const FcChar8*)path);
-    pango_fc_font_map_cache_clear(map);
+
+    // Coalesce font-map cache clears across all bundled fonts into a single idle flush.
+    static guint s_font_cache_clear_idle_id = 0;
+    if (s_font_cache_clear_idle_id == 0) {
+        s_font_cache_clear_idle_id = g_idle_add([](gpointer) -> gboolean {
+            s_font_cache_clear_idle_id = 0;
+            PangoFcFontMap* m = PANGO_FC_FONT_MAP(orion_app_get_reader_mode_font_map());
+            if (m) {
+                pango_fc_font_map_cache_clear(m);
+            }
+            return G_SOURCE_REMOVE;
+        }, NULL);
+    }
     //NOTE: the following comment is a more modern method, but one which is unavailable on even relatively recent linux distributions
     //it also introduces a crash when a GtkFontDialogButton attempts to select a font imported in this manner
     // if (!pango_font_map_add_font_file(font_map, path, &err)) {
@@ -1681,6 +1694,7 @@ void
 orion_app_startup(OrionApp* self)
 {
     setup_accels(self);
+    dew_mpris_init(GTK_APPLICATION(self));
 
     orion_app_setup_profile_observer(self);
 
@@ -1705,11 +1719,9 @@ orion_app_startup(OrionApp* self)
         VERIFY_LOG(reply.err);
         orion::ProfileId default_profile_id = reply.profile_id;
 
-        // Run core API tests
-        
-        // Increase this value if the successful test regularly takes longer than this.
+#ifdef _DEBUG
+        // Run core API / crypto / libsecret self-tests only in debug builds.
         auto test_timeout = 10s;
-        
         auto started_at = std::chrono::steady_clock::now();
         orion::test_core_api(global_core_api.get(), test_timeout, [started_at](orion::Error err){
             if (err) {
@@ -1724,6 +1736,7 @@ orion_app_startup(OrionApp* self)
         orion::crypto::crypto_test();
         orion::libsecret::test_libsecret(APPLICATION_ID);
         orion::punycode::punycode_test();
+#endif
         
         //orion::libsecret::log_password_items(APPLICATION_ID);
         //orion::polkit::verify_password();
@@ -2055,6 +2068,7 @@ void
 orion_app_cleanup(OrionApp* self)
 {
     orion::log_verbose("orion_app_cleanup");
+    dew_mpris_shutdown();
 
     global_core_api->set_filter_list_auto_update_handler({});
 

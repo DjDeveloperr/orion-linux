@@ -2,193 +2,151 @@ using Gtk 4.0;
 using Adw 1;
 
 template $InstallSiteAsAppDialog: Adw.Dialog {
-  width-request: 400;
-  height-request: 250; // TODO: content-height throws warning in runtime when set too low
+  content-width: 440;
   title: _("Install Site as App");
 
-  Box {
-    orientation: vertical;
-    valign: start;
-    halign: start;
-    margin-start: 16;
-    margin-end: 16;
-    margin-top: 16;
-    margin-bottom: 16;
+  Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
 
     Box {
-      hexpand: true;
-      halign: center;
       orientation: vertical;
-      spacing: 8;
-      
-      Image {
-        name: "orion-logo";
-        icon-name: "orion-logo";
-        pixel-size: 64;
+      spacing: 12;
+      margin-start: 16;
+      margin-end: 16;
+      margin-top: 8;
+      margin-bottom: 16;
+
+      Box {
+        hexpand: true;
+        halign: center;
+        orientation: vertical;
+        spacing: 6;
+
+        Image app_icon_image {
+          name: "orion-logo";
+          icon-name: "orion-logo";
+          pixel-size: 64;
+        }
+        Label site_title_label {
+          label: _("Web App");
+          ellipsize: end;
+          max-width-chars: 40;
+          styles ["title-4"]
+        }
+        Label site_url_label {
+          label: "";
+          ellipsize: end;
+          max-width-chars: 48;
+          styles ["dim-label", "caption"]
+        }
       }
-      Label {
-        label:_("Chrome Web Store – Extensions");
-        styles ["bold-text"]
-      }
-      Label {
-        label:_("https://chromewebstore.google.com/category/extensions");
-        styles ["dim-label"]
-      }
-    }
-    Box {
-      margin-top: 16;
-      Entry {
-        hexpand: true; 
-        activates-default: false;
-        text: "Chrome webstore – extensions";
-      }
-    }
-    Expander {
-      margin-top: 16;
-      label-widget: Label {
-        label: _("Options");
-      };
+
       Box {
         orientation: vertical;
-        Box {
-          margin-top: 16;
-          orientation: vertical;
-          spacing: 8;
-          hexpand: true;
-          Label {
-            halign: start;
-            label: _("URL:");
-          }
-          Entry {
-            hexpand: true; 
-            text: "https://chromewebstore.google.com/category/extensions";
-          }
+        spacing: 6;
+
+        Label {
+          halign: start;
+          label: _("App Name:");
         }
+        Entry app_name_entry {
+          hexpand: true;
+          activates-default: false;
+          changed => $on_fields_changed();
+        }
+      }
 
-        Grid grid {
-          margin-top: 16;
-          row-spacing: 8;
-          column-spacing: 24;
+      Expander {
+        label-widget: Label {
+          label: _("Options");
+        };
 
-          Label {
-            layout { row: 0; column: 0; }
-            label: _("View:");
-            halign: start;
-          }
-          // AdwToggleGroup is added here conditionally based on libadwaita version
+        Box {
+          orientation: vertical;
+          spacing: 12;
+          margin-top: 10;
 
-          Label {
-            layout { row: 0; column: 1; }
-            label: _("Profile:");
-            halign: start;
-          }
-          DropDown profile_dropdown {
-            layout { row: 1; column: 1; }
-            hexpand:true;
-            vexpand: false;
-            valign: start;
-            model: StringList {
-              strings [
-                _("Default"),
-                _("Template"),
-              ]
-            };
-          }
-        
-          Label {
-            layout { row: 2; column: 0; }
-            label: _("User Agent:");
-            halign: start;
-          }
-          DropDown user_agent_dropdown {
-            layout { row: 3; column: 0; }
+          Box {
+            orientation: vertical;
+            spacing: 6;
             hexpand: true;
-            model: StringList {
-              strings [
-                _("Automatic"),
-                _("Custom"),
-                _("Chrome"),
-                _("Firefox"),
-                _("Safari"),
-                _("Safari iPhone"),
-                _("Safari iPad"),
-                _("Edge"),
-              ]
-            };
-          }
-
-          Label {
-            layout { row: 2; column: 1; }
-            label: _("App Icon:");
-            halign: start;
-          }
-          Button browse_button {
-            layout { row: 3; column: 1; }
-            label: _("Browse…");
-            hexpand: false;
-            halign: start;
-            clicked => $on_app_icon_browse_clicked();
-          }
-
-          Label {
-            layout { row: 4; column: 0; }
-            label: _("Appearance:");
-            halign: start;
-          }
-          CheckButton float_on_top_check_button {
-            layout { row: 5; column: 0; }
-            label: _("Float on top");
-          }
-          CheckButton show_title_bar_check_button {
-            layout { row: 5; column: 1; }
-            label: _("Show Title Bar");
+            Label {
+              halign: start;
+              label: _("URL:");
+            }
+            Entry url_entry {
+              hexpand: true;
+              changed => $on_fields_changed();
+            }
           }
 
           Box {
-            layout { row: 6; column: 0; column-span: 2; }
-            orientation: vertical;
+            orientation: horizontal;
+            spacing: 12;
+            hexpand: true;
+
             Label {
-              label: _("Location:");
+              label: _("App Icon:");
+              halign: start;
+              hexpand: true;
+            }
+            Button browse_button {
+              label: _("Choose Image…");
+              clicked => $on_app_icon_browse_clicked();
+            }
+          }
+
+          Box {
+            orientation: vertical;
+            spacing: 4;
+            Label {
+              label: _("Desktop Entry Location:");
               halign: start;
             }
             Box {
               hexpand: true;
-              Label {
-                label: _("/home/user/Applications/Orion/WebApps");
-                styles ["dim-label"]
+              spacing: 8;
+              Label location_label {
+                label: "~/.local/share/applications";
+                ellipsize: middle;
+                styles ["dim-label", "caption"]
                 halign: start;
-              }
-              Box {
-                halign: end;
                 hexpand: true;
-                Button {
-                  Image {
-                    icon-name: "loupe-large-symbolic";
-                    pixel-size: 16;
-                  }
-                  clicked => $on_location_browse_clicked();
-                }
+              }
+              Button {
+                tooltip-text: _("Open Applications Folder");
+                icon-name: "folder-open-symbolic";
+                clicked => $on_location_browse_clicked();
               }
             }
           }
         }
       }
-    }
 
-    Box {
-      margin-top: 16;
-      hexpand: true;
-      halign: end;
-      homogeneous: true;
-      Button {
-        label: _("Cancel");
-        clicked => $on_cancel_clicked();
+      Label error_label {
+        halign: start;
+        wrap: true;
+        xalign: 0;
+        visible: false;
+        styles ["error", "caption"]
       }
-      Button {
-        label: _("Create");
-        styles ["suggested-action"]
-        clicked => $on_create_clicked();
-        margin-start: 8;
+
+      Box {
+        margin-top: 8;
+        hexpand: true;
+        halign: end;
+        spacing: 8;
+
+        Button cancel_button {
+          label: _("Cancel");
+          clicked => $on_cancel_clicked();
+        }
+        Button create_button {
+          label: _("Install");
+          styles ["suggested-action"]
+          clicked => $on_create_clicked();
+        }
       }
     }
   }

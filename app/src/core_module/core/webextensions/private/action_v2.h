@@ -1,10 +1,13 @@
 #pragma once
 
 #include <core/core_api.h>
+#include <core/webextensions/runtime.h>
 
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace WebExtensions {
 
@@ -46,6 +49,13 @@ public:
         v2::Promise<void> promise,
         const int* tab_id) override;
 
+    std::optional<WebExtensionActionState> action_state_for_extension(
+        const std::string& extension_id,
+        std::optional<int> tab_id = std::nullopt) const;
+    std::optional<std::string> effective_popup_uri(
+        const std::string& extension_id,
+        std::optional<int> tab_id = std::nullopt) const;
+
     void dispatch_clicked(const std::string& extension_id, const rfl::Generic& tab);
     void clear_extension(const std::string& extension_id);
     void clear_all();
@@ -60,9 +70,17 @@ private:
         std::map<int, std::string> tab_badge_texts;
         rfl::Generic badge_color;
         std::map<int, rfl::Generic> tab_badge_colors;
+        std::string badge_color_css;
+        std::map<int, std::string> tab_badge_colors_css;
+        std::optional<std::vector<uint8_t>> icon_data;
+        std::map<int, std::vector<uint8_t>> tab_icons;
         bool enabled = true;
         std::map<int, bool> tab_enabled;
     };
+
+    void notify_state_change(
+        const std::string& extension_id,
+        std::optional<int> tab_id);
 
     std::weak_ptr<orion::bridge::ProfileWorld> m_profile_world;
     std::map<std::string, ExtensionActionState> m_states;

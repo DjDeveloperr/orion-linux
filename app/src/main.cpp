@@ -247,6 +247,23 @@ configure_webkit_fontconfig_fallback()
     }
     xml += "</fontconfig>\n";
 
+    // Avoid rewriting webkit-fonts.conf on every startup if contents are unchanged.
+    {
+        if (FILE* existing = std::fopen(out_path.c_str(), "rb")) {
+            std::string cur;
+            char buf[4096];
+            size_t n = 0;
+            while ((n = std::fread(buf, 1, sizeof(buf), existing)) > 0) {
+                cur.append(buf, n);
+            }
+            std::fclose(existing);
+            if (cur == xml) {
+                setenv("FONTCONFIG_FILE", out_path.c_str(), 1);
+                return;
+            }
+        }
+    }
+
     std::filesystem::path tmp_path = dew_dir / "webkit-fonts.conf.tmp";
     FILE* f = std::fopen(tmp_path.c_str(), "wb");
     if (!f) {
@@ -267,9 +284,78 @@ configure_webkit_fontconfig_fallback()
     setenv("FONTCONFIG_FILE", out_path.c_str(), 1);
 }
 
+static void
+migrate_legacy_dew_data_if_needed()
+{
+    if (std::string_view(APPLICATION_COMMAND) == "dew") {
+        return;
+    }
+
+    const std::filesystem::path new_datadir = orion::get_data_directory_path(APPLICATION_COMMAND, {});
+    const std::filesystem::path old_datadir = orion::get_data_directory_path("dew", {});
+    if (new_datadir.empty() || old_datadir.empty() || new_datadir == old_datadir) {
+        return;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path old_db = old_datadir / "profiles.db";
+    const std::filesystem::path new_db = new_datadir / "profiles.db";
+    if (!std::filesystem::is_regular_file(old_db, ec) || std::filesystem::is_regular_file(new_db, ec)) {
+        return;
+    }
+
+    // Fast atomic directory rename when the new data directory does not exist yet.
+    if (!std::filesystem::exists(new_datadir, ec)) {
+        std::filesystem::create_directories(new_datadir.parent_path(), ec);
+        ec.clear();
+        std::filesystem::rename(old_datadir, new_datadir, ec);
+        if (!ec) {
+            orion::log_info("Migrated legacy profile data %s -> %s", old_datadir.c_str(), new_datadir.c_str());
+        } else {
+            orion::log_warning("Directory rename %s -> %s failed (%s); falling back to entry migration",
+                old_datadir.c_str(), new_datadir.c_str(), ec.message().c_str());
+        }
+    }
+
+    // Fallback entry-by-entry migration if target directory already existed (e.g. webkit-fonts.conf).
+    if (!std::filesystem::is_regular_file(new_db, ec) && std::filesystem::is_regular_file(old_db, ec)) {
+        std::filesystem::create_directories(new_datadir, ec);
+        // Move WAL/SHM sidecars before the main SQLite database so the DB state stays consistent.
+        for (const char* name : {"profiles.db-shm", "profiles.db-wal", "profiles.db"}) {
+            const auto src = old_datadir / name;
+            const auto dst = new_datadir / name;
+            ec.clear();
+            if (std::filesystem::is_regular_file(src, ec) && !std::filesystem::exists(dst, ec)) {
+                std::filesystem::rename(src, dst, ec);
+            }
+        }
+        ec.clear();
+        for (const auto& entry : std::filesystem::directory_iterator(old_datadir, ec)) {
+            if (ec) break;
+            const auto dst = new_datadir / entry.path().filename();
+            std::error_code move_ec;
+            if (!std::filesystem::exists(dst, move_ec)) {
+                std::filesystem::rename(entry.path(), dst, move_ec);
+            }
+        }
+        orion::log_info("Migrated legacy Dew data into %s", new_datadir.c_str());
+    }
+
+    // Also migrate cache directory (~/.cache/dew -> ~/.cache/cirrus) when clean.
+    if (const char* cache_dir = g_get_user_cache_dir(); cache_dir && cache_dir[0] != '\0') {
+        const std::filesystem::path old_cache = std::filesystem::path(cache_dir) / "dew";
+        const std::filesystem::path new_cache = std::filesystem::path(cache_dir) / APPLICATION_COMMAND;
+        ec.clear();
+        if (std::filesystem::is_directory(old_cache, ec) && !std::filesystem::exists(new_cache, ec)) {
+            std::filesystem::rename(old_cache, new_cache, ec);
+        }
+    }
+}
+
 static orion::Error
 init(int argc, char** argv, char** envp, int* exit_status)
 {
+    migrate_legacy_dew_data_if_needed();
     configure_platform_gpu_and_media_defaults();
     configure_webkit_fontconfig_fallback();
 
@@ -281,19 +367,17 @@ init(int argc, char** argv, char** envp, int* exit_status)
         }
     }
 
-#ifndef NDEBUG
-    // Avoids stderr libGL messages
-    // NOTE: this is only here because we have a bad permission setup on our testing machine,
-    // which causes access to gpu to fail
-    setenv("GSK_RENDERER", "opengl", 0); // also maybe try "cairo" instead
-    // setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
-    // setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", 0);
-    //setenv("GDK_BACKEND", "x11", 0);
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
-    setenv("GALLIUM_DRIVER", "llvmpipe", 0);
-    setenv("LIBGL_DEBUG", "quiet", 0);
-    setenv("MESA_DEBUG", "0", 0);
-#endif
+    const char* force_sw = std::getenv("CIRRUS_FORCE_SOFTWARE_GL");
+    if (!force_sw || !force_sw[0]) {
+        force_sw = std::getenv("DEW_FORCE_SOFTWARE_GL");
+    }
+    if (force_sw && std::string_view(force_sw) == "1") {
+        setenv("GSK_RENDERER", "opengl", 0);
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+        setenv("GALLIUM_DRIVER", "llvmpipe", 0);
+        setenv("LIBGL_DEBUG", "quiet", 0);
+        setenv("MESA_DEBUG", "0", 0);
+    }
 
 	orion::log_info("orion-linux is starting");
     orion::log_info("App version: %s (WebKit %s)", APPLICATION_VERSION, orion::webkit::get_webkit_version().c_str());

@@ -77,6 +77,7 @@ add_executable(${APPLICATION_COMMAND}
   src/util/uri_util.cpp
   src/util/jsc_util.cpp
   src/util/scroll_util.cpp
+  src/util/mpris_service.cpp
   src/action/main_window/action.cpp
   src/action/main_window/action_map.cpp
   src/webextensions/context_menu_host.cpp
@@ -291,7 +292,16 @@ target_compile_options(${APPLICATION_COMMAND}
         -Wno-unused-variable
         -Wno-maybe-uninitialized
         -fno-exceptions
+        $<$<CONFIG:Release>:-ffunction-sections>
+        $<$<CONFIG:Release>:-fdata-sections>
 )
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    # Enable ARMv8.2 LSE atomics + FP16 + RCPC + DotProd + Crypto (portable M1-M5+ & modern ARM64 Linux baseline).
+    target_compile_options(${APPLICATION_COMMAND} PRIVATE
+        $<$<CONFIG:Release>:-march=armv8.2-a+fp16+rcpc+dotprod+crypto>
+    )
+endif()
 
 # uncomment below to enable optimizations to catch more errors/warnings (for example, maybe-uninitialized):
 #target_compile_options(${APPLICATION_COMMAND} PRIVATE -O2 -flto)
@@ -359,7 +369,10 @@ target_link_libraries(${APPLICATION_COMMAND}
 )
 
 target_link_options(${APPLICATION_COMMAND}
-    PRIVATE -Wl,--export-dynamic-symbol=drmWaitVBlank
+    PRIVATE
+        -Wl,--export-dynamic-symbol=drmWaitVBlank
+        $<$<CONFIG:Release>:-Wl,--gc-sections>
+        $<$<CONFIG:Release>:-Wl,--as-needed>
 )
 
 if(WAYLAND_CLIENT_FOUND AND WAYLAND_PROTOCOLS_FOUND AND WAYLAND_SCANNER)
@@ -397,9 +410,11 @@ if(WAYLAND_CLIENT_FOUND AND WAYLAND_PROTOCOLS_FOUND AND WAYLAND_SCANNER)
 endif()
 
 set_target_properties(${APPLICATION_COMMAND} PROPERTIES
-	LINK_WHAT_YOU_USE 1
 	OUTPUT_NAME "${APPLICATION_COMMAND}"
 )
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_target_properties(${APPLICATION_COMMAND} PROPERTIES LINK_WHAT_YOU_USE 1)
+endif()
 
 # Blueprint -> UI conversion -> GResource conversion
 

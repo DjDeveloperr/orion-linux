@@ -1,3 +1,5 @@
+#include <common/src/dispatch.h>
+#include <common/src/log.h>
 #include <common/src/uri.h>
 #include <core/webextensions/extension.h>
 #include <core/webextensions/package_inspector.h>
@@ -6,8 +8,359 @@
 #include <rfl/json.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace WebExtensions {
+
+namespace {
+
+constexpr uint32_t kMaxNativeMessageBytes = 4U * 1024U * 1024U;
+
+bool
+is_valid_native_host_name(const std::string& name)
+{
+    if(name.empty() || name.size() > 256) return false;
+    if(name.front() == '.' || name.back() == '.') return false;
+    bool prev_dot = false;
+    for(unsigned char c : name) {
+        if(c == '.') {
+            if(prev_dot) return false;
+            prev_dot = true;
+            continue;
+        }
+        prev_dot = false;
+        if(!std::isalnum(c) && c != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+struct NativeHostManifest {
+    std::string name;
+    std::string executable_path;
+    std::string manifest_path;
+    bool is_mozilla = false;
+};
+
+const rfl::Generic*
+find_json_prop(const rfl::Generic::Object& obj, const std::string& key)
+{
+    auto it = std::find_if(obj.begin(), obj.end(), [&](const auto& kv) {
+        return kv.first == key;
+    });
+    return it == obj.end() ? nullptr : &it->second;
+}
+
+std::optional<NativeHostManifest>
+find_native_host_manifest(const std::string& application, std::string& error_out)
+{
+    if(!is_valid_native_host_name(application)) {
+        error_out = "Invalid native messaging host name: " + application;
+        return std::nullopt;
+    }
+
+    std::vector<std::pair<std::filesystem::path, bool>> search_dirs;
+    const char* home = std::getenv("HOME");
+    if(home && *home) {
+        const std::filesystem::path h(home);
+        search_dirs.emplace_back(h / ".config/google-chrome/NativeMessagingHosts", false);
+        search_dirs.emplace_back(h / ".config/chromium/NativeMessagingHosts", false);
+        search_dirs.emplace_back(h / ".config/BraveSoftware/Brave-Browser/NativeMessagingHosts", false);
+        search_dirs.emplace_back(h / ".mozilla/native-messaging-hosts", true);
+    }
+    search_dirs.emplace_back("/etc/opt/chrome/native-messaging-hosts", false);
+    search_dirs.emplace_back("/etc/chromium/native-messaging-hosts", false);
+    search_dirs.emplace_back("/etc/brave/native-messaging-hosts", false);
+    search_dirs.emplace_back("/usr/lib/mozilla/native-messaging-hosts", true);
+    search_dirs.emplace_back("/usr/lib64/mozilla/native-messaging-hosts", true);
+
+    const std::string filename = application + ".json";
+    for(const auto& [dir, is_mozilla_dir] : search_dirs) {
+        const std::filesystem::path candidate = dir / filename;
+        std::error_code ec;
+        if(!std::filesystem::is_regular_file(candidate, ec)) {
+            continue;
+        }
+        std::ifstream file(candidate);
+        if(!file.is_open()) {
+            continue;
+        }
+        std::stringstream buffer;
+        buffer << file.rdbuf();
+        auto parsed = rfl::json::read<rfl::Generic>(strip_utf8_bom(buffer.str()));
+        if(!parsed) {
+            continue;
+        }
+        const auto* obj = std::get_if<rfl::Generic::Object>(&parsed->get());
+        if(!obj) {
+            continue;
+        }
+        if(const auto* type_val = find_json_prop(*obj, "type")) {
+            const auto* type_str = std::get_if<std::string>(&type_val->get());
+            if(!type_str || *type_str != "stdio") {
+                continue;
+            }
+        }
+        const auto* path_val = find_json_prop(*obj, "path");
+        if(!path_val) {
+            continue;
+        }
+        const auto* path_str = std::get_if<std::string>(&path_val->get());
+        if(!path_str || path_str->empty()) {
+            continue;
+        }
+        std::filesystem::path exe_path(*path_str);
+        if(exe_path.is_relative()) {
+            exe_path = dir / exe_path;
+        }
+#if !defined(_WIN32)
+        if(::access(exe_path.c_str(), X_OK) != 0) {
+            continue;
+        }
+#endif
+        NativeHostManifest manifest;
+        manifest.name = application;
+        manifest.executable_path = exe_path.string();
+        manifest.manifest_path = candidate.string();
+        manifest.is_mozilla = is_mozilla_dir || (find_json_prop(*obj, "allowed_extensions") != nullptr
+            && find_json_prop(*obj, "allowed_origins") == nullptr);
+        return manifest;
+    }
+
+    error_out = "Specified native messaging host not found.";
+    return std::nullopt;
+}
+
+#if !defined(_WIN32)
+void
+set_cloexec(int fd)
+{
+    const int flags = ::fcntl(fd, F_GETFD);
+    if(flags >= 0) {
+        ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+}
+
+bool
+write_all_fd(int fd, const uint8_t* data, size_t len)
+{
+    size_t written = 0;
+    while(written < len) {
+        const ssize_t n = ::write(fd, data + written, len - written);
+        if(n > 0) {
+            written += static_cast<size_t>(n);
+            continue;
+        }
+        if(n < 0 && errno == EINTR) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool
+read_all_fd(int fd, uint8_t* data, size_t len)
+{
+    size_t got = 0;
+    while(got < len) {
+        const ssize_t n = ::read(fd, data + got, len - got);
+        if(n > 0) {
+            got += static_cast<size_t>(n);
+            continue;
+        }
+        if(n < 0 && errno == EINTR) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool
+write_native_message(int fd, const std::string& json_payload)
+{
+    if(fd < 0 || json_payload.size() > kMaxNativeMessageBytes) {
+        return false;
+    }
+    const uint32_t len = static_cast<uint32_t>(json_payload.size());
+    const uint8_t header[4] = {
+        static_cast<uint8_t>(len & 0xFFU),
+        static_cast<uint8_t>((len >> 8) & 0xFFU),
+        static_cast<uint8_t>((len >> 16) & 0xFFU),
+        static_cast<uint8_t>((len >> 24) & 0xFFU),
+    };
+    if(!write_all_fd(fd, header, sizeof(header))) {
+        return false;
+    }
+    return write_all_fd(
+        fd, reinterpret_cast<const uint8_t*>(json_payload.data()), json_payload.size());
+}
+
+std::optional<std::string>
+read_native_message(int fd)
+{
+    if(fd < 0) return std::nullopt;
+    uint8_t header[4];
+    if(!read_all_fd(fd, header, sizeof(header))) {
+        return std::nullopt;
+    }
+    const uint32_t len =
+        static_cast<uint32_t>(header[0])
+        | (static_cast<uint32_t>(header[1]) << 8)
+        | (static_cast<uint32_t>(header[2]) << 16)
+        | (static_cast<uint32_t>(header[3]) << 24);
+    if(len == 0 || len > kMaxNativeMessageBytes) {
+        return std::nullopt;
+    }
+    std::string payload(len, '\0');
+    if(!read_all_fd(fd, reinterpret_cast<uint8_t*>(payload.data()), len)) {
+        return std::nullopt;
+    }
+    return payload;
+}
+
+struct SpawnedHost {
+    int stdin_fd = -1;
+    int stdout_fd = -1;
+    pid_t pid = -1;
+};
+
+std::optional<SpawnedHost>
+spawn_native_host(
+    const NativeHostManifest& manifest,
+    const std::string& extension_id,
+    std::string& error_out)
+{
+    int in_pipe[2] = {-1, -1};
+    int out_pipe[2] = {-1, -1};
+    if(::pipe(in_pipe) != 0) {
+        error_out = "Failed to create stdin pipe for native messaging host";
+        return std::nullopt;
+    }
+    if(::pipe(out_pipe) != 0) {
+        ::close(in_pipe[0]);
+        ::close(in_pipe[1]);
+        error_out = "Failed to create stdout pipe for native messaging host";
+        return std::nullopt;
+    }
+    set_cloexec(in_pipe[0]);
+    set_cloexec(in_pipe[1]);
+    set_cloexec(out_pipe[0]);
+    set_cloexec(out_pipe[1]);
+
+    const std::string chrome_origin = "chrome-extension://" + extension_id + "/";
+    const std::filesystem::path work_dir =
+        std::filesystem::path(manifest.executable_path).parent_path();
+
+    const pid_t pid = ::fork();
+    if(pid < 0) {
+        ::close(in_pipe[0]);
+        ::close(in_pipe[1]);
+        ::close(out_pipe[0]);
+        ::close(out_pipe[1]);
+        error_out = "Failed to fork native messaging host process";
+        return std::nullopt;
+    }
+    if(pid == 0) {
+        // Child process: wire stdin/stdout and exec the native host.
+        ::dup2(in_pipe[0], STDIN_FILENO);
+        ::dup2(out_pipe[1], STDOUT_FILENO);
+        ::close(in_pipe[0]);
+        ::close(in_pipe[1]);
+        ::close(out_pipe[0]);
+        ::close(out_pipe[1]);
+        if(!work_dir.empty()) {
+            (void)::chdir(work_dir.c_str());
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(manifest.executable_path.c_str()));
+        if(manifest.is_mozilla) {
+            argv.push_back(const_cast<char*>(manifest.manifest_path.c_str()));
+            argv.push_back(const_cast<char*>(extension_id.c_str()));
+        } else {
+            argv.push_back(const_cast<char*>(chrome_origin.c_str()));
+        }
+        argv.push_back(nullptr);
+        ::execv(manifest.executable_path.c_str(), argv.data());
+        ::_exit(127);
+    }
+
+    ::close(in_pipe[0]);
+    ::close(out_pipe[1]);
+    return SpawnedHost{in_pipe[1], out_pipe[0], pid};
+}
+#endif
+
+} // namespace
+
+RuntimeImpl::~RuntimeImpl()
+{
+    close_all_native_ports();
+}
+
+void
+RuntimeImpl::close_native_port(const std::shared_ptr<NativePort>& port, bool join_thread)
+{
+    if(!port) return;
+    port->closed.store(true);
+#if !defined(_WIN32)
+    {
+        std::lock_guard<std::mutex> lock(port->write_mutex);
+        if(port->stdin_fd >= 0) {
+            ::close(port->stdin_fd);
+            port->stdin_fd = -1;
+        }
+    }
+    const int64_t child_pid = port->pid.load();
+    if(child_pid > 0) {
+        ::kill(static_cast<pid_t>(child_pid), SIGTERM);
+    }
+#endif
+    if(port->reader_thread.joinable()) {
+        if(join_thread && std::this_thread::get_id() != port->reader_thread.get_id()) {
+            port->reader_thread.join();
+        } else {
+            port->reader_thread.detach();
+        }
+    }
+#if !defined(_WIN32)
+    const int remaining_out = port->stdout_fd.exchange(-1);
+    if(remaining_out >= 0) {
+        ::close(remaining_out);
+    }
+    const int64_t remaining_pid = port->pid.exchange(-1);
+    if(remaining_pid > 0) {
+        int status = 0;
+        ::waitpid(static_cast<pid_t>(remaining_pid), &status, WNOHANG);
+    }
+#endif
+}
+
+void
+RuntimeImpl::close_all_native_ports()
+{
+    auto ports = std::move(m_native_ports);
+    m_native_ports.clear();
+    for(auto& [socket, port] : ports) {
+        close_native_port(port, true);
+    }
+}
 
 void
 RuntimeImpl::set_profile_world(
@@ -417,7 +770,7 @@ RuntimeImpl::script_source_for_extension(WebExtension* extension)
 
     implementations["Runtime.connectNative"] = (context) => {
         const socket = crypto.randomUUID();
-        const port = createPort(context, socket);
+        const port = createPort(context, socket, context.args.application || "");
         consume(context.invokeNative("__portConnectNative", {
             socket,
             application: context.args.application
@@ -561,74 +914,104 @@ RuntimeImpl::__sendNativeMessage(
     v2::Promise<rfl::Generic> promise, const std::string& application,
     const rfl::Generic& message)
 {
-    // Safari builds of Bitwarden route clipboard access through their native
-    // app. Provide only that narrow protocol locally; arbitrary native hosts
-    // remain forbidden.
-    if(application != "com.bitwarden.desktop") {
-        promise.reject("Access to the specified native messaging host is forbidden");
+    // Preserve Safari-Bitwarden local clipboard fallback when the message is a
+    // clipboard command; all other messages (including Bitwarden desktop
+    // biometric unlock, 1Password, KeePassXC-Browser, etc.) route through the
+    // standard Linux Native Messaging Host protocol.
+    if(application == "com.bitwarden.desktop") {
+        if(const auto* object = std::get_if<rfl::Generic::Object>(&message.get())) {
+            if(const auto* command_val = find_json_prop(*object, "command")) {
+                if(const auto* command = std::get_if<std::string>(&command_val->get())) {
+                    if(*command == "copyToClipboard") {
+                        auto profile_world = m_profile_world.lock();
+                        const auto* data_val = find_json_prop(*object, "data");
+                        const auto* text = data_val ? std::get_if<std::string>(&data_val->get()) : nullptr;
+                        if(!text) {
+                            promise.reject("Invalid clipboard text");
+                            return;
+                        }
+                        auto bridge = profile_world ? profile_world->clipboard_bridge().lock() : nullptr;
+                        const auto error = bridge
+                            ? bridge->write_from_core(*text)
+                            : std::optional<std::string>("clipboard is unavailable");
+                        if(error) promise.reject(*error);
+                        else promise.resolve();
+                        return;
+                    }
+                    if(*command == "readFromClipboard") {
+                        auto profile_world = m_profile_world.lock();
+                        auto bridge = profile_world ? profile_world->clipboard_bridge().lock() : nullptr;
+                        if(!bridge) {
+                            promise.reject("clipboard is unavailable");
+                        } else {
+                            bridge->read_from_core(
+                                [promise](std::optional<std::string> text, std::optional<std::string> error) mutable {
+                                    if(error) promise.reject(*error);
+                                    else promise.resolve(rfl::Generic(text.value_or("")));
+                                });
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+#if defined(_WIN32)
+    promise.reject("Native messaging is not supported on this platform");
+    return;
+#else
+    std::string error;
+    auto manifest = find_native_host_manifest(application, error);
+    if(!manifest) {
+        promise.reject(error);
         return;
     }
-    auto profile_world = m_profile_world.lock();
-    if(!profile_world) {
-        promise.reject("Clipboard bridge is unavailable");
-        return;
-    }
-    const auto* object = std::get_if<rfl::Generic::Object>(&message.get());
-    if(!object) {
-        promise.reject("Invalid native clipboard message");
-        return;
-    }
-    const auto command_it = std::find_if(
-        object->begin(), object->end(),
-        [](const auto& property) { return property.first == "command"; });
-    if(command_it == object->end()) {
-        promise.reject("Invalid native clipboard message");
-        return;
-    }
-    const auto* command = std::get_if<std::string>(&command_it->second.get());
-    if(!command) {
-        promise.reject("Invalid native clipboard command");
-        return;
-    }
-    if(*command == "copyToClipboard") {
-        const auto data_it = std::find_if(
-            object->begin(), object->end(),
-            [](const auto& property) { return property.first == "data"; });
-        const auto* text = data_it == object->end()
-            ? nullptr
-            : std::get_if<std::string>(&data_it->second.get());
-        if(!text) {
-            promise.reject("Invalid clipboard text");
+
+    const std::string extension_id = promise.extension_id();
+    const std::string payload_json = rfl::json::write(message);
+    std::thread([manifest = std::move(*manifest), extension_id, payload_json, promise]() mutable {
+        std::string spawn_error;
+        auto host = spawn_native_host(manifest, extension_id, spawn_error);
+        if(!host) {
+            orion::dispatch(orion::on_main_thread(), [promise, spawn_error]() mutable {
+                promise.reject(spawn_error);
+            }, "native-messaging-spawn-error");
             return;
         }
-        auto bridge = profile_world->clipboard_bridge().lock();
-        const auto error = bridge
-            ? bridge->write_from_core(*text)
-            : std::optional<std::string>("clipboard is unavailable");
-        if(error) {
-            promise.reject(*error);
-        } else {
-            promise.resolve();
+
+        const bool wrote = write_native_message(host->stdin_fd, payload_json);
+        ::close(host->stdin_fd);
+        host->stdin_fd = -1;
+
+        std::optional<std::string> reply_json;
+        if(wrote) {
+            reply_json = read_native_message(host->stdout_fd);
         }
-        return;
-    }
-    if(*command == "readFromClipboard") {
-        auto bridge = profile_world->clipboard_bridge().lock();
-        if(!bridge) {
-            promise.reject("clipboard is unavailable");
-        } else {
-            bridge->read_from_core(
-                [promise](std::optional<std::string> text, std::optional<std::string> error) mutable {
-                    if(error) {
-                        promise.reject(*error);
-                    } else {
-                        promise.resolve(rfl::Generic(text.value_or("")));
-                    }
-                });
-        }
-        return;
-    }
-    promise.reject("Access to the specified native messaging command is forbidden");
+        ::close(host->stdout_fd);
+        host->stdout_fd = -1;
+
+        int status = 0;
+        ::waitpid(host->pid, &status, 0);
+
+        orion::dispatch(orion::on_main_thread(), [promise, wrote, reply_json = std::move(reply_json)]() mutable {
+            if(!wrote) {
+                promise.reject("Failed to write message to native messaging host");
+                return;
+            }
+            if(!reply_json) {
+                promise.reject("Native host has exited.");
+                return;
+            }
+            auto parsed = rfl::json::read<rfl::Generic>(*reply_json);
+            if(!parsed) {
+                promise.reject("Native messaging host returned invalid JSON");
+                return;
+            }
+            promise.resolve(*parsed);
+        }, "native-messaging-reply");
+    }).detach();
+#endif
 }
 
 void
@@ -697,9 +1080,116 @@ RuntimeImpl::__portConnectExternal(
 
 void
 RuntimeImpl::__portConnectNative(
-    v2::Promise<void> promise, const std::string&, const std::string&)
+    v2::Promise<void> promise, const std::string& socket, const std::string& application)
 {
-    promise.reject("runtime.connectNative is not implemented");
+    if(socket.empty()) {
+        promise.reject("runtime.connectNative requires a socket id");
+        return;
+    }
+    if(m_native_ports.contains(socket) || m_ports.contains(socket)) {
+        promise.reject("Native port socket is already connected");
+        return;
+    }
+
+#if defined(_WIN32)
+    promise.reject("runtime.connectNative is not supported on this platform");
+    return;
+#else
+    const std::string extension_id = promise.extension_id();
+    std::string error;
+    auto manifest = find_native_host_manifest(application, error);
+    if(!manifest) {
+        v2::RuntimeInternalMessageSenderStorage sender;
+        sender.socket = socket;
+        __portOnDisconnect.notify_extension(extension_id, v2::from_storage(sender));
+        promise.reject(error);
+        return;
+    }
+
+    auto host = spawn_native_host(*manifest, extension_id, error);
+    if(!host) {
+        v2::RuntimeInternalMessageSenderStorage sender;
+        sender.socket = socket;
+        __portOnDisconnect.notify_extension(extension_id, v2::from_storage(sender));
+        promise.reject(error);
+        return;
+    }
+
+    auto port = std::make_shared<NativePort>();
+    port->socket = socket;
+    port->extension_id = extension_id;
+    port->application = application;
+    port->stdin_fd = host->stdin_fd;
+    port->stdout_fd.store(host->stdout_fd);
+    port->pid.store(static_cast<int64_t>(host->pid));
+
+    m_native_ports.emplace(socket, port);
+
+    const std::weak_ptr<orion::bridge::ProfileWorld> profile_world = m_profile_world;
+    const int stdout_fd = host->stdout_fd;
+    port->reader_thread = std::thread([profile_world, port, stdout_fd]() {
+        while(!port->closed.load()) {
+            auto msg_json = read_native_message(stdout_fd);
+            if(!msg_json) {
+                break;
+            }
+            auto parsed = rfl::json::read<rfl::Generic>(*msg_json);
+            if(!parsed) {
+                continue;
+            }
+            orion::dispatch(
+                orion::on_main_thread(),
+                [profile_world, socket = port->socket, ext_id = port->extension_id, msg = std::move(*parsed)]() {
+                    auto world = profile_world.lock();
+                    auto* runtime = world
+                        ? static_cast<WebExtensionsRuntimeImpl*>(world->runtime())
+                        : nullptr;
+                    if(!runtime) return;
+                    auto* rt = static_cast<RuntimeImpl*>(runtime);
+                    if(!rt->m_native_ports.contains(socket)) return;
+                    v2::RuntimeInternalMessageSenderStorage sender;
+                    sender.socket = socket;
+                    rt->__portOnMessage.notify_extension(ext_id, v2::from_storage(sender), msg);
+                },
+                "native-port-message");
+        }
+
+        const bool was_closed = port->closed.exchange(true);
+        const int out_fd = port->stdout_fd.exchange(-1);
+        if(out_fd >= 0) {
+            ::close(out_fd);
+        }
+        const int64_t child_pid = port->pid.exchange(-1);
+        if(child_pid > 0) {
+            int status = 0;
+            ::waitpid(static_cast<pid_t>(child_pid), &status, 0);
+        }
+        if(!was_closed) {
+            orion::dispatch(
+                orion::on_main_thread(),
+                [profile_world, socket = port->socket, ext_id = port->extension_id]() {
+                    auto world = profile_world.lock();
+                    auto* runtime = world
+                        ? static_cast<WebExtensionsRuntimeImpl*>(world->runtime())
+                        : nullptr;
+                    if(!runtime) return;
+                    auto* rt = static_cast<RuntimeImpl*>(runtime);
+                    auto it = rt->m_native_ports.find(socket);
+                    if(it != rt->m_native_ports.end()) {
+                        auto p = it->second;
+                        rt->m_native_ports.erase(it);
+                        rt->close_native_port(p, true);
+                    }
+                    v2::RuntimeInternalMessageSenderStorage sender;
+                    sender.socket = socket;
+                    rt->__portOnDisconnect.notify_extension(ext_id, v2::from_storage(sender));
+                },
+                "native-port-disconnect");
+        }
+    });
+
+    promise.resolve();
+#endif
 }
 
 void
@@ -757,6 +1247,22 @@ RuntimeImpl::__portTakePendingMessages(
 void
 RuntimeImpl::__portDisconnect(v2::Promise<void> promise, const std::string& socket)
 {
+    auto native_it = m_native_ports.find(socket);
+    if(native_it != m_native_ports.end()) {
+        auto port = native_it->second;
+        if(promise.extension_id() != port->extension_id) {
+            promise.reject("Port does not belong to this extension");
+            return;
+        }
+        m_native_ports.erase(native_it);
+        close_native_port(port, false);
+        v2::RuntimeInternalMessageSenderStorage sender;
+        sender.socket = socket;
+        __portOnDisconnect.notify_extension(port->extension_id, v2::from_storage(sender));
+        promise.resolve();
+        return;
+    }
+
     auto it = m_ports.find(socket);
     if(it == m_ports.end()) {
         promise.resolve();
@@ -785,6 +1291,39 @@ void
 RuntimeImpl::__portPostMessage(
     v2::Promise<void> promise, const std::string& socket, const rfl::Generic& message)
 {
+    auto native_it = m_native_ports.find(socket);
+    if(native_it != m_native_ports.end()) {
+        auto port = native_it->second;
+        if(promise.extension_id() != port->extension_id) {
+            promise.reject("Port does not belong to this extension");
+            return;
+        }
+#if defined(_WIN32)
+        promise.reject("Native messaging is not supported on this platform");
+        return;
+#else
+        const std::string payload = rfl::json::write(message);
+        bool ok = false;
+        {
+            std::lock_guard<std::mutex> lock(port->write_mutex);
+            if(!port->closed.load() && port->stdin_fd >= 0) {
+                ok = write_native_message(port->stdin_fd, payload);
+            }
+        }
+        if(!ok) {
+            m_native_ports.erase(native_it);
+            close_native_port(port, false);
+            v2::RuntimeInternalMessageSenderStorage sender;
+            sender.socket = socket;
+            __portOnDisconnect.notify_extension(port->extension_id, v2::from_storage(sender));
+            promise.reject("Attempting to use a disconnected native messaging port");
+            return;
+        }
+        promise.resolve();
+        return;
+#endif
+    }
+
     auto it = m_ports.find(socket);
     if(it == m_ports.end()) {
         promise.reject("Attempting to use a disconnected port object");

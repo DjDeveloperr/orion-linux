@@ -50,6 +50,8 @@ void orion_webview_tab_view_transfer_page(
     OrionWebviewTabView* view, AdwTabPage* page, int pos, AdwTabView* original_view,
     bool transfer_with_children, bool group_with_existing
 );
+// Persist a page's current position in view->tab_view to the backend without detaching/re-attaching it.
+void orion_webview_tab_view_persist_page_order(OrionWebviewTabView* view, AdwTabPage* page);
 void orion_webview_tab_view_dispose_of_pinned(OrionWebviewTabView* view);
 orion::Uri orion_webview_tab_view_get_uri(OrionWebviewTabView* view);
 //masks the orion://new_tab/ address if this tab is 

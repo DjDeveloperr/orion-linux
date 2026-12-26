@@ -2764,43 +2764,54 @@ main_window_setup_settings(MainWindow* self)
 
         orion::gtk::set_boolean_action_state(G_ACTION_MAP(self), "low-power-mode", reply.value);
 
+        auto sync_low_power_timer = [](MainWindow* win, bool enabled) {
+            if (!enabled) {
+                if (win->low_power_mode_timer != 0) {
+                    g_source_remove(win->low_power_mode_timer);
+                    win->low_power_mode_timer = 0;
+                }
+                return;
+            }
+            if (win->low_power_mode_timer != 0) {
+                return;
+            }
+            struct LowPowerModeTimerData {
+                orion::gtk::WeakRefWrapper win_weak;
+            };
+            auto* timer_data = new LowPowerModeTimerData{
+                .win_weak = orion::gtk::WeakRefWrapper(win),
+            };
+            win->low_power_mode_timer = g_timeout_add_seconds_full(
+                G_PRIORITY_LOW,
+                30,
+                [](gpointer user_data) -> gboolean {
+                    auto* td = static_cast<LowPowerModeTimerData*>(user_data);
+                    auto win_strong = td->win_weak.lock();
+                    if (!win_strong) return G_SOURCE_REMOVE;
+                    MainWindow* w = MAIN_WINDOW(win_strong.get());
+
+                    if (!orion::gtk::get_boolean_action_state(G_ACTION_MAP(w), "low-power-mode")) {
+                        w->low_power_mode_timer = 0;
+                        return G_SOURCE_REMOVE;
+                    }
+
+                    orion::log_verbose("low_power_mode_timer: triggered");
+                    bool only_inactive_for_some_time = true;
+                    orion::gtk::main_window::suspend_non_active_non_pinned_tabs(w, only_inactive_for_some_time);
+                    return G_SOURCE_CONTINUE;
+                },
+                timer_data,
+                [](gpointer user_data) {
+                    delete static_cast<LowPowerModeTimerData*>(user_data);
+                }
+            );
+        };
+
         if (reply.value) {
             bool only_inactive_for_some_time = false;
             orion::gtk::main_window::suspend_non_active_non_pinned_tabs(self, only_inactive_for_some_time);
         }
-
-        struct LowPowerModeTimerData {
-            orion::gtk::WeakRefWrapper win_weak;
-        };
-
-        LowPowerModeTimerData* timer_data = new LowPowerModeTimerData{
-            .win_weak = self_weak,
-        };
-        
-        self->low_power_mode_timer = g_timeout_add_seconds_full(
-            G_PRIORITY_DEFAULT,
-            1,
-            [](gpointer user_data) -> gboolean {
-                auto* timer_data = static_cast<LowPowerModeTimerData*>(user_data);
-                auto win_strong = timer_data->win_weak.lock();
-                if (!win_strong) return G_SOURCE_REMOVE;
-                MainWindow* win = MAIN_WINDOW(win_strong.get());
-
-                if (!orion::gtk::get_boolean_action_state(G_ACTION_MAP(win), "low-power-mode")) {
-                    // Low Power Mode is disabled
-                    return G_SOURCE_CONTINUE;
-                }
-                
-                orion::log_verbose("low_power_mode_timer: triggered");
-                bool only_inactive_for_some_time = true;
-                orion::gtk::main_window::suspend_non_active_non_pinned_tabs(win, only_inactive_for_some_time);
-                return G_SOURCE_CONTINUE;
-            },
-            timer_data, // user_data
-            [](gpointer user_data) {
-                delete static_cast<LowPowerModeTimerData*>(user_data);
-            }
-        );
+        sync_low_power_timer(self, reply.value);
     });
 
     self->wrapper.low_power_mode_setting_observer = global_core_api->add_single_setting_change_observer(
@@ -2821,6 +2832,41 @@ main_window_setup_settings(MainWindow* self)
         if (change.new_value) {
             bool only_inactive_for_some_time = false;
             orion::gtk::main_window::suspend_non_active_non_pinned_tabs(self, only_inactive_for_some_time);
+            if (self->low_power_mode_timer == 0) {
+                struct LowPowerModeTimerData {
+                    orion::gtk::WeakRefWrapper win_weak;
+                };
+                auto* timer_data = new LowPowerModeTimerData{
+                    .win_weak = self_weak,
+                };
+                self->low_power_mode_timer = g_timeout_add_seconds_full(
+                    G_PRIORITY_LOW,
+                    30,
+                    [](gpointer user_data) -> gboolean {
+                        auto* td = static_cast<LowPowerModeTimerData*>(user_data);
+                        auto win_strong = td->win_weak.lock();
+                        if (!win_strong) return G_SOURCE_REMOVE;
+                        MainWindow* w = MAIN_WINDOW(win_strong.get());
+
+                        if (!orion::gtk::get_boolean_action_state(G_ACTION_MAP(w), "low-power-mode")) {
+                            w->low_power_mode_timer = 0;
+                            return G_SOURCE_REMOVE;
+                        }
+
+                        orion::log_verbose("low_power_mode_timer: triggered");
+                        bool only_inactive_for_some_time = true;
+                        orion::gtk::main_window::suspend_non_active_non_pinned_tabs(w, only_inactive_for_some_time);
+                        return G_SOURCE_CONTINUE;
+                    },
+                    timer_data,
+                    [](gpointer user_data) {
+                        delete static_cast<LowPowerModeTimerData*>(user_data);
+                    }
+                );
+            }
+        } else if (self->low_power_mode_timer != 0) {
+            g_source_remove(self->low_power_mode_timer);
+            self->low_power_mode_timer = 0;
         }
     });
 }
@@ -3880,6 +3926,7 @@ main_window_show_downloads_popover(MainWindow* self)
         self->downloads_popover = downloads_dialog_new();
         gtk_popover_set_has_arrow(self->downloads_popover, FALSE);
         gtk_popover_set_position(self->downloads_popover, GTK_POS_BOTTOM);
+        gtk_widget_set_halign(GTK_WIDGET(self->downloads_popover), GTK_ALIGN_END);
         gtk_popover_set_offset(self->downloads_popover, 0, 6);
         gtk_widget_set_parent(GTK_WIDGET(self->downloads_popover), anchor);
     } else if (gtk_widget_get_parent(GTK_WIDGET(self->downloads_popover)) != anchor) {
@@ -4406,16 +4453,16 @@ title_binding_transform_to(GBinding* binding, const GValue* from, GValue* to, gp
     const char* tab_title = g_value_get_string(from);
     MainWindow* win = MAIN_WINDOW(user_data);
 
-    // If Settings dialog is open, show "Settings — Dew"
+    // If Settings dialog is open, show "Settings — Cirrus"
     if (win && win->settings_dialog_open) {
-        std::string settings_title = std::string("Settings — ") + std::string(_("Dew"));
+        std::string settings_title = std::string("Settings — ") + std::string(_("Cirrus"));
         g_value_set_string(to, settings_title.c_str());
         return true;
     }
 
-    std::string title = std::string(_("Dew"));
+    std::string title = std::string(_("Cirrus"));
     if (tab_title && tab_title[0] != '\0') {
-        title = std::string(tab_title) + " — " + std::string(_("Dew"));
+        title = std::string(tab_title) + " — " + std::string(_("Cirrus"));
     }
     g_value_set_string(to, title.c_str());
     return true;
@@ -4485,7 +4532,7 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
     if (!self) return;
     self->settings_dialog_open = open;
     if (open) {
-        std::string settings_title = std::string("Settings — ") + std::string(_("Dew"));
+        std::string settings_title = std::string("Settings — ") + std::string(_("Cirrus"));
         gtk_window_set_title(GTK_WINDOW(self), settings_title.c_str());
     } else {
         // restore title from the active tab
@@ -4494,11 +4541,15 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
         const char* tab_title = NULL;
         if (view) tab_title = orion_webview_tab_view_get_title(view);
 
-        std::string title = std::string(_("Dew"));
+        std::string title = std::string(_("Cirrus"));
         if (tab_title && tab_title[0] != '\0') {
             // strip existing suffixes to avoid duplication
             std::string base = std::string(tab_title);
-            const std::vector<std::string> suffixes = {" — Dew", " - Dew", " \u2014 Dew", " — Orion", " - Orion", " \u2014 Orion"};
+            const std::vector<std::string> suffixes = {
+                " — Cirrus", " - Cirrus", " \u2014 Cirrus",
+                " — Dew", " - Dew", " \u2014 Dew",
+                " — Orion", " - Orion", " \u2014 Orion"
+            };
             for (const auto& suf : suffixes) {
                 if (base.size() > suf.size() && base.compare(base.size() - suf.size(), suf.size(), suf) == 0) {
                     base = base.substr(0, base.size() - suf.size());
@@ -4506,7 +4557,7 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
                 }
             }
             while (!base.empty() && base.back() == ' ') base.pop_back();
-            if (!base.empty()) title = base + " — " + std::string(_("Dew"));
+            if (!base.empty()) title = base + " — " + std::string(_("Cirrus"));
         }
         gtk_window_set_title(GTK_WINDOW(self), title.c_str());
     }

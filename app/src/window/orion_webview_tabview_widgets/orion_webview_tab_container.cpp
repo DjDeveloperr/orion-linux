@@ -71,6 +71,10 @@ enum {
     PROP_READER_MODE_ENABLED,
     PROP_IS_PLAYING_AUDIO,
     PROP_IS_MUTED,
+    PROP_IS_CAPTURING_CAMERA,
+    PROP_IS_CAPTURING_MICROPHONE,
+    PROP_IS_CAPTURING_DISPLAY,
+    PROP_IS_CAPTURING_MEDIA,
     PROP_TLS_STATUS,
     PROP_BACK_LIST,
     PROP_FORWARD_LIST,
@@ -233,6 +237,10 @@ orion_webview_tab_container_set_child_content(OrionWebviewTabContainer* containe
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "reader-mode-enabled", container, "reader-mode-enabled", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-playing-audio", container, "is-playing-audio", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-muted", container, "is-muted", G_BINDING_SYNC_CREATE))));
+            property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-capturing-camera", container, "is-capturing-camera", G_BINDING_SYNC_CREATE))));
+            property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-capturing-microphone", container, "is-capturing-microphone", G_BINDING_SYNC_CREATE))));
+            property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-capturing-display", container, "is-capturing-display", G_BINDING_SYNC_CREATE))));
+            property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "is-capturing-media", container, "is-capturing-media", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "tls-status", container, "tls-status", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "back-list", container, "back-list", G_BINDING_SYNC_CREATE))));
             property_bindings.emplace_back(G_OBJECT(g_object_ref(g_object_bind_property(content, "forward-list", container, "forward-list", G_BINDING_SYNC_CREATE))));
@@ -277,6 +285,39 @@ notify_overview_thumbnail_changed(OrionWebviewTabContainer* container)
     gtk_widget_queue_draw(GTK_WIDGET(container));
 }
 
+static GdkTexture*
+downscale_overview_texture(GtkWidget* widget, GdkTexture* src)
+{
+    if (!src) return nullptr;
+    const int src_w = gdk_texture_get_width(src);
+    const int src_h = gdk_texture_get_height(src);
+    constexpr int kMaxThumbWidth = 480;
+    if (src_w <= kMaxThumbWidth) {
+        return g_object_ref(src);
+    }
+
+    GtkNative* native = widget ? gtk_widget_get_native(widget) : nullptr;
+    GskRenderer* renderer = native ? gtk_native_get_renderer(native) : nullptr;
+    if (!renderer) {
+        return g_object_ref(src);
+    }
+
+    const float scale = static_cast<float>(kMaxThumbWidth) / static_cast<float>(src_w);
+    const float dst_w = static_cast<float>(kMaxThumbWidth);
+    const float dst_h = std::max(1.0f, std::round(static_cast<float>(src_h) * scale));
+    const graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, dst_w, dst_h);
+
+    GtkSnapshot* snap = gtk_snapshot_new();
+    gtk_snapshot_append_scaled_texture(snap, src, GSK_SCALING_FILTER_TRILINEAR, &bounds);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+    if (!node) {
+        return g_object_ref(src);
+    }
+    GdkTexture* scaled = gsk_renderer_render_texture(renderer, node, &bounds);
+    gsk_render_node_unref(node);
+    return scaled ? scaled : g_object_ref(src);
+}
+
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 static void
 on_overview_snapshot_ready(GObject* source_object, GAsyncResult* res, gpointer user_data)
@@ -297,8 +338,10 @@ on_overview_snapshot_ready(GObject* source_object, GAsyncResult* res, gpointer u
 
     if (container && texture) {
         if (gdk_texture_get_width(texture) > 8 && gdk_texture_get_height(texture) > 8) {
+            GdkTexture* thumb = downscale_overview_texture(GTK_WIDGET(container), texture);
+            g_object_unref(texture);
             g_clear_object(&container->overview_thumbnail);
-            container->overview_thumbnail = texture; // takes ownership
+            container->overview_thumbnail = thumb; // takes ownership
             notify_overview_thumbnail_changed(container);
         } else {
             g_object_unref(texture);
@@ -361,8 +404,10 @@ orion_webview_tab_container_capture_thumbnail(OrionWebviewTabContainer* containe
         if (node) {
             graphene_rect_t vp = GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
             if (GdkTexture* tex = gsk_renderer_render_texture(renderer, node, &vp)) {
+                GdkTexture* thumb = downscale_overview_texture(GTK_WIDGET(container), tex);
+                g_object_unref(tex);
                 g_clear_object(&container->overview_thumbnail);
-                container->overview_thumbnail = tex;
+                container->overview_thumbnail = thumb;
                 notify_overview_thumbnail_changed(container);
             }
             gsk_render_node_unref(node);
@@ -407,7 +452,8 @@ on_delayed_thumbnail_capture(gpointer user_data)
 static void
 on_container_is_loading_notify(OrionWebviewTabContainer* container, GParamSpec* /*pspec*/, gpointer /*user_data*/)
 {
-    if (!orion_webview_tab_container_get_is_loading(container)) {
+    if (!orion_webview_tab_container_get_is_loading(container) &&
+        gtk_widget_get_mapped(GTK_WIDGET(container))) {
         if (container->thumbnail_timer_id) {
             g_source_remove(container->thumbnail_timer_id);
         }
@@ -767,6 +813,14 @@ orion_webview_tab_container_set_property(GObject* object, guint property_id, con
             break;
         case PROP_IS_MUTED:
             break;
+        case PROP_IS_CAPTURING_CAMERA:
+            break;
+        case PROP_IS_CAPTURING_MICROPHONE:
+            break;
+        case PROP_IS_CAPTURING_DISPLAY:
+            break;
+        case PROP_IS_CAPTURING_MEDIA:
+            break;
         case PROP_TLS_STATUS:
             break;
         case PROP_BACK_LIST:
@@ -845,6 +899,34 @@ orion_webview_tab_container_get_is_muted(OrionWebviewTabContainer* container)
 {
     OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
     return content ? orion_webview_tab_content_get_is_muted(content) : FALSE;
+}
+
+gboolean
+orion_webview_tab_container_get_is_capturing_camera(OrionWebviewTabContainer* container)
+{
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+    return content ? orion_webview_tab_content_get_is_capturing_camera(content) : FALSE;
+}
+
+gboolean
+orion_webview_tab_container_get_is_capturing_microphone(OrionWebviewTabContainer* container)
+{
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+    return content ? orion_webview_tab_content_get_is_capturing_microphone(content) : FALSE;
+}
+
+gboolean
+orion_webview_tab_container_get_is_capturing_display(OrionWebviewTabContainer* container)
+{
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+    return content ? orion_webview_tab_content_get_is_capturing_display(content) : FALSE;
+}
+
+gboolean
+orion_webview_tab_container_get_is_capturing_media(OrionWebviewTabContainer* container)
+{
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+    return content ? orion_webview_tab_content_get_is_capturing_media(content) : FALSE;
 }
 
 orion::TlsStatus
@@ -1036,6 +1118,18 @@ orion_webview_tab_container_get_property(GObject* object, guint prop_id, GValue*
         case PROP_IS_MUTED:
             g_value_set_boolean(value, orion_webview_tab_container_get_is_muted(self));
             break;
+        case PROP_IS_CAPTURING_CAMERA:
+            g_value_set_boolean(value, orion_webview_tab_container_get_is_capturing_camera(self));
+            break;
+        case PROP_IS_CAPTURING_MICROPHONE:
+            g_value_set_boolean(value, orion_webview_tab_container_get_is_capturing_microphone(self));
+            break;
+        case PROP_IS_CAPTURING_DISPLAY:
+            g_value_set_boolean(value, orion_webview_tab_container_get_is_capturing_display(self));
+            break;
+        case PROP_IS_CAPTURING_MEDIA:
+            g_value_set_boolean(value, orion_webview_tab_container_get_is_capturing_media(self));
+            break;
         case PROP_TLS_STATUS:
             g_value_set_int64(value, static_cast<gint64>(static_cast<int64_t>(orion_webview_tab_container_get_tls_status(self))));
             break;
@@ -1091,6 +1185,14 @@ orion_webview_tab_container_class_init(OrionWebviewTabContainerClass* klass)
         "is-playing-audio", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_IS_MUTED] = g_param_spec_boolean(
         "is-muted", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_CAMERA] = g_param_spec_boolean(
+        "is-capturing-camera", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MICROPHONE] = g_param_spec_boolean(
+        "is-capturing-microphone", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_DISPLAY] = g_param_spec_boolean(
+        "is-capturing-display", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MEDIA] = g_param_spec_boolean(
+        "is-capturing-media", NULL, NULL, false, GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_TLS_STATUS] = g_param_spec_int64("tls-status", NULL, NULL, INT64_MIN, INT64_MAX, gint64(orion::TlsStatus::none),
         GParamFlags(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_BACK_LIST] = g_param_spec_boxed("back-list", NULL, NULL, APP_TYPE_BACK_FORWARD_LIST,

@@ -257,6 +257,66 @@ get_window_show_nested_tabs(GtkWidget* widget)
     return g_variant_get_boolean(state);
 }
 
+static constexpr gint64 kLiveReorderCooldownUs = 55'000; // 55 ms hysteresis cooldown
+
+static void
+mark_drag_live_reordered(GdkDrag* drag, bool value)
+{
+    if (!drag) return;
+    g_object_set_data(G_OBJECT(drag), "orion-drag-live-reordered", GINT_TO_POINTER(value ? 1 : 0));
+}
+
+static bool
+is_drag_live_reordered(GdkDrag* drag)
+{
+    if (!drag) return false;
+    return g_object_get_data(G_OBJECT(drag), "orion-drag-live-reordered") != nullptr;
+}
+
+static void
+persist_live_reorder_if_needed(GdkDrag* drag, OrionWebviewTabView* view, AdwTabPage* page)
+{
+    if (!drag || !view || !page) return;
+    if (!is_drag_live_reordered(drag)) return;
+    mark_drag_live_reordered(drag, false);
+    orion_webview_tab_view_persist_page_order(view, page);
+}
+
+static AdwTabView*
+get_drag_source_tab_view(GdkDrag* drag)
+{
+    if (!drag) return nullptr;
+    GWeakRef* weak_ref = static_cast<GWeakRef*>(
+        g_object_get_data(G_OBJECT(drag), "orion-sidebar-tab-page-dnd-source"));
+    if (!weak_ref) {
+        weak_ref = static_cast<GWeakRef*>(
+            g_object_get_data(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source"));
+    }
+    if (!weak_ref) return nullptr;
+    return ADW_TAB_VIEW(g_weak_ref_get(weak_ref));
+}
+
+static bool
+try_live_reorder_tab(GdkDrag* drag, MainWindow* win, AdwTabView* this_view, AdwTabPage* dragged_page, int desired)
+{
+    if (!drag || !win || !this_view || !dragged_page) return false;
+    const int src_pos = adw_tab_view_get_page_position(this_view, dragged_page);
+    if (src_pos < 0 || desired == src_pos) return false;
+
+    const gint64 now_us = g_get_monotonic_time();
+    const gint64 last_swap_us = static_cast<gint64>(
+        GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(drag), "orion-drag-last-swap-us")));
+    if (last_swap_us > 0 && (now_us - last_swap_us) < kLiveReorderCooldownUs) {
+        return false;
+    }
+
+    orion_tab_anim_snapshot_positions(GTK_WIDGET(win));
+    adw_tab_view_reorder_page(this_view, dragged_page, desired);
+    g_object_set_data(G_OBJECT(drag), "orion-drag-last-swap-us", GSIZE_TO_POINTER(static_cast<gsize>(now_us)));
+    mark_drag_live_reordered(drag, true);
+    return true;
+}
+
 GdkContentProvider*
 on_pinned_tab_drag_source_prepare(GtkDragSource* self, gdouble x, gdouble y, gpointer user_data)
 {
@@ -284,7 +344,8 @@ on_pinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpointe
 
     AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
     if (page) {
-        g_object_set_data(G_OBJECT(drag), "orion-dragged-tab-page", page);
+        g_object_set_data_full(G_OBJECT(drag), "orion-dragged-tab-page", g_object_ref(page), g_object_unref);
+        orion_tab_anim_set_dragged_page(page);
     }
 
     GWeakRef* weak_ref = g_new(GWeakRef, 1);
@@ -304,6 +365,15 @@ on_pinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer 
     GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
     if (widget) {
         gtk_widget_remove_css_class(widget, "orion-tab-dragging");
+    }
+    orion_tab_anim_set_dragged_page(nullptr);
+
+    if (widget && drag) {
+        GtkRoot* root = gtk_widget_get_root(widget);
+        AdwTabPage* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
+        if (root && IS_MAIN_WINDOW(root) && page) {
+            persist_live_reorder_if_needed(drag, main_window_get_webview_tab_view(MAIN_WINDOW(root)), page);
+        }
     }
 }
 
@@ -325,12 +395,19 @@ on_pinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x
         defer([original_view]{ g_object_unref(original_view); });
         AdwTabPage* target_page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
         AdwTabPage* dropped_page = ADW_TAB_PAGE(g_value_get_object(val));
-        if (!target_page || !dropped_page || target_page == dropped_page) return TRUE;
+        if (!target_page || !dropped_page) return TRUE;
 
         GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
         MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(widget));
         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
         AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
+
+        if (target_page == dropped_page) {
+            if (original_view == this_view) {
+                persist_live_reorder_if_needed(drag, view, dropped_page);
+            }
+            return TRUE;
+        }
 
         const int width = widget ? gtk_widget_get_width(widget) : 1;
         const bool insert_before = x < (width * 0.5);
@@ -347,13 +424,18 @@ on_pinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x
         const int max_idx = (original_view == this_view) ? std::max(0, n_pinned - 1) : n_pinned;
         desired = std::clamp(desired, 0, max_idx);
         if (src_pos >= 0 && desired == src_pos) {
+            persist_live_reorder_if_needed(drag, view, dropped_page);
             return TRUE;
         }
 
+        orion_tab_anim_snapshot_positions(GTK_WIDGET(win));
+        mark_drag_live_reordered(drag, false);
         if (original_view == this_view) {
             adw_tab_view_reorder_page(this_view, dropped_page, desired);
+            orion_webview_tab_view_persist_page_order(view, dropped_page);
         } else {
             adw_tab_view_transfer_page(original_view, dropped_page, this_view, desired);
+            orion_webview_tab_view_persist_page_order(view, dropped_page);
         }
         return TRUE;
     }
@@ -398,7 +480,8 @@ on_unpinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpoin
 
     AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
     if (page) {
-        g_object_set_data(G_OBJECT(drag), "orion-dragged-tab-page", page);
+        g_object_set_data_full(G_OBJECT(drag), "orion-dragged-tab-page", g_object_ref(page), g_object_unref);
+        orion_tab_anim_set_dragged_page(page);
     }
 
     GWeakRef* weak_ref = g_new(GWeakRef, 1);
@@ -426,6 +509,15 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
     if (widget) {
         gtk_widget_remove_css_class(widget, "orion-tab-dragging");
     }
+    orion_tab_anim_set_dragged_page(nullptr);
+
+    if (widget && drag) {
+        GtkRoot* root = gtk_widget_get_root(widget);
+        AdwTabPage* dragged_page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
+        if (root && IS_MAIN_WINDOW(root) && dragged_page) {
+            persist_live_reorder_if_needed(drag, main_window_get_webview_tab_view(MAIN_WINDOW(root)), dragged_page);
+        }
+    }
 
     gboolean* val = static_cast<gboolean*>(g_object_get_data(G_OBJECT(drag), "should-create-new-window"));
     if(val)
@@ -436,12 +528,13 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
             if(win)
             {
                 orion::ProfileId profile_id = main_window_get_current_profile_id(win);
+                orion::PrivateMode private_mode = main_window_get_private_mode(win);
 
-                // The newly created window should never be private in this case
                 orion::CreateWindowQuery query{
                     .profile_id = profile_id,
                     .icon_name = "window-flat-symbolic",
                     .is_tab_group = true,
+                    .is_private = (private_mode == orion::PrivateMode::yes),
                 };
 
                 GValue drop_val = G_VALUE_INIT;
@@ -464,12 +557,11 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
                         orion::gtk::WeakRefWrapper page_ref(page);
 
                         global_core_api->create_window(query,
-                            [view_ref,page_ref,profile_id](orion::CreateWindowReply reply){
+                            [view_ref,page_ref,profile_id,private_mode](orion::CreateWindowReply reply){
 
                             VERIFY_LOG(reply.err);
-                            // The new window should never be private in this case
                             MainWindow* new_win = main_window_new_from_backend(
-                                g_application_get_default(), profile_id, reply.id, orion::PrivateMode::no,
+                                g_application_get_default(), profile_id, reply.id, private_mode,
                                 [page_ref, view_ref](MainWindow* new_win){
                                     OrionWebviewTabView* orion_webview_tab_view = main_window_get_webview_tab_view(new_win);
                                     
@@ -514,12 +606,19 @@ on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble
         GtkListItem* list_item = GTK_LIST_ITEM(user_data);
         AdwTabPage* target_page = ADW_TAB_PAGE(gtk_list_item_get_item(list_item));
         AdwTabPage* dropped_page = ADW_TAB_PAGE(g_value_get_object(val));
-        if (!target_page || !dropped_page || target_page == dropped_page) return TRUE;
+        if (!target_page || !dropped_page) return TRUE;
 
         GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
         MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(widget));
         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
         AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
+
+        if (target_page == dropped_page) {
+            if (original_view == this_view) {
+                persist_live_reorder_if_needed(drag, view, dropped_page);
+            }
+            return TRUE;
+        }
 
         bool show_nested_tabs = get_window_show_nested_tabs(widget);
         bool drop_into_group = false;
@@ -544,7 +643,10 @@ on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble
             orion::TabId dropped_page_parent_id = orion_webview_tab_container_get_parent_id(dropped_container);
             OrionWebviewTabContainer* target_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(target_page));
             orion::TabId target_page_id = orion_webview_tab_container_get_id(target_container);
-            if(dropped_page_parent_id == target_page_id) return TRUE;
+            if(dropped_page_parent_id == target_page_id) {
+                persist_live_reorder_if_needed(drag, view, dropped_page);
+                return TRUE;
+            }
             drop_into_group = true;
         }
         else
@@ -564,12 +666,14 @@ on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble
             desired = std::clamp(desired, n_pinned, max_idx);
 
             if (src_pos >= 0 && desired == src_pos) {
+                persist_live_reorder_if_needed(drag, view, dropped_page);
                 return TRUE;
             }
             dropped_pos = desired;
         }
 
         // n_pinned_tabs should already be accounted for in dropped_pos
+        mark_drag_live_reordered(drag, false);
         orion_webview_tab_view_transfer_page(
             view, dropped_page, dropped_pos, original_view, show_nested_tabs, drop_into_group
         );
@@ -588,38 +692,74 @@ on_tab_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer us
 
     clear_tab_dnd_highlights(widget);
 
-    // Do not highlight a tab when hovering over itself
-    if (GdkDrop* drop = gtk_drop_target_get_current_drop(self)) {
-        if (GdkDrag* drag = gdk_drop_get_drag(drop)) {
-            gpointer dragged_page = g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page");
-            if (dragged_page && dragged_page == gtk_list_item_get_item(listitem)) {
-                return GDK_ACTION_MOVE;
-            }
-        }
-    }
-
     GtkWidget* gridview = gtk_widget_get_ancestor(widget, GTK_TYPE_GRID_VIEW);
     GtkWidget* listview = gtk_widget_get_ancestor(widget, GTK_TYPE_LIST_VIEW);
     const bool is_horizontal = (gridview != nullptr) ||
         (listview != nullptr && gtk_orientable_get_orientation(GTK_ORIENTABLE(listview)) == GTK_ORIENTATION_HORIZONTAL);
+    const double max_pos = std::max(1.0, static_cast<double>(
+        is_horizontal ? gtk_widget_get_width(widget) : gtk_widget_get_height(widget)));
+    const double coord = is_horizontal ? x : y;
+    const bool show_nested = (!is_horizontal && !gridview) ? get_window_show_nested_tabs(widget) : false;
+
+    if (GdkDrop* drop = gtk_drop_target_get_current_drop(self)) {
+        if (GdkDrag* drag = gdk_drop_get_drag(drop)) {
+            AdwTabPage* dragged_page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
+            AdwTabPage* target_page = ADW_TAB_PAGE(gtk_list_item_get_item(listitem));
+            if (dragged_page && dragged_page == target_page) {
+                return GDK_ACTION_MOVE;
+            }
+
+            if (dragged_page && target_page) {
+                GtkRoot* root = gtk_widget_get_root(widget);
+                AdwTabView* original_view = get_drag_source_tab_view(drag);
+                if (original_view) {
+                    defer([original_view]{ g_object_unref(original_view); });
+                    if (root && IS_MAIN_WINDOW(root)) {
+                        MainWindow* win = MAIN_WINDOW(root);
+                        OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
+                        AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
+                        const bool same_pin_bucket =
+                            (!!adw_tab_page_get_pinned(dragged_page) == !!adw_tab_page_get_pinned(target_page));
+
+                        if (original_view == this_view && same_pin_bucket) {
+                            const bool in_nested_zone =
+                                show_nested && coord >= max_pos / 3.0 && coord <= max_pos * 2.0 / 3.0;
+                            if (in_nested_zone) {
+                                gtk_widget_add_css_class(widget, "dnd-highlight-whole");
+                                return GDK_ACTION_MOVE;
+                            }
+
+                            const int src_pos = adw_tab_view_get_page_position(this_view, dragged_page);
+                            const int tgt_pos = adw_tab_view_get_page_position(this_view, target_page);
+                            if (src_pos >= 0 && tgt_pos >= 0 && src_pos != tgt_pos) {
+                                const bool crosses_threshold = (src_pos < tgt_pos)
+                                    ? (coord >= max_pos * 0.25)
+                                    : (coord <= max_pos * 0.75);
+                                if (crosses_threshold) {
+                                    try_live_reorder_tab(drag, win, this_view, dragged_page, tgt_pos);
+                                }
+                            }
+                            // Same-window live reordering slides tabs smoothly; skip static bar highlights.
+                            return GDK_ACTION_MOVE;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     if (is_horizontal) {
-        const double width = std::max(1.0, static_cast<double>(gtk_widget_get_width(widget)));
-        gtk_widget_add_css_class(widget, (x < width * 0.5) ? "dnd-highlight-left-static" : "dnd-highlight-right-static");
-    } else {
-        const double height = std::max(1.0, static_cast<double>(gtk_widget_get_height(widget)));
-        const bool show_nested = get_window_show_nested_tabs(widget);
-        if (show_nested) {
-            if (y < height / 3.0) {
-                gtk_widget_add_css_class(widget, "dnd-highlight-top");
-            } else if (y > height * 2.0 / 3.0) {
-                gtk_widget_add_css_class(widget, "dnd-highlight-bottom");
-            } else {
-                gtk_widget_add_css_class(widget, "dnd-highlight-whole");
-            }
+        gtk_widget_add_css_class(widget, (x < max_pos * 0.5) ? "dnd-highlight-left-static" : "dnd-highlight-right-static");
+    } else if (show_nested) {
+        if (y < max_pos / 3.0) {
+            gtk_widget_add_css_class(widget, "dnd-highlight-top");
+        } else if (y > max_pos * 2.0 / 3.0) {
+            gtk_widget_add_css_class(widget, "dnd-highlight-bottom");
         } else {
-            gtk_widget_add_css_class(widget, (y < height * 0.5) ? "dnd-highlight-top" : "dnd-highlight-bottom");
+            gtk_widget_add_css_class(widget, "dnd-highlight-whole");
         }
+    } else {
+        gtk_widget_add_css_class(widget, (y < max_pos * 0.5) ? "dnd-highlight-top" : "dnd-highlight-bottom");
     }
 
     return GDK_ACTION_MOVE;
@@ -713,10 +853,12 @@ on_tabs_list_view_drop_target_drop(GtkDropTarget* self, const GValue* val, gdoub
         const int max_idx = (original_view == this_view) ? std::max(n_pinned, n_pages - 1) : n_pages;
         pos = std::clamp(pos, n_pinned, max_idx);
         if (src_pos >= 0 && pos == src_pos) {
+            persist_live_reorder_if_needed(drag, view, page);
             return TRUE;
         }
 
         bool show_nested_tabs = get_window_show_nested_tabs(widget);
+        mark_drag_live_reordered(drag, false);
         orion_webview_tab_view_transfer_page(view, page, pos, original_view, show_nested_tabs, false);
         return TRUE;
     }
@@ -726,6 +868,37 @@ on_tabs_list_view_drop_target_drop(GtkDropTarget* self, const GValue* val, gdoub
 GdkDragAction
 on_tabs_list_view_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer user_data)
 {
+    GdkDrop* drop = gtk_drop_target_get_current_drop(self);
+    GdkDrag* drag = drop ? gdk_drop_get_drag(drop) : nullptr;
+    if (!drag) return GDK_ACTION_MOVE;
+
+    AdwTabPage* dragged_page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page"));
+    if (!dragged_page || adw_tab_page_get_pinned(dragged_page)) return GDK_ACTION_MOVE;
+
+    AdwTabView* original_view = get_drag_source_tab_view(drag);
+    if (!original_view) return GDK_ACTION_MOVE;
+    defer([original_view]{ g_object_unref(original_view); });
+
+    GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+    GtkRoot* root = widget ? gtk_widget_get_root(widget) : nullptr;
+    if (!root || !IS_MAIN_WINDOW(root)) return GDK_ACTION_MOVE;
+
+    MainWindow* win = MAIN_WINDOW(root);
+    OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
+    AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
+    if (original_view != this_view) return GDK_ACTION_MOVE;
+
+    const int n_pinned = adw_tab_view_get_n_pinned_pages(this_view);
+    const int n_pages = adw_tab_view_get_n_pages(this_view);
+    const int src_pos = adw_tab_view_get_page_position(this_view, dragged_page);
+    if (src_pos < n_pinned || n_pages <= n_pinned + 1) return GDK_ACTION_MOVE;
+
+    int pos = compute_nearest_tab_insert_index(widget, this_view, x, y);
+    if (src_pos < pos) pos--;
+    pos = std::clamp(pos, n_pinned, n_pages - 1);
+    if (pos != src_pos) {
+        try_live_reorder_tab(drag, win, this_view, dragged_page, pos);
+    }
     return GDK_ACTION_MOVE;
 }
 

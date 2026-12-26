@@ -1832,7 +1832,59 @@ search_recommendations_init(SearchRecommendations* self)
 
     apply_layout_and_visibility(self);
     update_clock_display(self);
-    self->clock_timer_id = g_timeout_add_seconds(15, on_clock_tick, self);
+}
+
+static void
+schedule_next_clock_tick(SearchRecommendations* self);
+
+static gboolean
+on_mapped_clock_tick(gpointer user_data)
+{
+    SearchRecommendations* self = SEARCH_RECOMMENDATIONS(user_data);
+    self->clock_timer_id = 0;
+    if (!gtk_widget_get_mapped(GTK_WIDGET(self))) {
+        return G_SOURCE_REMOVE;
+    }
+    update_clock_display(self);
+    schedule_next_clock_tick(self);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_next_clock_tick(SearchRecommendations* self)
+{
+    if (self->clock_timer_id != 0) {
+        g_source_remove(self->clock_timer_id);
+        self->clock_timer_id = 0;
+    }
+    if (!gtk_widget_get_mapped(GTK_WIDGET(self))) {
+        return;
+    }
+    std::time_t now = std::time(nullptr);
+    std::tm tm_now{};
+    localtime_r(&now, &tm_now);
+    const guint secs_to_next_min = static_cast<guint>(std::clamp(60 - tm_now.tm_sec, 1, 60));
+    self->clock_timer_id = g_timeout_add_seconds(secs_to_next_min, on_mapped_clock_tick, self);
+}
+
+static void
+search_recommendations_map(GtkWidget* widget)
+{
+    GTK_WIDGET_CLASS(search_recommendations_parent_class)->map(widget);
+    SearchRecommendations* self = SEARCH_RECOMMENDATIONS(widget);
+    update_clock_display(self);
+    schedule_next_clock_tick(self);
+}
+
+static void
+search_recommendations_unmap(GtkWidget* widget)
+{
+    SearchRecommendations* self = SEARCH_RECOMMENDATIONS(widget);
+    if (self->clock_timer_id != 0) {
+        g_source_remove(self->clock_timer_id);
+        self->clock_timer_id = 0;
+    }
+    GTK_WIDGET_CLASS(search_recommendations_parent_class)->unmap(widget);
 }
 
 static void
@@ -1843,6 +1895,8 @@ search_recommendations_class_init(SearchRecommendationsClass* klass)
     G_OBJECT_CLASS(klass)->dispose = search_recommendations_dispose;
     G_OBJECT_CLASS(klass)->finalize = search_recommendations_finalize;
     widget_class->root = search_recommendations_root;
+    widget_class->map = search_recommendations_map;
+    widget_class->unmap = search_recommendations_unmap;
     widget_class->grab_focus = search_recommendations_grab_focus;
     widget_class->focus = search_recommendations_focus;
 

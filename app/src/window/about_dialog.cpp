@@ -63,7 +63,7 @@ about_dialog_new_adw()
     );
 
     g_object_set(G_OBJECT(dialog),
-        "application-name", "Dew",
+        "application-name", APPLICATION_NAME,
         "application-icon", "orion-logo",
         "version", version.c_str(),
         "website", "https://github.com/DjDeveloperr/dew",

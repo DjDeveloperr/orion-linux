@@ -39,22 +39,28 @@ constexpr uint8_t kCtapHidCmdCancel    = 0x91;
 constexpr uint8_t kCtapHidCmdKeepalive = 0xBB;
 constexpr uint8_t kCtapHidCmdError     = 0xBF;
 
+constexpr uint8_t kCtap2CmdMakeCredential   = 0x01;
 constexpr uint8_t kCtap2CmdGetAssertion     = 0x02;
 constexpr uint8_t kCtap2CmdGetInfo          = 0x04;
 constexpr uint8_t kCtap2CmdClientPin        = 0x06;
 constexpr uint8_t kCtap2CmdGetNextAssertion = 0x08;
 
-constexpr uint8_t kCtap2Ok                  = 0x00;
-constexpr uint8_t kCtap2ErrNoCredentials    = 0x2E;
-constexpr uint8_t kCtap2ErrPinInvalid       = 0x31;
-constexpr uint8_t kCtap2ErrPinBlocked       = 0x32;
-constexpr uint8_t kCtap2ErrPinAuthInvalid   = 0x33;
-constexpr uint8_t kCtap2ErrPinAuthBlocked   = 0x34;
-constexpr uint8_t kCtap2ErrPinNotSet        = 0x35;
-constexpr uint8_t kCtap2ErrPinRequired      = 0x36; // Also PUAT_REQUIRED in CTAP 2.1
-constexpr uint8_t kCtap2ErrOperationDenied  = 0x27;
-constexpr uint8_t kCtap2ErrActionTimeout    = 0x3A;
-constexpr uint8_t kCtap2ErrKeepaliveCancel  = 0x2D;
+constexpr uint8_t kCtap2Ok                    = 0x00;
+constexpr uint8_t kCtap2ErrCredentialExcluded = 0x19;
+constexpr uint8_t kCtap2ErrUnsupportedAlg     = 0x26;
+constexpr uint8_t kCtap2ErrOperationDenied    = 0x27;
+constexpr uint8_t kCtap2ErrKeyStoreFull       = 0x28;
+constexpr uint8_t kCtap2ErrUnsupportedOption  = 0x2B;
+constexpr uint8_t kCtap2ErrInvalidOption      = 0x2C;
+constexpr uint8_t kCtap2ErrKeepaliveCancel    = 0x2D;
+constexpr uint8_t kCtap2ErrNoCredentials      = 0x2E;
+constexpr uint8_t kCtap2ErrPinInvalid         = 0x31;
+constexpr uint8_t kCtap2ErrPinBlocked         = 0x32;
+constexpr uint8_t kCtap2ErrPinAuthInvalid     = 0x33;
+constexpr uint8_t kCtap2ErrPinAuthBlocked     = 0x34;
+constexpr uint8_t kCtap2ErrPinNotSet          = 0x35;
+constexpr uint8_t kCtap2ErrPinRequired        = 0x36; // Also PUAT_REQUIRED in CTAP 2.1
+constexpr uint8_t kCtap2ErrActionTimeout      = 0x3A;
 
 // ============================================================================
 // Minimal RFC 8949 CBOR value / encoder / decoder
@@ -1270,6 +1276,364 @@ Fido2AssertionResult perform_fido2_get_assertion(
         }
     }
 
+    result.status = Fido2Status::Ok;
+    return result;
+}
+
+namespace {
+
+bool
+parse_attested_credential_data(
+    const std::vector<uint8_t>& auth_data,
+    std::vector<uint8_t>& out_cred_id,
+    std::vector<uint8_t>& out_spki,
+    int64_t& out_alg)
+{
+    // Minimum authData: rpIdHash(32) + flags(1) + signCount(4) = 37 bytes
+    if (auth_data.size() < 37) {
+        return false;
+    }
+    const uint8_t flags = auth_data[32];
+    if ((flags & 0x40) == 0) {
+        // AT (Attested credential data included) flag must be set in MakeCredential
+        return false;
+    }
+    // aaguid(16) + credIdLen(2) = 18 bytes after header => 55 bytes minimum
+    if (auth_data.size() < 55) {
+        return false;
+    }
+    const uint16_t cred_id_len =
+        static_cast<uint16_t>((static_cast<uint16_t>(auth_data[53]) << 8) | auth_data[54]);
+    const size_t cred_id_end = 55 + static_cast<size_t>(cred_id_len);
+    if (cred_id_len == 0 || cred_id_end > auth_data.size()) {
+        return false;
+    }
+
+    out_cred_id.assign(auth_data.begin() + 55, auth_data.begin() + static_cast<ptrdiff_t>(cred_id_end));
+
+    // Decode COSE_Key starting at cred_id_end
+    size_t pos = cred_id_end;
+    CborValue cose_key;
+    if (!cbor_decode_item(auth_data.data(), auth_data.size(), pos, cose_key, 0) ||
+        cose_key.kind != CborValue::Kind::Map)
+    {
+        return true; // credentialId extracted; SPKI is optional
+    }
+
+    if (const auto* alg_val = cose_key.map_get_int(3); alg_val && alg_val->kind == CborValue::Kind::Int) {
+        out_alg = alg_val->int_val;
+    }
+
+    const auto* kty = cose_key.map_get_int(1);
+    const auto* crv = cose_key.map_get_int(-1);
+    if (!kty || kty->kind != CborValue::Kind::Int || !crv || crv->kind != CborValue::Kind::Int) {
+        return true;
+    }
+
+    if (kty->int_val == 2 && crv->int_val == 1) {
+        // EC2 P-256 (ES256): fixed 26-byte DER SPKI prefix + 0x04 || x(32) || y(32)
+        const auto* x = cose_key.map_get_int(-2);
+        const auto* y = cose_key.map_get_int(-3);
+        if (x && x->kind == CborValue::Kind::Bytes && x->bytes_val.size() == 32 &&
+            y && y->kind == CborValue::Kind::Bytes && y->bytes_val.size() == 32)
+        {
+            static constexpr uint8_t kP256SpkiPrefix[] = {
+                0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86,
+                0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A,
+                0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03,
+                0x42, 0x00, 0x04
+            };
+            out_spki.clear();
+            out_spki.reserve(sizeof(kP256SpkiPrefix) + 64);
+            out_spki.insert(out_spki.end(), std::begin(kP256SpkiPrefix), std::end(kP256SpkiPrefix));
+            out_spki.insert(out_spki.end(), x->bytes_val.begin(), x->bytes_val.end());
+            out_spki.insert(out_spki.end(), y->bytes_val.begin(), y->bytes_val.end());
+        }
+    } else if (kty->int_val == 1 && crv->int_val == 6) {
+        // OKP Ed25519 (EdDSA): fixed 12-byte DER SPKI prefix + x(32)
+        const auto* x = cose_key.map_get_int(-2);
+        if (x && x->kind == CborValue::Kind::Bytes && x->bytes_val.size() == 32) {
+            static constexpr uint8_t kEd25519SpkiPrefix[] = {
+                0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65,
+                0x70, 0x03, 0x21, 0x00
+            };
+            out_spki.clear();
+            out_spki.reserve(sizeof(kEd25519SpkiPrefix) + 32);
+            out_spki.insert(out_spki.end(), std::begin(kEd25519SpkiPrefix), std::end(kEd25519SpkiPrefix));
+            out_spki.insert(out_spki.end(), x->bytes_val.begin(), x->bytes_val.end());
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+Fido2MakeCredentialResult perform_fido2_make_credential(
+    const std::string& hidraw_path,
+    const Fido2MakeCredentialRequest& req,
+    const std::atomic<bool>& cancelled,
+    const std::function<void(const std::string& status_text)>& on_status_change)
+{
+    Fido2MakeCredentialResult result;
+
+    if (req.rp_id.empty() || req.user_id.empty() || req.client_data_json_bytes.empty()) {
+        result.error_message = "Invalid WebAuthn credential creation request.";
+        return result;
+    }
+
+    Fido2HidChannel chan;
+    if (!chan.open_and_init(hidraw_path, cancelled)) {
+        result.status = cancelled.load(std::memory_order_relaxed) ? Fido2Status::Cancelled : Fido2Status::NoDevice;
+        result.error_message = "Could not open security key.";
+        return result;
+    }
+
+    if (!chan.supports_cbor()) {
+        result.status = Fido2Status::Error;
+        result.error_message = "This security key does not support FIDO2/CTAP2 registration.";
+        return result;
+    }
+
+    std::array<uint8_t, 32> client_data_hash {};
+    SHA256(req.client_data_json_bytes.data(), req.client_data_json_bytes.size(), client_data_hash.data());
+
+    // Optional ClientPIN Protocol 1 authentication
+    std::vector<uint8_t> pin_uv_auth_param;
+    if (!req.pin.empty()) {
+        auto pt = acquire_pin_token_proto1(chan, req.pin, cancelled);
+        if (pt.status != Fido2Status::Ok) {
+            result.status = pt.status;
+            result.pin_retries_left = pt.retries_left;
+            result.error_message = pt.error_message;
+            return result;
+        }
+        unsigned int mac_len = 0;
+        std::array<uint8_t, 32> mac {};
+        HMAC(EVP_sha256(),
+             pt.pin_token.data(), static_cast<int>(pt.pin_token.size()),
+             client_data_hash.data(), client_data_hash.size(),
+             mac.data(), &mac_len);
+        explicit_bzero(pt.pin_token.data(), pt.pin_token.size());
+        pin_uv_auth_param.assign(mac.begin(), mac.begin() + 16);
+    }
+
+    auto build_mc_body = [&](bool use_rk) -> std::vector<uint8_t> {
+        CborMap mc_map;
+        // 1: clientDataHash
+        mc_map.emplace_back(
+            CborValue::make_int(1),
+            CborValue::make_bytes(std::vector<uint8_t>(client_data_hash.begin(), client_data_hash.end())));
+
+        // 2: rp { id, name }
+        CborMap rp_map;
+        rp_map.emplace_back(CborValue::make_text("id"), CborValue::make_text(req.rp_id));
+        rp_map.emplace_back(
+            CborValue::make_text("name"),
+            CborValue::make_text(req.rp_name.empty() ? req.rp_id : req.rp_name));
+        mc_map.emplace_back(CborValue::make_int(2), CborValue::make_map(std::move(rp_map)));
+
+        // 3: user { id, name, displayName } (canonical length-first key order)
+        CborMap user_map;
+        user_map.emplace_back(CborValue::make_text("id"), CborValue::make_bytes(req.user_id));
+        user_map.emplace_back(
+            CborValue::make_text("name"),
+            CborValue::make_text(req.user_name.empty() ? req.rp_id : req.user_name));
+        if (!req.user_display_name.empty()) {
+            user_map.emplace_back(CborValue::make_text("displayName"), CborValue::make_text(req.user_display_name));
+        }
+        mc_map.emplace_back(CborValue::make_int(3), CborValue::make_map(std::move(user_map)));
+
+        // 4: pubKeyCredParams
+        std::vector<int64_t> algs = req.pub_key_cred_params;
+        if (algs.empty()) {
+            algs = {-7, -8, -257};
+        }
+        CborArray params_arr;
+        params_arr.reserve(algs.size());
+        for (int64_t alg : algs) {
+            params_arr.push_back(CborValue::make_map({
+                {CborValue::make_text("alg"), CborValue::make_int(alg)},
+                {CborValue::make_text("type"), CborValue::make_text("public-key")},
+            }));
+        }
+        mc_map.emplace_back(CborValue::make_int(4), CborValue::make_array(std::move(params_arr)));
+
+        // 5: excludeList (optional)
+        if (!req.exclude_credentials.empty()) {
+            CborArray excl_arr;
+            excl_arr.reserve(req.exclude_credentials.size());
+            for (const auto& cid : req.exclude_credentials) {
+                excl_arr.push_back(CborValue::make_map({
+                    {CborValue::make_text("id"), CborValue::make_bytes(cid)},
+                    {CborValue::make_text("type"), CborValue::make_text("public-key")},
+                }));
+            }
+            mc_map.emplace_back(CborValue::make_int(5), CborValue::make_array(std::move(excl_arr)));
+        }
+
+        // 7: options (do NOT send "up" in MakeCredential per CTAP2 spec)
+        if (use_rk) {
+            mc_map.emplace_back(
+                CborValue::make_int(7),
+                CborValue::make_map({
+                    {CborValue::make_text("rk"), CborValue::make_bool(true)},
+                }));
+        }
+
+        // 8 & 9: pinUvAuthParam & pinUvAuthProtocol
+        if (!pin_uv_auth_param.empty()) {
+            mc_map.emplace_back(CborValue::make_int(8), CborValue::make_bytes(pin_uv_auth_param));
+            mc_map.emplace_back(CborValue::make_int(9), CborValue::make_int(1));
+        }
+
+        std::vector<uint8_t> body;
+        cbor_encode(body, CborValue::make_map(std::move(mc_map)));
+        return body;
+    };
+
+    bool want_rk = (req.resident_key == "required" || req.resident_key == "preferred");
+    bool allow_rk_fallback = (req.resident_key == "preferred");
+    bool used_rk = want_rk;
+
+    uint8_t st = 0xFF;
+    std::vector<uint8_t> resp;
+    auto send_mc = [&](bool rk_flag) -> bool {
+        used_rk = rk_flag;
+        auto mc_body = build_mc_body(rk_flag);
+        bool notified_touch = false;
+        resp.clear();
+        st = 0xFF;
+        return chan.transceive_cbor(
+            kCtap2CmdMakeCredential,
+            mc_body,
+            st,
+            resp,
+            cancelled,
+            60000,
+            [&](uint8_t ka_status) {
+                if (ka_status == 0x02 && !notified_touch && on_status_change) {
+                    notified_touch = true;
+                    on_status_change("Touch your security key to register…");
+                }
+            });
+    };
+
+    bool ok = send_mc(want_rk);
+    if (ok && want_rk && allow_rk_fallback &&
+        (st == kCtap2ErrUnsupportedOption || st == kCtap2ErrKeyStoreFull || st == kCtap2ErrInvalidOption))
+    {
+        orion::log_info("webauthn_fido2: rk=true returned 0x%02X for preferred residentKey; retrying non-resident", st);
+        ok = send_mc(false);
+    }
+
+    if (!ok) {
+        result.status = cancelled.load(std::memory_order_relaxed) ? Fido2Status::Cancelled : Fido2Status::Error;
+        result.error_message = cancelled.load(std::memory_order_relaxed)
+            ? "Cancelled by user."
+            : "Security key timed out or disconnected.";
+        return result;
+    }
+
+    if (st == kCtap2ErrPinRequired || st == kCtap2ErrPinAuthInvalid) {
+        result.status = Fido2Status::PinRequired;
+        result.error_message = "Enter your security key PIN to continue.";
+        return result;
+    }
+    if (st == kCtap2ErrPinInvalid) {
+        result.status = Fido2Status::PinInvalid;
+        result.pin_retries_left = query_pin_retries(chan, cancelled);
+        result.error_message = "Incorrect security key PIN.";
+        return result;
+    }
+    if (st == kCtap2ErrPinBlocked) {
+        result.status = Fido2Status::PinBlocked;
+        result.error_message = "Security key PIN is blocked.";
+        return result;
+    }
+    if (st == kCtap2ErrPinAuthBlocked) {
+        result.status = Fido2Status::PinAuthBlocked;
+        result.error_message = "Too many PIN attempts. Reinsert your security key.";
+        return result;
+    }
+    if (st == kCtap2ErrCredentialExcluded) {
+        result.status = Fido2Status::CredentialExcluded;
+        result.error_message = "This security key is already registered with " + req.rp_id + ".";
+        return result;
+    }
+    if (st == kCtap2ErrUnsupportedAlg) {
+        result.status = Fido2Status::UnsupportedAlgorithm;
+        result.error_message = "Security key does not support any of the requested credential algorithms.";
+        return result;
+    }
+    if (st == kCtap2ErrKeepaliveCancel || st == kCtap2ErrOperationDenied || st == kCtap2ErrActionTimeout) {
+        result.status = Fido2Status::Cancelled;
+        result.error_message = "Security key registration cancelled or timed out.";
+        return result;
+    }
+    if (st != kCtap2Ok) {
+        orion::log_warning("webauthn_fido2: MakeCredential failed with CTAP2 status 0x%02X", st);
+        result.status = Fido2Status::Error;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "Security key returned error 0x%02X.", st);
+        result.error_message = buf;
+        return result;
+    }
+
+    auto dec = cbor_decode(resp.data(), resp.size());
+    if (!dec || dec->kind != CborValue::Kind::Map) {
+        result.error_message = "Invalid CBOR response from security key.";
+        return result;
+    }
+
+    const auto* fmt_val = dec->map_get_int(1);
+    const auto* auth_data_val = dec->map_get_int(2);
+    const auto* att_stmt_val = dec->map_get_int(3);
+    if (!fmt_val || fmt_val->kind != CborValue::Kind::Text ||
+        !auth_data_val || auth_data_val->kind != CborValue::Kind::Bytes)
+    {
+        result.error_message = "Incomplete MakeCredential response from security key.";
+        return result;
+    }
+
+    std::vector<uint8_t> auth_data = auth_data_val->bytes_val;
+    std::string fmt = fmt_val->text_val;
+    CborValue att_stmt = (att_stmt_val && att_stmt_val->kind == CborValue::Kind::Map)
+        ? *att_stmt_val
+        : CborValue::make_map({});
+
+    // Respect attestation conveyance preference: strip attestation statement when "none"
+    if (req.attestation.empty() || req.attestation == "none") {
+        fmt = "none";
+        att_stmt = CborValue::make_map({});
+        // Zero out AAGUID (bytes 37..53) when stripping to "none" attestation per WebAuthn §6.3.3
+        if (auth_data.size() >= 53 && (auth_data[32] & 0x40) != 0) {
+            std::memset(auth_data.data() + 37, 0, 16);
+        }
+    }
+
+    if (!parse_attested_credential_data(
+            auth_data,
+            result.credential_id,
+            result.public_key_spki,
+            result.public_key_algorithm) ||
+        result.credential_id.empty())
+    {
+        result.error_message = "Failed to parse attested credential data from security key.";
+        return result;
+    }
+
+    // Build WebAuthn attestationObject CBOR map: { "fmt", "attStmt", "authData" }
+    CborMap att_obj;
+    att_obj.emplace_back(CborValue::make_text("fmt"), CborValue::make_text(fmt));
+    att_obj.emplace_back(CborValue::make_text("attStmt"), std::move(att_stmt));
+    att_obj.emplace_back(CborValue::make_text("authData"), CborValue::make_bytes(auth_data));
+
+    result.attestation_object.clear();
+    cbor_encode(result.attestation_object, CborValue::make_map(std::move(att_obj)));
+    result.authenticator_data = std::move(auth_data);
+    result.transports = {"usb"};
+    result.resident_key_created = used_rk;
     result.status = Fido2Status::Ok;
     return result;
 }

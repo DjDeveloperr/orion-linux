@@ -10,10 +10,38 @@ namespace {
 
 constexpr guint kOpenDurationMs = 210;
 constexpr guint kCloseDurationMs = 165;
+constexpr guint kSlideDurationMs = 185;
 constexpr gint64 kOpeningFlagExpiryUs = 450'000; // 450 ms
+constexpr gint64 kFlipSnapshotExpiryUs = 300'000; // 300 ms
 
 constexpr const char* kOpeningTimestampKey = "orion-tab-anim-opening-us";
 constexpr const char* kClosingFlagKey = "orion-tab-anim-closing";
+
+struct FlipSnapshot {
+    GtkWidget* container = nullptr; // unowned GtkListView/GtkGridView/GtkRoot identity
+    float x = 0.0f;
+    float y = 0.0f;
+    gint64 timestamp_us = 0;
+};
+
+std::unordered_map<GObject*, std::vector<FlipSnapshot>>&
+flip_snapshots()
+{
+    static auto* map = new std::unordered_map<GObject*, std::vector<FlipSnapshot>>();
+    return *map;
+}
+
+GObject* g_dragged_tab_key = nullptr;
+
+GtkWidget*
+flip_container_for_box(OrionTabAnimBox* box)
+{
+    GtkWidget* w = GTK_WIDGET(box);
+    if (GtkWidget* lv = gtk_widget_get_ancestor(w, GTK_TYPE_LIST_VIEW)) return lv;
+    if (GtkWidget* gv = gtk_widget_get_ancestor(w, GTK_TYPE_GRID_VIEW)) return gv;
+    GtkRoot* root = gtk_widget_get_root(w);
+    return root ? GTK_WIDGET(root) : nullptr;
+}
 
 struct CloseCompletion {
     std::function<void()> callback;
@@ -105,6 +133,12 @@ struct _OrionTabAnimBox {
     bool closing;
     bool pending_open_anim;
     std::shared_ptr<CloseCompletion> active_close;
+
+    AdwAnimation* slide_anim;
+    float slide_x;
+    float slide_y;
+    float slide_start_x;
+    float slide_start_y;
 };
 
 enum {
@@ -146,6 +180,122 @@ orion_tab_anim_box_register(OrionTabAnimBox* self, GObject* key)
 }
 
 static void
+orion_tab_anim_box_stop_slide(OrionTabAnimBox* self)
+{
+    if (self->slide_anim) {
+        g_signal_handlers_disconnect_by_data(self->slide_anim, self);
+        adw_animation_pause(self->slide_anim);
+        g_clear_object(&self->slide_anim);
+    }
+    self->slide_x = 0.0f;
+    self->slide_y = 0.0f;
+    self->slide_start_x = 0.0f;
+    self->slide_start_y = 0.0f;
+}
+
+static void
+on_slide_anim_value_cb(double value, gpointer user_data)
+{
+    OrionTabAnimBox* self = ORION_TAB_ANIM_BOX(user_data);
+    const float t = static_cast<float>(std::clamp(value, 0.0, 1.0));
+    self->slide_x = self->slide_start_x * t;
+    self->slide_y = self->slide_start_y * t;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+static void
+on_slide_anim_done(AdwAnimation* anim, gpointer user_data)
+{
+    OrionTabAnimBox* self = ORION_TAB_ANIM_BOX(user_data);
+    if (self->slide_anim == anim) {
+        g_clear_object(&self->slide_anim);
+    }
+    self->slide_x = 0.0f;
+    self->slide_y = 0.0f;
+    self->slide_start_x = 0.0f;
+    self->slide_start_y = 0.0f;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+static void
+orion_tab_anim_box_start_slide(OrionTabAnimBox* self, float dx, float dy)
+{
+    orion_tab_anim_box_stop_slide(self);
+    if (!adw_get_enable_animations(GTK_WIDGET(self))) {
+        return;
+    }
+
+    self->slide_start_x = dx;
+    self->slide_start_y = dy;
+    self->slide_x = dx;
+    self->slide_y = dy;
+
+    AdwAnimationTarget* target = adw_callback_animation_target_new(on_slide_anim_value_cb, self, nullptr);
+    AdwAnimation* anim = adw_timed_animation_new(GTK_WIDGET(self), 1.0, 0.0, kSlideDurationMs, target);
+    adw_timed_animation_set_easing(ADW_TIMED_ANIMATION(anim), ADW_EASE_OUT_QUART);
+    g_signal_connect(anim, "done", G_CALLBACK(on_slide_anim_done), self);
+    self->slide_anim = anim;
+    adw_animation_play(anim);
+}
+
+static void
+orion_tab_anim_box_maybe_start_flip(OrionTabAnimBox* self)
+{
+    auto& snaps = flip_snapshots();
+    if (snaps.empty() || !self->bound_key || self->closing) return;
+
+    auto it = snaps.find(self->bound_key);
+    if (it == snaps.end()) return;
+
+    GtkWidget* container = flip_container_for_box(self);
+    if (!container) return;
+
+    const gint64 now_us = g_get_monotonic_time();
+    auto& vec = it->second;
+    bool found = false;
+    FlipSnapshot matched{};
+
+    for (auto vit = vec.begin(); vit != vec.end(); ++vit) {
+        if (vit->container == container) {
+            matched = *vit;
+            vec.erase(vit);
+            found = true;
+            break;
+        }
+    }
+    if (vec.empty()) {
+        snaps.erase(it);
+    }
+    if (!found) return;
+
+    const gint64 age_us = now_us - matched.timestamp_us;
+    if (age_us < 0 || age_us > kFlipSnapshotExpiryUs) return;
+
+    graphene_point_t zero = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+    graphene_point_t new_pt = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+    if (!gtk_widget_compute_point(GTK_WIDGET(self), container, &zero, &new_pt)) {
+        return;
+    }
+
+    const float dx = std::clamp(matched.x - new_pt.x, -600.0f, 600.0f);
+    const float dy = std::clamp(matched.y - new_pt.y, -600.0f, 600.0f);
+    if (std::abs(dx) > 1.0f || std::abs(dy) > 1.0f) {
+        orion_tab_anim_box_start_slide(self, dx, dy);
+    }
+}
+
+static void
+orion_tab_anim_box_sync_dragging_class(OrionTabAnimBox* self)
+{
+    if (!self->child) return;
+    if (g_dragged_tab_key && self->bound_key == g_dragged_tab_key) {
+        gtk_widget_add_css_class(self->child, "orion-tab-dragging");
+    } else {
+        gtk_widget_remove_css_class(self->child, "orion-tab-dragging");
+    }
+}
+
+static void
 orion_tab_anim_box_stop_animation(OrionTabAnimBox* self)
 {
     if (self->animation) {
@@ -163,6 +313,7 @@ static void
 orion_tab_anim_box_set_progress(OrionTabAnimBox* self, double progress)
 {
     const double clamped = std::clamp(progress, 0.0, 1.0);
+    gtk_widget_set_overflow(GTK_WIDGET(self), clamped < 0.9999 ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
     if (std::abs(self->progress - clamped) < 1e-5) return;
     self->progress = clamped;
     gtk_widget_queue_resize(GTK_WIDGET(self));
@@ -292,10 +443,12 @@ static void
 orion_tab_anim_box_unmap(GtkWidget* widget)
 {
     OrionTabAnimBox* self = ORION_TAB_ANIM_BOX(widget);
+    orion_tab_anim_box_stop_slide(self);
     if (self->animation) {
         const bool was_closing = self->closing;
         orion_tab_anim_box_stop_animation(self);
         self->progress = was_closing ? 0.0 : 1.0;
+        gtk_widget_set_overflow(widget, self->progress < 0.9999 ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
     }
     GTK_WIDGET_CLASS(orion_tab_anim_box_parent_class)->unmap(widget);
 }
@@ -394,12 +547,25 @@ orion_tab_anim_box_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     OrionTabAnimBox* self = ORION_TAB_ANIM_BOX(widget);
     if (!self->child) return;
 
+    orion_tab_anim_box_maybe_start_flip(self);
+
+    const bool has_slide = (std::abs(self->slide_x) > 0.05f || std::abs(self->slide_y) > 0.05f);
     const double p = std::clamp(self->progress, 0.0, 1.0);
-    if (p >= 0.9999) {
-        gtk_widget_snapshot_child(widget, self->child, snapshot);
+    if (p <= 0.001) {
         return;
     }
-    if (p <= 0.001) {
+
+    if (has_slide) {
+        gtk_snapshot_save(snapshot);
+        graphene_point_t slide_pt = GRAPHENE_POINT_INIT(self->slide_x, self->slide_y);
+        gtk_snapshot_translate(snapshot, &slide_pt);
+    }
+
+    if (p >= 0.9999) {
+        gtk_widget_snapshot_child(widget, self->child, snapshot);
+        if (has_slide) {
+            gtk_snapshot_restore(snapshot);
+        }
         return;
     }
 
@@ -439,6 +605,9 @@ orion_tab_anim_box_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     gtk_widget_snapshot_child(widget, self->child, snapshot);
     gtk_snapshot_restore(snapshot);
     gtk_snapshot_pop(snapshot);
+    if (has_slide) {
+        gtk_snapshot_restore(snapshot);
+    }
 }
 
 static void
@@ -487,6 +656,7 @@ static void
 orion_tab_anim_box_dispose(GObject* object)
 {
     OrionTabAnimBox* self = ORION_TAB_ANIM_BOX(object);
+    orion_tab_anim_box_stop_slide(self);
     orion_tab_anim_box_stop_animation(self);
     orion_tab_anim_box_unregister(self);
     g_clear_object(&self->page);
@@ -514,8 +684,13 @@ orion_tab_anim_box_init(OrionTabAnimBox* self)
     self->progress = 1.0;
     self->closing = false;
     self->pending_open_anim = false;
+    self->slide_anim = nullptr;
+    self->slide_x = 0.0f;
+    self->slide_y = 0.0f;
+    self->slide_start_x = 0.0f;
+    self->slide_start_y = 0.0f;
 
-    gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
+    gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_VISIBLE);
     gtk_widget_add_css_class(GTK_WIDGET(self), "orion-tab-anim-box");
 }
 
@@ -587,6 +762,7 @@ orion_tab_anim_box_set_child(OrionTabAnimBox* self, GtkWidget* child)
     if (child) {
         self->child = child;
         gtk_widget_set_parent(child, GTK_WIDGET(self));
+        orion_tab_anim_box_sync_dragging_class(self);
     }
 
     gtk_widget_queue_resize(GTK_WIDGET(self));
@@ -625,6 +801,7 @@ orion_tab_anim_box_set_page(OrionTabAnimBox* self, AdwTabPage* page)
     if (self->page == page) return;
 
     // Cancel any stale animation from the previously bound/recycled item.
+    orion_tab_anim_box_stop_slide(self);
     orion_tab_anim_box_stop_animation(self);
     orion_tab_anim_box_unregister(self);
 
@@ -634,6 +811,7 @@ orion_tab_anim_box_set_page(OrionTabAnimBox* self, AdwTabPage* page)
     gtk_widget_set_can_target(GTK_WIDGET(self), TRUE);
 
     if (!page) {
+        orion_tab_anim_box_sync_dragging_class(self);
         orion_tab_anim_box_set_progress(self, 1.0);
         g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_PAGE]);
         return;
@@ -641,6 +819,7 @@ orion_tab_anim_box_set_page(OrionTabAnimBox* self, AdwTabPage* page)
 
     GObject* key = tab_key_from_page(page);
     orion_tab_anim_box_register(self, key);
+    orion_tab_anim_box_sync_dragging_class(self);
 
     if (is_key_closing(key)) {
         self->closing = true;
@@ -727,5 +906,95 @@ orion_tab_anim_animate_close(AdwTabPage* page, std::function<void()> on_done)
 
     for (OrionTabAnimBox* box : targets) {
         orion_tab_anim_box_start_close(box, completion);
+    }
+}
+
+void
+orion_tab_anim_snapshot_positions(GtkWidget* root)
+{
+    auto& snaps = flip_snapshots();
+    const gint64 now_us = g_get_monotonic_time();
+
+    // Prune expired snapshots.
+    for (auto it = snaps.begin(); it != snaps.end(); ) {
+        auto& vec = it->second;
+        vec.erase(
+            std::remove_if(vec.begin(), vec.end(), [now_us](const FlipSnapshot& s) {
+                const gint64 age = now_us - s.timestamp_us;
+                return age < 0 || age > kFlipSnapshotExpiryUs;
+            }),
+            vec.end());
+        if (vec.empty()) {
+            it = snaps.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (const auto& [key, boxes] : tab_anim_registry()) {
+        if (!key) continue;
+        for (OrionTabAnimBox* box : boxes) {
+            if (!box || box->closing || !gtk_widget_is_drawable(GTK_WIDGET(box))) continue;
+            GtkRoot* box_root = gtk_widget_get_root(GTK_WIDGET(box));
+            if (!box_root) continue;
+            if (root && GTK_WIDGET(box_root) != root) continue;
+            if (!adw_get_enable_animations(GTK_WIDGET(box))) continue;
+
+            GtkWidget* container = flip_container_for_box(box);
+            if (!container) continue;
+
+            graphene_point_t zero = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+            graphene_point_t pt = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+            if (!gtk_widget_compute_point(GTK_WIDGET(box), container, &zero, &pt)) continue;
+
+            auto& vec = snaps[key];
+            bool updated = false;
+            for (auto& existing : vec) {
+                if (existing.container == container) {
+                    existing.x = pt.x + box->slide_x;
+                    existing.y = pt.y + box->slide_y;
+                    existing.timestamp_us = now_us;
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                vec.push_back(FlipSnapshot{
+                    .container = container,
+                    .x = pt.x + box->slide_x,
+                    .y = pt.y + box->slide_y,
+                    .timestamp_us = now_us,
+                });
+            }
+            gtk_widget_queue_draw(GTK_WIDGET(box));
+        }
+    }
+}
+
+void
+orion_tab_anim_set_dragged_page(AdwTabPage* page)
+{
+    GObject* new_key = tab_key_from_page(page);
+    if (g_dragged_tab_key == new_key) return;
+
+    GObject* old_key = g_dragged_tab_key;
+    g_dragged_tab_key = new_key;
+
+    auto& reg = tab_anim_registry();
+    if (old_key) {
+        auto it = reg.find(old_key);
+        if (it != reg.end()) {
+            for (OrionTabAnimBox* box : it->second) {
+                if (box) orion_tab_anim_box_sync_dragging_class(box);
+            }
+        }
+    }
+    if (new_key) {
+        auto it = reg.find(new_key);
+        if (it != reg.end()) {
+            for (OrionTabAnimBox* box : it->second) {
+                if (box) orion_tab_anim_box_sync_dragging_class(box);
+            }
+        }
     }
 }

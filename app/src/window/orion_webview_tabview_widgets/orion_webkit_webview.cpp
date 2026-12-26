@@ -3,14 +3,17 @@
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 #include <adwaita.h>
 #include <gtk/gtk.h>
+#include <libsoup/soup.h>
 #include <webkit/webkit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 #include "orion_webkit_webview.h"
 
@@ -43,6 +46,7 @@
 #include "util/action_util.h"
 #include "util/variant_util.h"
 #include "util/jsc_util.h"
+#include "util/search_engines.h"
 
 #include "window/orion_webview_tabview_widgets/scripts/safeguard_scripts.h"
 #include "window/orion_webview_tabview_widgets/scripts/page_tweaks_scripts.h"
@@ -53,19 +57,11 @@
 #include "scripts/autofill_scripts.h"
 #include "orion_webview_tab_content.h"
 
-const std::vector<std::string_view> webview_supported_mime_types {
-    "text/html",
-    "application/pdf",
-    "application/json",
-    "image/"
-    //TODO: FIXME: properly fill out this list
-};
-
 static const char* ORION_SHOULD_CLICKED_LINK_OPEN_NEW_TAB_KEY = "orion-should-clicked-link-open-new-tab";
 
 namespace {
     struct CppWrapper {
-        bool ignore_next_download;
+        bool ignore_next_download = false;
         std::string current_ua_override; // "" = factory default, non-empty = active override
         orion::gtk::GObjectPtr last_tls_certificate;
         GTlsCertificateFlags last_tls_errors{G_TLS_CERTIFICATE_NO_FLAGS};
@@ -80,10 +76,19 @@ namespace {
         std::string page_tweaks_epoch;
         bool sticky_headers_disabled_on_page = false;
 
-        orion::PrivateMode private_mode;
+        orion::PrivateMode private_mode{orion::PrivateMode::no};
 
         GdkRGBA last_bar_bg{0.0f, 0.0f, 0.0f, 1.0f};
         bool has_last_bar_bg = false;
+
+        // Crash recovery state
+        std::string last_committed_uri;
+        std::string crashed_uri;
+        bool is_showing_crash_page = false;
+        bool loading_crash_page_now = false;
+
+        // Latest text selection reported by isolated-world selection observer
+        std::string last_selected_text;
     };
 
     // Must match the UA set in webview_factory_host.cpp to preserve Cloudflare-fix behaviour.
@@ -154,6 +159,10 @@ struct _OrionWebkitWebview
     GtkExpressionWatch* page_tweaks_disable_sticky_list_watch; //is also our source of truth for whether this webview's disable sticky headers logic is enabled
     GtkExpressionWatch* page_tweaks_element_blockers_watch;
 
+    gboolean is_capturing_camera;
+    gboolean is_capturing_microphone;
+    gboolean is_capturing_display;
+    gboolean is_capturing_media;
     
     CppWrapper cpp_data;
 };
@@ -170,6 +179,10 @@ enum {
     PROP_CAN_GO_FORWARD,
     PROP_PAGE_TWEAKS_ENABLED,
     PROP_TLS_STATUS,
+    PROP_IS_CAPTURING_CAMERA,
+    PROP_IS_CAPTURING_MICROPHONE,
+    PROP_IS_CAPTURING_DISPLAY,
+    PROP_IS_CAPTURING_MEDIA,
     N_PROPS,
 };
 
@@ -390,6 +403,46 @@ orion_webkit_webview_authenticate(WebKitWebView* web_view, WebKitAuthenticationR
 static void
 orion_webkit_webview_close(WebKitWebView* web_view)
 {
+    orion::log_debug("orion_webkit_webview_close: window.close() invoked");
+    auto* weak_ptr = new orion::gtk::WeakRefWrapper(G_OBJECT(web_view));
+    g_idle_add(+[](gpointer data) -> gboolean {
+        std::unique_ptr<orion::gtk::WeakRefWrapper> weak(static_cast<orion::gtk::WeakRefWrapper*>(data));
+        auto strong = weak->lock();
+        if (!strong) {
+            return G_SOURCE_REMOVE;
+        }
+
+        GtkWidget* widget = GTK_WIDGET(strong.get());
+        GtkRoot* root = gtk_widget_get_root(widget);
+        if (!root) {
+            return G_SOURCE_REMOVE;
+        }
+
+        if (MAIN_IS_WINDOW(root)) {
+            MainWindow* main_win = MAIN_WINDOW(root);
+            OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(main_win);
+            GtkWidget* container = gtk_widget_get_ancestor(widget, ORION_WEBVIEW_TAB_CONTAINER_TYPE);
+            if (tab_view && container) {
+                int n_pages = orion_webview_tab_view_get_n_pages(tab_view);
+                if (n_pages <= 1) {
+                    main_window_close(main_win);
+                } else {
+                    AdwTabPage* page = orion_webview_tab_view_get_page(tab_view, container);
+                    if (page) {
+                        AdwTabView* actual_view = orion_webview_tab_view_get_actual_view(tab_view);
+                        if (actual_view) {
+                            adw_tab_view_close_page(actual_view, page);
+                        }
+                    }
+                }
+            } else {
+                main_window_close(main_win);
+            }
+        } else if (GTK_IS_WINDOW(root)) {
+            gtk_window_close(GTK_WINDOW(root));
+        }
+        return G_SOURCE_REMOVE;
+    }, weak_ptr);
 }
 
 static std::optional<std::string>
@@ -469,6 +522,28 @@ decode_context_menu_hit_test(
     return hit_test;
 }
 
+static const char*
+search_engine_display_name(orion::settings::SearchEngine engine)
+{
+    using SE = orion::settings::SearchEngine;
+    switch (engine) {
+        case SE::kagi:       return "Kagi";
+        case SE::google:     return "Google";
+        case SE::bing:       return "Bing";
+        case SE::yandex:     return "Yandex";
+        case SE::duckduckgo: return "DuckDuckGo";
+        case SE::startpage:  return "Startpage";
+        case SE::brave:      return "Brave";
+        case SE::ecosia:     return "Ecosia";
+        case SE::yahoo:      return "Yahoo";
+        case SE::baidu:      return "Baidu";
+        case SE::qwant:      return "Qwant";
+        case SE::mojeek:     return "Mojeek";
+        case SE::you_com:    return "You.com";
+        default:             return "Web";
+    }
+}
+
 static gboolean
 orion_webkit_webview_context_menu(WebKitWebView* web_view, WebKitContextMenu* context_menu, WebKitHitTestResult* hit_test_result)
 {
@@ -478,29 +553,85 @@ orion_webkit_webview_context_menu(WebKitWebView* web_view, WebKitContextMenu* co
         return FALSE;
     }
     OrionWindow* win = ORION_WINDOW(root);
+    OrionWebkitWebview* orion_webview = ORION_WEBKIT_WEBVIEW(web_view);
 
-    std::string link_uri{};
+    ContextMenuParams params{};
+    params.view = orion_webview;
+    params.win = win;
+    params.incoming_menu = context_menu;
+    params.enable_link_preview_window = true;
+
     if (webkit_hit_test_result_context_is_link(hit_test_result)) {
         const gchar* link_uri_c = webkit_hit_test_result_get_link_uri(hit_test_result);
         if (link_uri_c) {
-            link_uri = std::string(link_uri_c);
+            params.link_uri = std::string(link_uri_c);
         }
-        orion::log_debug("orion_webkit_webview_context_menu: link_uri=%s", link_uri.c_str());
+        orion::log_debug("orion_webkit_webview_context_menu: link_uri=%s", params.link_uri.c_str());
+    }
+
+    if (webkit_hit_test_result_context_is_image(hit_test_result)) {
+        const gchar* image_uri_c = webkit_hit_test_result_get_image_uri(hit_test_result);
+        if (image_uri_c) {
+            params.image_uri = std::string(image_uri_c);
+        }
+    }
+
+    if (webkit_hit_test_result_context_is_media(hit_test_result)) {
+        const gchar* media_uri_c = webkit_hit_test_result_get_media_uri(hit_test_result);
+        if (media_uri_c) {
+            params.media_uri = std::string(media_uri_c);
+        }
+    }
+
+    if (webkit_hit_test_result_context_is_selection(hit_test_result) &&
+        !orion_webview->cpp_data.last_selected_text.empty())
+    {
+        params.selected_text = orion_webview->cpp_data.last_selected_text;
+
+        orion::settings::SearchEngine engine = orion::settings::SearchEngine::kagi;
+        if (ProfileDataHolder* holder = orion_window_get_profile_data_holder(win)) {
+            engine = profile_data_holder_get_setting_val(holder, orion::settings::search::search_engine);
+            if (orion_webview->cpp_data.private_mode == orion::PrivateMode::yes) {
+                bool use_private_engine = profile_data_holder_get_setting_val(
+                    holder, orion::settings::search::also_use_search_engine_in_private_browsing);
+                auto priv_engine = profile_data_holder_get_setting_val(
+                    holder, orion::settings::search::private_browsing_search_engine);
+                if (use_private_engine && priv_engine != orion::settings::SearchEngine::none) {
+                    engine = priv_engine;
+                }
+            }
+        }
+        if (engine == orion::settings::SearchEngine::none) {
+            engine = orion::settings::SearchEngine::kagi;
+        }
+
+        orion::SearchEngineInfo engine_info{};
+        if (!orion::get_search_engine_info(engine, &engine_info)) {
+            params.search_engine_name = search_engine_display_name(engine);
+            orion::Uri search_uri = orion::get_search_uri(engine_info.search_uri_template, params.selected_text);
+            params.search_uri = search_uri.to_string();
+        }
     }
 
     GdkEvent* event = webkit_context_menu_get_event(context_menu);
-    double native_x, native_y;
-    if(!event || !gdk_event_get_position(event, &native_x, &native_y))
-    {
-        native_x = 0;
-        native_y = 0;
+    double native_x = 0.0;
+    double native_y = 0.0;
+    if (event && gdk_event_get_position(event, &native_x, &native_y)) {
+        params.x = native_x;
+        params.y = native_y;
+
+        graphene_point_t in_pt = { static_cast<float>(native_x), static_cast<float>(native_y) };
+        graphene_point_t out_pt{};
+        if (gtk_widget_compute_point(GTK_WIDGET(root), GTK_WIDGET(web_view), &in_pt, &out_pt)) {
+            params.view_x = out_pt.x;
+            params.view_y = out_pt.y;
+        } else {
+            params.view_x = native_x;
+            params.view_y = native_y;
+        }
     }
 
-    GtkWidget* self_widget = GTK_WIDGET(web_view);
-
-    //TODO: possibly cause the popover to attach to tab content instead,
-    //native coords produce a slight error positioning against the main window for an unknown reason
-    ContextMenuHelper helper(ORION_WEBKIT_WEBVIEW(web_view), win, link_uri, native_x, native_y, true);
+    ContextMenuHelper helper(params);
     std::vector<HitTestUtil::Element> elements = HitTestUtil::get_elements_from_hit_test(hit_test_result);
 
     WebKitSettings* settings = webkit_web_view_get_settings(WEBKIT_WEB_VIEW(web_view));
@@ -1174,15 +1305,95 @@ orion_webkit_webview_decide_policy_response(WebKitWebView* self, WebKitPolicyDec
 {
     WebKitResponsePolicyDecision* response_policy_decision = WEBKIT_RESPONSE_POLICY_DECISION(decision);
     WebKitURIResponse* response = webkit_response_policy_decision_get_response(response_policy_decision);
-    orion::log_verbose("%s", webkit_uri_response_get_mime_type(response));
-    std::string mime_type = webkit_uri_response_get_mime_type(response);
+    const char* raw_mime = response ? webkit_uri_response_get_mime_type(response) : nullptr;
+    const char* response_uri = response ? webkit_uri_response_get_uri(response) : nullptr;
+    orion::log_verbose("decide_policy_response: mime=%s uri=%s",
+        raw_mime ? raw_mime : "", response_uri ? response_uri : "");
 
-    //This is the policy decision that allows us to intercept what kind of mime type we got, meaning we can decide to offload the download off to our backend
-    //We need to do this because many downloads are actually handled as "fake navigations", I believe other browsers go through this very same mechanism
+    // Normalize MIME type (strip parameters and lowercase)
+    std::string mime_type = raw_mime ? raw_mime : "";
+    if (size_t semi = mime_type.find(';'); semi != std::string::npos) {
+        mime_type.resize(semi);
+    }
+    while (!mime_type.empty() && std::isspace(static_cast<unsigned char>(mime_type.back()))) {
+        mime_type.pop_back();
+    }
+    std::transform(mime_type.begin(), mime_type.end(), mime_type.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
-    auto it = std::find_if(webview_supported_mime_types.cbegin(), webview_supported_mime_types.cend(),
-        [mime_type](std::string_view supported_type){ return mime_type.starts_with(supported_type); });
-    if(it == webview_supported_mime_types.cend() && webkit_response_policy_decision_is_main_frame_main_resource(response_policy_decision))
+    // Check Content-Disposition: attachment
+    bool is_attachment = false;
+    if (response) {
+        if (SoupMessageHeaders* headers = webkit_uri_response_get_http_headers(response)) {
+            char* disposition = nullptr;
+            if (soup_message_headers_get_content_disposition(headers, &disposition, nullptr)) {
+                if (disposition && g_ascii_strcasecmp(disposition, "attachment") == 0) {
+                    is_attachment = true;
+                }
+                g_free(disposition);
+            }
+        }
+    }
+
+    const bool is_main_frame =
+        webkit_response_policy_decision_is_main_frame_main_resource(response_policy_decision);
+
+    // Route main-frame inline PDFs to our built-in orion://pdf/ viewer
+    if (is_main_frame && !is_attachment &&
+        (mime_type == "application/pdf" || mime_type == "application/x-pdf") &&
+        response_uri && *response_uri &&
+        !g_str_has_prefix(response_uri, "orion://pdf/"))
+    {
+        char* escaped = g_uri_escape_string(response_uri, nullptr, TRUE);
+        std::string viewer_uri = std::string("orion://pdf/viewer?src=") + (escaped ? escaped : "");
+        g_free(escaped);
+
+        webkit_policy_decision_ignore(decision);
+
+        struct PdfRedirectData {
+            orion::gtk::WeakRefWrapper webview_weak;
+            std::string viewer_uri;
+        };
+        auto* data = new PdfRedirectData{
+            orion::gtk::WeakRefWrapper(G_OBJECT(self)),
+            std::move(viewer_uri),
+        };
+        g_idle_add(+[](gpointer user_data) -> gboolean {
+            std::unique_ptr<PdfRedirectData> d(static_cast<PdfRedirectData*>(user_data));
+            if (auto strong = d->webview_weak.lock()) {
+                webkit_web_view_load_uri(WEBKIT_WEB_VIEW(strong.get()), d->viewer_uri.c_str());
+            }
+            return G_SOURCE_REMOVE;
+        }, data);
+        return TRUE;
+    }
+
+    auto is_inline_supported = [&]() -> bool {
+        if (webkit_response_policy_decision_is_mime_type_supported(response_policy_decision)) {
+            return true;
+        }
+        if (mime_type.starts_with("text/") ||
+            mime_type.starts_with("image/") ||
+            mime_type.starts_with("video/") ||
+            mime_type.starts_with("audio/") ||
+            mime_type == "application/json" ||
+            mime_type == "application/xml" ||
+            mime_type == "application/xhtml+xml" ||
+            mime_type == "application/javascript" ||
+            mime_type == "application/x-javascript" ||
+            mime_type == "application/ecmascript" ||
+            mime_type == "application/pdf" ||
+            mime_type == "application/x-pdf" ||
+            mime_type.ends_with("+json") ||
+            mime_type.ends_with("+xml"))
+        {
+            return true;
+        }
+        return false;
+    };
+
+    // Route Content-Disposition: attachment or unsupported main-frame MIME types to download policy
+    if (is_main_frame && (is_attachment || !is_inline_supported()))
     {
         //TODO: FIXME:
         //WebKitURIRequest* request = webkit_response_policy_decision_get_request(response_policy_decision);
@@ -1568,7 +1779,7 @@ orion_webkit_webview_load_failed(WebKitWebView* web_view, WebKitLoadEvent load_e
 
     if (error_code == 1) {
         ErrorPageBuilder(web_view)
-            .set_title(_("Dew can't open this page"))
+            .set_title(_("Cirrus can't open this page"))
             .set_description(_("An SSL error has occurred and a secure connection to the server cannot be made."))
             .set_url(url)
             .hide_adblocker_button(true)
@@ -1588,7 +1799,7 @@ orion_webkit_webview_load_failed(WebKitWebView* web_view, WebKitLoadEvent load_e
     } else {
         //Generic network/load error
         ErrorPageBuilder(web_view)
-            .set_title(_("Dew can't open this page"))
+            .set_title(_("Cirrus can't open this page"))
             .set_description(_("Could not connect to the server."))
             .set_url(url)
             .hide_adblocker_button(true)
@@ -1761,73 +1972,78 @@ orion_webkit_webview_permission_request(WebKitWebView* web_view, WebKitPermissio
         webkit_permission_request_deny(request);
         return TRUE;
     }
-    
-    gboolean is_secure = orion_webkit_webview_is_connection_secure(web_view);
-    if (handler->is_auto_deny_on_http() && !is_secure)
-    {
-        //FREE all the things
-        orion::log_debug("Auto denying permission request on unsecure connection");
-        webkit_permission_request_deny(request);
-        return TRUE;
-    }
 
     const gchar* uri = webkit_web_view_get_uri(web_view);
-    WebKitSecurityOrigin* origin = webkit_security_origin_new_for_uri(uri);
-
-    const char* host = webkit_security_origin_get_host(origin);
-    std::string website = host ? host : "";
-
-    orion::log_debug("Original website: %s", website.c_str());
-    if (website.empty()) { //Typicaly happens when uri is local file not URL.
-        orion::log_error("Unable to extract host from URI! Recovery: Replacing with placeholder.");
-        website = "website";
+    std::string uri_str = uri ? uri : "";
+    gboolean is_secure = orion_webkit_webview_is_connection_secure(web_view) || is_local_uri(uri_str);
+    if (handler->is_auto_deny_on_http() && !is_secure)
+    {
+        orion::log_debug("Auto denying permission request on insecure connection: %s", uri_str.c_str());
         webkit_permission_request_deny(request);
         return TRUE;
     }
 
+    WebKitSecurityOrigin* origin = uri ? webkit_security_origin_new_for_uri(uri) : nullptr;
+    defer([origin] {
+        if (origin) webkit_security_origin_unref(origin);
+    });
 
-    //orion::gtk::WeakRefWrapper weak_request(request);
-    orion::gtk::WeakRefWrapper weak_web_view(web_view);
+    const char* host = origin ? webkit_security_origin_get_host(origin) : nullptr;
+    std::string website = (host && *host) ? std::string(host) : orion::Uri::parse_strict(uri_str.c_str()).authority();
 
+    orion::log_debug("Permission request website: %s (type=%s)", website.c_str(), G_OBJECT_TYPE_NAME(request));
+    if (website.empty()) {
+        orion::log_error("Unable to extract host from URI '%s'; denying permission request", uri_str.c_str());
+        webkit_permission_request_deny(request);
+        return TRUE;
+    }
+
+    orion::gtk::WeakRefWrapper weak_web_view(G_OBJECT(web_view));
+
+    // Capture handler pointer by value (never by reference to local stack variable!)
     handler->start_request(website, request_shared_unique_ptr,
-        [&handler, website, request_shared_unique_ptr, weak_web_view](bool handled){
+        [handler, website, request_shared_unique_ptr, weak_web_view](bool handled){
             if (handled) {
                 orion::log_debug("Permission request was autoresolved");
+                return;
+            }
+
+            orion::log_debug("Permission request could not be autoresolved - prompting user");
+
+            auto ptr = weak_web_view.lock();
+            if (!ptr) {
+                webkit_permission_request_deny(WEBKIT_PERMISSION_REQUEST(request_shared_unique_ptr->get()));
+                return;
+            }
+
+            WebKitWebView* current_wv = WEBKIT_WEB_VIEW(ptr.get());
+            GtkWidget* parent = gtk_widget_get_ancestor(GTK_WIDGET(current_wv), GTK_TYPE_WINDOW);
+            if (!parent) {
+                webkit_permission_request_deny(WEBKIT_PERMISSION_REQUEST(request_shared_unique_ptr->get()));
+                return;
+            }
+
+            AdwDialog* dialog = nullptr;
+            switch (handler->get_type_of_dialog())
+            {
+            case PermissionHandler::TypeOfDialog::binary:
+                orion::log_debug("Displaying binary dialog");
+                dialog = permissions_request_binary_dialog_new(handler, website, request_shared_unique_ptr);
+                break;
+            case PermissionHandler::TypeOfDialog::quadruplet:
+                orion::log_debug("Displaying quadruple dialog");
+                dialog = permissions_request_dialog_new(handler, website, request_shared_unique_ptr);
+                break;
+            }
+
+            if (dialog) {
+                adw_dialog_present(dialog, parent);
             } else {
-                orion::log_debug("Permission request could not be autoresolved - prompting user");
-
-                AdwDialog* dialog = nullptr;
-                switch (handler->get_type_of_dialog())
-                {
-                case PermissionHandler::TypeOfDialog::binary:
-                    orion::log_debug("Displaying binary dialog");
-
-                    dialog = permissions_request_binary_dialog_new(handler, website, request_shared_unique_ptr);
-                    break;
-                case PermissionHandler::TypeOfDialog::quadruplet:
-                    orion::log_debug("Displaying quadruple dialog");
-                    dialog = permissions_request_dialog_new(handler, website, request_shared_unique_ptr);
-                    break;
-                }
-
-                auto ptr = weak_web_view.lock();
-                if(!ptr) return;
-
-                WebKitWebView* web_view = WEBKIT_WEB_VIEW(ptr.get());
-
-                if (dialog && web_view) { //Should be OK to prompt user
-                    GtkWidget* parent = gtk_widget_get_ancestor(GTK_WIDGET(web_view), GTK_TYPE_WINDOW);
-                    if (parent) {
-                        adw_dialog_present(dialog, parent);
-                    }
-                } else { //Failed to display dialog - deny request and clean up
-                    webkit_permission_request_deny(WEBKIT_PERMISSION_REQUEST(request_shared_unique_ptr.get()->get()));
-                }
+                webkit_permission_request_deny(WEBKIT_PERMISSION_REQUEST(request_shared_unique_ptr->get()));
             }
         }
     );
 
-    webkit_security_origin_unref(origin);
     return TRUE;
 }
 
@@ -1850,9 +2066,157 @@ orion_webkit_webview_print(WebKitWebView* web_view, WebKitPrintOperation* print_
 static gboolean
 orion_webkit_webview_query_permission_state(WebKitWebView* web_view, WebKitPermissionStateQuery* query)
 {
-    orion::log_verbose("Handling Permission query signal - name: %s", webkit_permission_state_query_get_name(query));
-    //TODO wait till some backend preferences with permission are implemented
-    webkit_permission_state_query_finish(query, WebKitPermissionState::WEBKIT_PERMISSION_STATE_PROMPT); // Orion protects!
+    const gchar* name_c = webkit_permission_state_query_get_name(query);
+    std::string_view name = name_c ? name_c : "";
+    orion::log_verbose("Handling Permission query signal - name: %s", name_c ? name_c : "");
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(web_view));
+    if (!root || !ORION_IS_WINDOW(root)) {
+        webkit_permission_state_query_finish(query, WEBKIT_PERMISSION_STATE_PROMPT);
+        return TRUE;
+    }
+
+    OrionWindow* win = ORION_WINDOW(root);
+    orion::ProfileId profile_id = orion_window_get_profile_id(win);
+
+    WebKitSecurityOrigin* origin = webkit_permission_state_query_get_security_origin(query);
+    const char* origin_host = origin ? webkit_security_origin_get_host(origin) : nullptr;
+    std::string website = (origin_host && *origin_host)
+        ? std::string(origin_host)
+        : orion_webkit_webview_get_current_website(ORION_WEBKIT_WEBVIEW(web_view));
+
+    if (website.empty()) {
+        webkit_permission_state_query_finish(query, WEBKIT_PERMISSION_STATE_PROMPT);
+        return TRUE;
+    }
+
+    struct PermQueryDescriptor {
+        const char* key_name;
+        int64_t allow_val;
+        int64_t deny_val;
+        std::shared_ptr<orion::settings::ISetting> global_setting;
+    };
+
+    std::optional<PermQueryDescriptor> desc;
+    if (name == "geolocation") {
+        desc = PermQueryDescriptor{
+            "location_default_setting",
+            static_cast<int64_t>(orion::settings::LocationWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::LocationWebsiteSetting::deny),
+            orion::settings::websites::location_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "notifications") {
+        desc = PermQueryDescriptor{
+            "notifications_default_setting",
+            static_cast<int64_t>(orion::settings::NotificationsWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::NotificationsWebsiteSetting::dont_allow),
+            orion::settings::websites::notifications_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "camera") {
+        desc = PermQueryDescriptor{
+            "camera_default_setting",
+            static_cast<int64_t>(orion::settings::CameraWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::CameraWebsiteSetting::deny),
+            orion::settings::websites::camera_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "microphone") {
+        desc = PermQueryDescriptor{
+            "microphone_default_setting",
+            static_cast<int64_t>(orion::settings::MicrophoneWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::MicrophoneWebsiteSetting::deny),
+            orion::settings::websites::microphone_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "display-capture") {
+        desc = PermQueryDescriptor{
+            "screen_sharing_default_setting",
+            static_cast<int64_t>(orion::settings::ScreenSharingWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::ScreenSharingWebsiteSetting::deny),
+            orion::settings::websites::screen_sharing_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "clipboard-read" || name == "clipboard-write") {
+        desc = PermQueryDescriptor{
+            "clipboard_default_setting",
+            static_cast<int64_t>(orion::settings::ClipboardWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::ClipboardWebsiteSetting::dont_allow),
+            orion::settings::websites::clipboard_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "pointer-lock") {
+        desc = PermQueryDescriptor{
+            "pointer_lock_default_setting",
+            static_cast<int64_t>(orion::settings::PointerLockWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::PointerLockWebsiteSetting::dont_allow),
+            orion::settings::websites::pointer_lock_default_setting_for_all_websites.to_isetting(),
+        };
+    } else if (name == "storage-access" || name == "top-level-storage-access") {
+        desc = PermQueryDescriptor{
+            "website_data_access_default_setting",
+            static_cast<int64_t>(orion::settings::WebsiteDataAccessWebsiteSetting::allow),
+            static_cast<int64_t>(orion::settings::WebsiteDataAccessWebsiteSetting::dont_allow),
+            orion::settings::websites::website_data_access_default_setting_for_all_websites.to_isetting(),
+        };
+    }
+
+    if (!desc.has_value()) {
+        webkit_permission_state_query_finish(query, WEBKIT_PERMISSION_STATE_PROMPT);
+        return TRUE;
+    }
+
+    auto query_guard = std::shared_ptr<WebKitPermissionStateQuery>(
+        webkit_permission_state_query_ref(query),
+        [](WebKitPermissionStateQuery* q) { webkit_permission_state_query_unref(q); }
+    );
+
+    auto finish_raw = [query_guard, allow_val = desc->allow_val, deny_val = desc->deny_val](int64_t val) {
+        if (val == allow_val) {
+            webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_GRANTED);
+        } else if (val == deny_val) {
+            webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_DENIED);
+        } else {
+            webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_PROMPT);
+        }
+    };
+
+    orion::GetSettingForWebsiteOrDefaultQuery setting_query{
+        .profile_id = profile_id,
+        .website = website,
+        .key_name = desc->key_name,
+    };
+
+    global_core_api->get_setting_for_website_or_default(
+        setting_query,
+        [profile_id, query_guard, finish_raw, global_setting = desc->global_setting](orion::GetSettingForWebsiteOrDefaultReply reply) {
+            if (reply.err) {
+                webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_PROMPT);
+                return;
+            }
+            int64_t raw_val = 0;
+            if (orion::settings::unmarshal_value(reply.value, &raw_val)) {
+                webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_PROMPT);
+                return;
+            }
+            if (raw_val == 0 && global_setting) {
+                global_core_api->get_setting_raw(
+                    orion::GetSettingQuery{
+                        .profile_id = profile_id,
+                        .key = global_setting->key(),
+                        .realm = global_setting->realm(),
+                        .key_name = global_setting->key_name(),
+                        .type = global_setting->type(),
+                        .default_value = global_setting->default_value_as_string(),
+                    },
+                    [query_guard, finish_raw](orion::GetSettingReply<std::string> all_reply) {
+                        int64_t gval = 0;
+                        if (all_reply.err || orion::settings::unmarshal_value(all_reply.value, &gval)) {
+                            webkit_permission_state_query_finish(query_guard.get(), WEBKIT_PERMISSION_STATE_PROMPT);
+                            return;
+                        }
+                        finish_raw(gval);
+                    });
+                return;
+            }
+            finish_raw(raw_val);
+        });
+
     return TRUE;
 }
 
@@ -2285,9 +2649,94 @@ orion_webkit_webview_script_dialog(WebKitWebView* web_view, WebKitScriptDialog* 
     return WEBKIT_WEB_VIEW_CLASS(orion_webkit_webview_parent_class)->script_dialog(web_view, dialog);
 }
 
+namespace {
+
+struct ActiveNotificationEntry {
+    orion::gtk::GObjectPtr notification;
+    orion::gtk::WeakRefWrapper webview_weak;
+};
+
+std::unordered_map<std::string, ActiveNotificationEntry>&
+active_notifications_registry()
+{
+    static std::unordered_map<std::string, ActiveNotificationEntry> registry;
+    return registry;
+}
+
+void
+on_app_notification_clicked(GSimpleAction* /*action*/, GVariant* parameter, gpointer /*user_data*/)
+{
+    if (!parameter || !g_variant_is_of_type(parameter, G_VARIANT_TYPE_STRING)) {
+        return;
+    }
+    const char* notif_id = g_variant_get_string(parameter, nullptr);
+    if (!notif_id || !*notif_id) {
+        return;
+    }
+
+    auto& registry = active_notifications_registry();
+    auto it = registry.find(notif_id);
+    if (it == registry.end()) {
+        return;
+    }
+
+    ActiveNotificationEntry entry = std::move(it->second);
+    registry.erase(it);
+
+    if (GApplication* app = g_application_get_default()) {
+        g_application_withdraw_notification(app, notif_id);
+    }
+
+    if (auto wv_strong = entry.webview_weak.lock()) {
+        GtkWidget* widget = GTK_WIDGET(wv_strong.get());
+        GtkRoot* root = gtk_widget_get_root(widget);
+        if (root && MAIN_IS_WINDOW(root)) {
+            MainWindow* main_win = MAIN_WINDOW(root);
+            OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(main_win);
+            GtkWidget* container = gtk_widget_get_ancestor(widget, ORION_WEBVIEW_TAB_CONTAINER_TYPE);
+            if (tab_view && container) {
+                if (AdwTabPage* page = orion_webview_tab_view_get_page(tab_view, container)) {
+                    orion_webview_tab_view_set_selected_page(tab_view, page);
+                }
+            }
+            gtk_window_present(GTK_WINDOW(main_win));
+        } else if (root && GTK_IS_WINDOW(root)) {
+            gtk_window_present(GTK_WINDOW(root));
+        }
+    }
+
+    if (entry.notification.get()) {
+        webkit_notification_clicked(WEBKIT_NOTIFICATION(entry.notification.get()));
+    }
+}
+
+void
+ensure_notification_click_action_registered()
+{
+    GApplication* app = g_application_get_default();
+    if (!app) {
+        return;
+    }
+    if (!g_action_map_lookup_action(G_ACTION_MAP(app), "notification-clicked")) {
+        GSimpleAction* action = g_simple_action_new("notification-clicked", G_VARIANT_TYPE_STRING);
+        g_signal_connect(action, "activate", G_CALLBACK(on_app_notification_clicked), nullptr);
+        g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(action));
+        g_object_unref(action);
+    }
+}
+
+struct NotificationClosedData {
+    std::string notif_id;
+    WebKitNotification* raw_ptr;
+};
+
+} // namespace
+
 static gboolean
 orion_webkit_webview_show_notification(WebKitWebView* web_view, WebKitNotification* notification)
 {
+    ensure_notification_click_action_registered();
+
     const char* title = webkit_notification_get_title(notification);
     const char* body  = webkit_notification_get_body(notification);
     const char* tag   = webkit_notification_get_tag(notification);
@@ -2296,22 +2745,50 @@ orion_webkit_webview_show_notification(WebKitWebView* web_view, WebKitNotificati
     if (body && *body)
         g_notification_set_body(gnotif, body);
 
-    char fallback_id[32];
-    const char* notif_id;
+    static std::atomic<uint64_t> notif_counter{0};
+    std::string notif_id;
     if (tag && *tag) {
-        notif_id = tag;
+        std::string host = orion_webkit_webview_get_current_website(ORION_WEBKIT_WEBVIEW(web_view));
+        notif_id = host.empty() ? std::string("wn-tag-") + tag : std::format("wn-{}-{}", host, tag);
     } else {
-        g_snprintf(fallback_id, sizeof(fallback_id), "wn-%p", (void*)notification);
-        notif_id = fallback_id;
+        notif_id = std::format("wn-{}", ++notif_counter);
     }
 
-    g_application_send_notification(g_application_get_default(), notif_id, gnotif);
+    g_notification_set_default_action_and_target_value(
+        gnotif,
+        "app.notification-clicked",
+        g_variant_new_string(notif_id.c_str())
+    );
+
+    active_notifications_registry()[notif_id] = ActiveNotificationEntry{
+        .notification = orion::gtk::GObjectPtr(G_OBJECT(g_object_ref(notification))),
+        .webview_weak = orion::gtk::WeakRefWrapper(G_OBJECT(web_view)),
+    };
+
+    if (GApplication* app = g_application_get_default()) {
+        g_application_send_notification(app, notif_id.c_str(), gnotif);
+    }
     g_object_unref(gnotif);
 
-    g_signal_connect(notification, "closed", G_CALLBACK(+[](WebKitNotification*, gpointer id) {
-        g_application_withdraw_notification(g_application_get_default(), (const char*)id);
-        g_free(id);
-    }), g_strdup(notif_id));
+    auto* closed_data = new NotificationClosedData{notif_id, notification};
+    g_signal_connect_data(
+        notification,
+        "closed",
+        G_CALLBACK(+[](WebKitNotification* closed_notif, gpointer user_data) {
+            auto* data = static_cast<NotificationClosedData*>(user_data);
+            auto& registry = active_notifications_registry();
+            auto it = registry.find(data->notif_id);
+            if (it != registry.end() && it->second.notification.get() == G_OBJECT(closed_notif)) {
+                registry.erase(it);
+                if (GApplication* app = g_application_get_default()) {
+                    g_application_withdraw_notification(app, data->notif_id.c_str());
+                }
+            }
+        }),
+        closed_data,
+        +[](gpointer user_data, GClosure*) { delete static_cast<NotificationClosedData*>(user_data); },
+        static_cast<GConnectFlags>(0)
+    );
 
     return TRUE;
 }
@@ -2359,30 +2836,232 @@ orion_webkit_webview_insecure_content_detected(WebKitWebView* web_view, WebKitIn
 
 //TODO Implement some error handler
 
+static std::string
+escape_html_text(std::string_view input)
+{
+    std::string out;
+    out.reserve(input.size());
+    for (char c : input) {
+        switch (c) {
+            case '&':  out += "&amp;";  break;
+            case '<':  out += "&lt;";   break;
+            case '>':  out += "&gt;";   break;
+            case '"':  out += "&quot;"; break;
+            case '\'': out += "&#39;";  break;
+            default:   out.push_back(c); break;
+        }
+    }
+    return out;
+}
+
+const char*
+orion_webkit_webview_get_crashed_uri(OrionWebkitWebview* self)
+{
+    if (!self || !ORION_IS_WEBKIT_WEBVIEW(self) || self->cpp_data.crashed_uri.empty()) {
+        return nullptr;
+    }
+    return self->cpp_data.crashed_uri.c_str();
+}
+
+void
+orion_webkit_webview_clear_crashed_uri(OrionWebkitWebview* self)
+{
+    if (!self || !ORION_IS_WEBKIT_WEBVIEW(self)) {
+        return;
+    }
+    self->cpp_data.crashed_uri.clear();
+    self->cpp_data.is_showing_crash_page = false;
+}
+
 static void
 orion_webkit_webview_web_process_terminated(WebKitWebView* self, WebKitWebProcessTerminationReason reason)
 {
+    const gchar* current_uri_c = webkit_web_view_get_uri(self);
     if (reason == WEBKIT_WEB_PROCESS_CRASHED) {
         orion::log_error("orion_webkit_webview_web_process_terminated: web process crashed (uri=%s)",
-            webkit_web_view_get_uri(self) ? webkit_web_view_get_uri(self) : "");
+            current_uri_c ? current_uri_c : "");
     } else if (reason == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
         // This happens for example when returning to Start Page from another webview page
         orion::log_verbose("orion_webkit_webview_web_process_terminated: web process terminated gracefully by API call");
         return;
     } else {
         orion::log_info("orion_webkit_webview_web_process_terminated: reason=%d uri=%s",
-            reason, webkit_web_view_get_uri(self) ? webkit_web_view_get_uri(self) : "");
+            reason, current_uri_c ? current_uri_c : "");
     }
 
-    std::string title = _("Web process error occurred");
-    std::string description = orion::text::translatef("Error code %1$d", reason);
+    OrionWebkitWebview* orion_self = ORION_WEBKIT_WEBVIEW(self);
+    std::string original_uri;
+    if (current_uri_c && *current_uri_c && g_strcmp0(current_uri_c, "about:blank") != 0) {
+        original_uri = current_uri_c;
+    } else if (!orion_self->cpp_data.last_committed_uri.empty()) {
+        original_uri = orion_self->cpp_data.last_committed_uri;
+    }
 
-    ErrorPageBuilder(self)
-        .set_title(title)
-        .set_description(description)
-        .set_url("about:blank")
-        .hide_adblocker_button(true)
-        .load();
+    orion_self->cpp_data.crashed_uri = original_uri;
+    orion_self->cpp_data.is_showing_crash_page = true;
+
+    const char* heading = (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT)
+        ? _("This tab ran out of memory")
+        : _("This tab crashed");
+    const char* subtitle = (reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT)
+        ? _("The web process exceeded its memory limit and was closed.")
+        : _("The web process terminated unexpectedly. Reload to try again.");
+
+    std::string escaped_heading = escape_html_text(heading);
+    std::string escaped_subtitle = escape_html_text(subtitle);
+    std::string escaped_uri = escape_html_text(original_uri);
+    std::string reload_label = escape_html_text(_("Reload Page"));
+
+    std::string html = std::format(R"HTML(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{}</title>
+<style>
+  :root {{
+    --bg: #f6f6f7;
+    --card: #ffffff;
+    --fg: #1d1d1f;
+    --muted: #6e6e73;
+    --border: rgba(0,0,0,0.08);
+    --accent: #0a84ff;
+    --accent-hover: #0070e0;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #141416;
+      --card: #1e1e22;
+      --fg: #f5f5f7;
+      --muted: #98989d;
+      --border: rgba(255,255,255,0.1);
+      --accent: #0a84ff;
+      --accent-hover: #3399ff;
+    }}
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Cantarell", system-ui, sans-serif;
+    padding: 24px;
+  }}
+  .card {{
+    width: 100%;
+    max-width: 480px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.12);
+  }}
+  .icon {{
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,69,58,0.14);
+    color: #ff453a;
+    margin-bottom: 20px;
+    font-size: 24px;
+    font-weight: 700;
+  }}
+  h1 {{
+    margin: 0 0 10px 0;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }}
+  p {{
+    margin: 0 0 16px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
+  }}
+  .url {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 22px;
+    word-break: break-all;
+  }}
+  .actions {{
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }}
+  button {{
+    appearance: none;
+    border: 0;
+    border-radius: 9px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+  }}
+  button:hover {{ background: var(--accent-hover); }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">!</div>
+    <h1>{}</h1>
+    <p>{}</p>
+    {}
+    <div class="actions">
+      <button id="reload-btn" type="button">{}</button>
+    </div>
+  </div>
+  <script>
+    (function() {{
+      var btn = document.getElementById('reload-btn');
+      function doReload() {{
+        try {{
+          if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.orionCrashRecovery) {{
+            window.webkit.messageHandlers.orionCrashRecovery.postMessage('reload');
+            return;
+          }}
+        }} catch (_) {{}}
+        location.reload();
+      }}
+      if (btn) btn.addEventListener('click', doReload);
+      window.addEventListener('keydown', function(e) {{
+        if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'r') {{
+          e.preventDefault();
+          doReload();
+        }}
+      }});
+    }})();
+  </script>
+</body>
+</html>)HTML",
+        escaped_heading,
+        escaped_heading,
+        escaped_subtitle,
+        escaped_uri.empty() ? std::string("") : std::format("<div class=\"url\">{}</div>", escaped_uri),
+        reload_label
+    );
+
+    const char* content_uri = original_uri.empty() ? "about:blank" : original_uri.c_str();
+    const char* base_uri = original_uri.empty() ? nullptr : original_uri.c_str();
+
+    orion_self->cpp_data.loading_crash_page_now = true;
+    webkit_web_view_load_alternate_html(self, html.c_str(), content_uri, base_uri);
+    orion_self->cpp_data.loading_crash_page_now = false;
 }
 
 static void
@@ -2592,6 +3271,145 @@ orion_webkit_webview_screen_sharing_request_handler(OrionWebkitWebview* self, We
     });
 }
 
+static void
+orion_webkit_webview_camera_and_microphone_request_handler(
+    OrionWebkitWebview* self, WebKitUserMediaPermissionRequest* request)
+{
+    orion::gtk::StrongRefWrapper request_strong(request);
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
+    if (!root || !MAIN_IS_WINDOW(root)) {
+        orion::log_error("orion_webkit_webview_camera_and_microphone_request_handler: no main window found");
+        webkit_permission_request_deny(WEBKIT_PERMISSION_REQUEST(request));
+        return;
+    }
+
+    OrionWindow* win = ORION_WINDOW(root);
+    orion::ProfileId profile_id = orion_window_get_profile_id(win);
+    std::string website = orion_webkit_webview_get_current_website(self);
+    auto win_weak = orion::gtk::WeakRefWrapper(G_OBJECT(win));
+
+    struct CombinedMediaState {
+        bool camera_done = false;
+        bool mic_done = false;
+        UserMediaPermissionResponseType camera = UserMediaPermissionResponseType::ask;
+        UserMediaPermissionResponseType mic = UserMediaPermissionResponseType::ask;
+    };
+
+    auto state = std::make_shared<CombinedMediaState>();
+
+    auto try_finish = [state, request_strong, website, win_weak, profile_id]() {
+        if (!state->camera_done || !state->mic_done) {
+            return;
+        }
+        auto win_strong = win_weak.lock();
+        WebKitPermissionRequest* req = WEBKIT_PERMISSION_REQUEST(request_strong.get());
+        if (!win_strong) {
+            webkit_permission_request_deny(req);
+            return;
+        }
+
+        if (state->camera == UserMediaPermissionResponseType::deny ||
+            state->mic == UserMediaPermissionResponseType::deny)
+        {
+            orion::log_info("denying combined camera+mic request for website '%s' automatically", website.c_str());
+            webkit_permission_request_deny(req);
+            return;
+        }
+
+        if (state->camera == UserMediaPermissionResponseType::allow &&
+            state->mic == UserMediaPermissionResponseType::allow)
+        {
+            orion::log_info("allowing combined camera+mic request for website '%s' automatically", website.c_str());
+            webkit_permission_request_allow(req);
+            return;
+        }
+
+        PermissionHandler* handler = nullptr;
+        if (state->camera == UserMediaPermissionResponseType::allow &&
+            state->mic == UserMediaPermissionResponseType::ask)
+        {
+            handler = PermissionHandler::get_microphone_handler(profile_id);
+        } else if (state->camera == UserMediaPermissionResponseType::ask &&
+                   state->mic == UserMediaPermissionResponseType::allow)
+        {
+            handler = PermissionHandler::get_camera_handler(profile_id);
+        } else {
+            handler = PermissionHandler::get_camera_and_microphone_handler(profile_id);
+        }
+
+        if (!handler) {
+            webkit_permission_request_deny(req);
+            return;
+        }
+
+        auto request_shared = std::make_shared<orion::gtk::GObjectPtr>(G_OBJECT(g_object_ref(req)));
+        AdwDialog* dialog = permissions_request_dialog_new(handler, website, request_shared);
+        adw_dialog_present(dialog, GTK_WIDGET(win_strong.get()));
+    };
+
+    auto resolve_one = [profile_id, website, state, try_finish](const char* key_name, bool is_camera) {
+        orion::GetSettingForWebsiteOrDefaultQuery query{
+            .profile_id = profile_id,
+            .website = website,
+            .key_name = key_name,
+        };
+        global_core_api->get_setting_for_website_or_default(
+            query,
+            [profile_id, state, try_finish, is_camera](orion::GetSettingForWebsiteOrDefaultReply reply) {
+                auto apply_raw = [state, try_finish, is_camera](int64_t val) {
+                    UserMediaPermissionResponseType res = UserMediaPermissionResponseType::ask;
+                    if (val == static_cast<int64_t>(orion::settings::CameraWebsiteSetting::allow)) {
+                        res = UserMediaPermissionResponseType::allow;
+                    } else if (val == static_cast<int64_t>(orion::settings::CameraWebsiteSetting::deny)) {
+                        res = UserMediaPermissionResponseType::deny;
+                    }
+                    if (is_camera) {
+                        state->camera = res;
+                        state->camera_done = true;
+                    } else {
+                        state->mic = res;
+                        state->mic_done = true;
+                    }
+                    try_finish();
+                };
+
+                if (reply.err) {
+                    VERIFY_LOG(reply.err);
+                    apply_raw(1);
+                    return;
+                }
+                int64_t val = 0;
+                if (orion::settings::unmarshal_value(reply.value, &val)) {
+                    apply_raw(1);
+                    return;
+                }
+                if (val == 0) {
+                    if (is_camera) {
+                        global_core_api->get_setting(
+                            profile_id,
+                            orion::settings::websites::camera_default_setting_for_all_websites,
+                            [apply_raw](orion::GetSettingReply<orion::settings::CameraWebsiteSetting> r) {
+                                apply_raw(r.err ? 1 : static_cast<int64_t>(r.value));
+                            });
+                    } else {
+                        global_core_api->get_setting(
+                            profile_id,
+                            orion::settings::websites::microphone_default_setting_for_all_websites,
+                            [apply_raw](orion::GetSettingReply<orion::settings::MicrophoneWebsiteSetting> r) {
+                                apply_raw(r.err ? 1 : static_cast<int64_t>(r.value));
+                            });
+                    }
+                    return;
+                }
+                apply_raw(val);
+            });
+    };
+
+    resolve_one("camera_default_setting", true);
+    resolve_one("microphone_default_setting", false);
+}
+
 // Return value:
 // TRUE = stop propagation of the event to other handlers
 // FALSE = propagate the event to other handlers
@@ -2599,12 +3417,21 @@ static gboolean
 orion_webkit_webview_permission_request_signal_handler(
     WebKitWebView* webview, WebKitPermissionRequest* request, gpointer user_data)
 {
-    orion::log_debug("orion_webkit_webview_permission_request_signal_handler");
+    orion::log_debug("orion_webkit_webview_permission_request_signal_handler: type=%s",
+        G_OBJECT_TYPE_NAME(request));
 
     // If the request cannot be handled synchronously, use g_object_ref(request) to keep it alive until
     // the async callback handles it.
 
     if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
+        const gchar* uri = webkit_web_view_get_uri(webview);
+        std::string uri_str = uri ? uri : "";
+        if (!orion_webkit_webview_is_connection_secure(webview) && !is_local_uri(uri_str)) {
+            orion::log_debug("Auto denying user media permission on insecure connection: %s", uri_str.c_str());
+            webkit_permission_request_deny(request);
+            return TRUE;
+        }
+
         WebKitUserMediaPermissionRequest* media_request = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
 
         gboolean is_video = webkit_user_media_permission_is_for_video_device(media_request);
@@ -2616,26 +3443,89 @@ orion_webkit_webview_permission_request_signal_handler(
             is_video, is_audio, is_display
         );
 
-        if (is_video) {
+        if (is_display) {
+            orion_webkit_webview_screen_sharing_request_handler(ORION_WEBKIT_WEBVIEW(webview), media_request);
+        } else if (is_video && is_audio) {
+            orion_webkit_webview_camera_and_microphone_request_handler(ORION_WEBKIT_WEBVIEW(webview), media_request);
+        } else if (is_video) {
             orion_webkit_webview_camera_request_handler(ORION_WEBKIT_WEBVIEW(webview), media_request);
         } else if (is_audio) {
             orion_webkit_webview_microphone_request_handler(ORION_WEBKIT_WEBVIEW(webview), media_request);
-        } else if (is_display) {
-            orion_webkit_webview_screen_sharing_request_handler(ORION_WEBKIT_WEBVIEW(webview), media_request);
+        } else {
+            return orion_webkit_webview_permission_request(webview, request);
         }
         return TRUE;
     }
-    if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request)) {
-        return orion_webkit_webview_permission_request(webview, request);
-    }
-    return TRUE;
+
+    // Route ALL other permission requests (Geolocation, Clipboard, PointerLock,
+    // DeviceInfo, MediaKeySystem, WebsiteDataAccess, Notification, etc.) cleanly.
+    return orion_webkit_webview_permission_request(webview, request);
 }
 
 static void
-on_camera_capture_state_changed(WebKitWebView* web_view, GParamSpec* pspec, gpointer user_data)
+sync_media_capture_properties(OrionWebkitWebview* self)
 {
-    WebKitMediaCaptureState state = webkit_web_view_get_camera_capture_state(web_view);
-    orion::log_debug("camera capture state: %d", state);  // 0=none, 1=active, 2=muted
+    WebKitWebView* web_view = WEBKIT_WEB_VIEW(self);
+    gboolean cam = webkit_web_view_get_camera_capture_state(web_view) == WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE;
+    gboolean mic = webkit_web_view_get_microphone_capture_state(web_view) == WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE;
+    gboolean disp = webkit_web_view_get_display_capture_state(web_view) == WEBKIT_MEDIA_CAPTURE_STATE_ACTIVE;
+    gboolean any = cam || mic || disp;
+
+    if (self->is_capturing_camera != cam) {
+        self->is_capturing_camera = cam;
+        g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_CAPTURING_CAMERA]);
+    }
+    if (self->is_capturing_microphone != mic) {
+        self->is_capturing_microphone = mic;
+        g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_CAPTURING_MICROPHONE]);
+    }
+    if (self->is_capturing_display != disp) {
+        self->is_capturing_display = disp;
+        g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_CAPTURING_DISPLAY]);
+    }
+    if (self->is_capturing_media != any) {
+        self->is_capturing_media = any;
+        g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_IS_CAPTURING_MEDIA]);
+    }
+}
+
+gboolean
+orion_webkit_webview_get_is_capturing_camera(OrionWebkitWebview* self)
+{
+    g_return_val_if_fail(ORION_IS_WEBKIT_WEBVIEW(self), FALSE);
+    return self->is_capturing_camera;
+}
+
+gboolean
+orion_webkit_webview_get_is_capturing_microphone(OrionWebkitWebview* self)
+{
+    g_return_val_if_fail(ORION_IS_WEBKIT_WEBVIEW(self), FALSE);
+    return self->is_capturing_microphone;
+}
+
+gboolean
+orion_webkit_webview_get_is_capturing_display(OrionWebkitWebview* self)
+{
+    g_return_val_if_fail(ORION_IS_WEBKIT_WEBVIEW(self), FALSE);
+    return self->is_capturing_display;
+}
+
+gboolean
+orion_webkit_webview_get_is_capturing_media(OrionWebkitWebview* self)
+{
+    g_return_val_if_fail(ORION_IS_WEBKIT_WEBVIEW(self), FALSE);
+    return self->is_capturing_media;
+}
+
+static void
+on_media_capture_state_changed(WebKitWebView* web_view, GParamSpec* /*pspec*/, gpointer /*user_data*/)
+{
+    OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(web_view);
+    orion::log_debug("media capture state: cam=%d mic=%d display=%d",
+        webkit_web_view_get_camera_capture_state(web_view),
+        webkit_web_view_get_microphone_capture_state(web_view),
+        webkit_web_view_get_display_capture_state(web_view));
+    sync_media_capture_properties(self);
 }
 
 static void
@@ -3070,11 +3960,22 @@ register_top_bar_color_observer(OrionWebkitWebview* self)
         "if(packed!==lastPacked){lastPacked=packed;handler.postMessage(packed);}"
         "}catch(_){}"
         "};"
-        "const schedule=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;sample();});};"
+        "let lastRun=0,timer=0;"
+        "const schedule=()=>{"
+        "if(document.hidden)return;"
+        "const now=performance.now();"
+        "if(now-lastRun>=140){"
+        "if(timer){clearTimeout(timer);timer=0;}"
+        "if(!raf)raf=requestAnimationFrame(()=>{raf=0;lastRun=performance.now();sample();});"
+        "}else if(!timer){"
+        "timer=setTimeout(()=>{timer=0;if(!document.hidden&&!raf)raf=requestAnimationFrame(()=>{raf=0;lastRun=performance.now();sample();});},150);"
+        "}"
+        "};"
         "window.addEventListener('scroll',schedule,{passive:true,capture:true});"
+        "window.addEventListener('scrollend',schedule,{passive:true,capture:true});"
         "window.addEventListener('resize',schedule,{passive:true});"
         "window.addEventListener('load',schedule,{passive:true});"
-        "document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});"
+        "document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastRun=0;schedule();}});"
         "if(typeof MutationObserver!=='undefined'){"
         "const mo=new MutationObserver(schedule);"
         "const opts={attributes:true,attributeFilter:['class','style','data-color-mode','data-theme','data-dark-theme','data-light-theme']};"
@@ -3199,6 +4100,122 @@ on_style_manager_dark_changed(AdwStyleManager* /*mgr*/, GParamSpec* /*pspec*/, g
 }
 
 static void
+on_selection_observer_message(WebKitUserContentManager* /*mgr*/, JSCValue* value, gpointer user_data)
+{
+    OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(user_data);
+    if (!self || !value) {
+        return;
+    }
+    if (jsc_value_is_string(value)) {
+        char* str = jsc_value_to_string(value);
+        if (str) {
+            self->cpp_data.last_selected_text = str;
+            g_free(str);
+        } else {
+            self->cpp_data.last_selected_text.clear();
+        }
+    } else {
+        self->cpp_data.last_selected_text.clear();
+    }
+}
+
+static void
+register_selection_observer(OrionWebkitWebview* self)
+{
+    WebKitUserContentManager* mgr = webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(self));
+    if (!mgr) {
+        return;
+    }
+
+    static constexpr const char* kSelectionWorld = "orion-selection-world";
+    static constexpr const char* kSelectionHandler = "orionSelection";
+
+    webkit_user_content_manager_register_script_message_handler(mgr, kSelectionHandler, kSelectionWorld);
+    g_signal_connect_object(
+        mgr,
+        "script-message-received::orionSelection",
+        G_CALLBACK(on_selection_observer_message),
+        self,
+        G_CONNECT_DEFAULT
+    );
+
+    static constexpr const char* kSelectionScript =
+        "(()=>{"
+        "const h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.orionSelection;"
+        "if(!h)return;"
+        "let last='';"
+        "const getSel=()=>{"
+        "try{"
+        "const ae=document.activeElement;"
+        "if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&typeof ae.selectionStart==='number'&&typeof ae.selectionEnd==='number'&&ae.selectionEnd>ae.selectionStart){"
+        "return String(ae.value||'').slice(ae.selectionStart,ae.selectionEnd).trim();"
+        "}"
+        "const s=window.getSelection();"
+        "return s?String(s.toString()||'').trim():'';"
+        "}catch(_){return '';}"
+        "};"
+        "const send=(force)=>{"
+        "const t=getSel().slice(0,512);"
+        "if(force||t!==last){last=t;h.postMessage(t);}"
+        "};"
+        "document.addEventListener('selectionchange',()=>send(false),{passive:true});"
+        "document.addEventListener('contextmenu',()=>send(true),{capture:true,passive:true});"
+        "})();";
+
+    WebKitUserScript* script = webkit_user_script_new_for_world(
+        kSelectionScript,
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        kSelectionWorld,
+        nullptr,
+        nullptr
+    );
+    webkit_user_content_manager_add_script(mgr, script);
+    webkit_user_script_unref(script);
+}
+
+static void
+on_crash_recovery_message(WebKitUserContentManager* /*mgr*/, JSCValue* /*value*/, gpointer user_data)
+{
+    OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(user_data);
+    if (!self || !ORION_IS_WEBKIT_WEBVIEW(self)) {
+        return;
+    }
+
+    std::string target = self->cpp_data.crashed_uri;
+    if (target.empty()) {
+        const gchar* uri = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(self));
+        if (uri && *uri) {
+            target = uri;
+        }
+    }
+    orion_webkit_webview_clear_crashed_uri(self);
+
+    if (!target.empty() && target != "about:blank") {
+        webkit_web_view_load_uri(WEBKIT_WEB_VIEW(self), target.c_str());
+    } else {
+        webkit_web_view_reload(WEBKIT_WEB_VIEW(self));
+    }
+}
+
+static void
+register_crash_recovery_handler(OrionWebkitWebview* self)
+{
+    WebKitUserContentManager* mgr = webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(self));
+    if (!mgr) {
+        return;
+    }
+    webkit_user_content_manager_register_script_message_handler(mgr, "orionCrashRecovery", nullptr);
+    g_signal_connect_object(
+        mgr,
+        "script-message-received::orionCrashRecovery",
+        G_CALLBACK(on_crash_recovery_message),
+        self,
+        G_CONNECT_DEFAULT
+    );
+}
+
+static void
 orion_webview_constructed(GObject* object)
 {
     G_OBJECT_CLASS(orion_webkit_webview_parent_class)->constructed(object);
@@ -3212,7 +4229,13 @@ orion_webview_constructed(GObject* object)
         G_CALLBACK(orion_webkit_webview_permission_request_signal_handler), NULL);
     g_signal_connect(
         WEBKIT_WEB_VIEW(self), "notify::camera-capture-state",
-        G_CALLBACK(on_camera_capture_state_changed), NULL);
+        G_CALLBACK(on_media_capture_state_changed), NULL);
+    g_signal_connect(
+        WEBKIT_WEB_VIEW(self), "notify::microphone-capture-state",
+        G_CALLBACK(on_media_capture_state_changed), NULL);
+    g_signal_connect(
+        WEBKIT_WEB_VIEW(self), "notify::display-capture-state",
+        G_CALLBACK(on_media_capture_state_changed), NULL);
 
     GtkEventController* motion_controller = gtk_event_controller_motion_new();
     g_signal_connect(motion_controller, "motion", G_CALLBACK(motion_cb), NULL);
@@ -3240,6 +4263,8 @@ orion_webview_constructed(GObject* object)
     register_page_tweaks_disable_sticky_handlers(self);
     register_orion_internals_handler(self);
     register_top_bar_color_observer(self);
+    register_selection_observer(self);
+    register_crash_recovery_handler(self);
     orion::gtk::register_webauthn_handler(self);
 
     self->constructed = true;
@@ -3371,14 +4396,25 @@ register_link_strip_setting_observer(OrionWebkitWebview* self)
 static void
 on_orion_webkit_webview_load_changed(WebKitWebView* webview, WebKitLoadEvent load_event, gpointer)
 {
+    OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
     if (load_event == WEBKIT_LOAD_STARTED) {
-        OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
         self->cpp_data.page_tweaks_epoch.clear();
         self->cpp_data.sticky_headers_disabled_on_page = false;
+        self->cpp_data.last_selected_text.clear();
+        if (!self->cpp_data.loading_crash_page_now) {
+            self->cpp_data.crashed_uri.clear();
+            self->cpp_data.is_showing_crash_page = false;
+        }
 #ifdef WEBKIT_HAS_OBSCURED_CONTENT_INSETS
         webkit_web_view_set_under_page_background_color(webview, nullptr);
 #endif
     } else if (load_event == WEBKIT_LOAD_COMMITTED) {
+        if (!self->cpp_data.is_showing_crash_page) {
+            const gchar* uri = webkit_web_view_get_uri(webview);
+            if (uri && *uri && g_strcmp0(uri, "about:blank") != 0) {
+                self->cpp_data.last_committed_uri = uri;
+            }
+        }
         sync_webview_page_background_color(webview);
     } else if (load_event == WEBKIT_LOAD_FINISHED) {
         sync_webview_page_background_color(webview);
@@ -3955,6 +4991,18 @@ orion_webview_get_property(GObject* object, guint prop_id, GValue* value, GParam
         case PROP_TLS_STATUS:
             g_value_set_int64(value, gint64(self->tls_status));
             return;
+        case PROP_IS_CAPTURING_CAMERA:
+            g_value_set_boolean(value, self->is_capturing_camera);
+            return;
+        case PROP_IS_CAPTURING_MICROPHONE:
+            g_value_set_boolean(value, self->is_capturing_microphone);
+            return;
+        case PROP_IS_CAPTURING_DISPLAY:
+            g_value_set_boolean(value, self->is_capturing_display);
+            return;
+        case PROP_IS_CAPTURING_MEDIA:
+            g_value_set_boolean(value, self->is_capturing_media);
+            return;
         default:
             G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
             return;
@@ -3979,10 +5027,16 @@ orion_webkit_webview_class_init(OrionWebkitWebviewClass* klass)
         FALSE, GParamFlags(G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS | G_PARAM_CONSTRUCT));
     obj_properties[PROP_PAGE_TWEAKS_ENABLED] = g_param_spec_boolean("page-tweaks-enabled", NULL, NULL,
         FALSE, GParamFlags(G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS | G_PARAM_CONSTRUCT));
-    obj_properties[PROP_PAGE_TWEAKS_ENABLED] = g_param_spec_boolean("page-tweaks-enabled", NULL, NULL,
-        FALSE, GParamFlags(G_PARAM_WRITABLE | G_PARAM_STATIC_STRINGS | G_PARAM_CONSTRUCT));
     obj_properties[PROP_TLS_STATUS] = g_param_spec_int64("tls-status", NULL, NULL, INT64_MIN, INT64_MAX, gint64(orion::TlsStatus::insecure),
         GParamFlags(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_CAMERA] = g_param_spec_boolean("is-capturing-camera", NULL, NULL,
+        FALSE, GParamFlags(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MICROPHONE] = g_param_spec_boolean("is-capturing-microphone", NULL, NULL,
+        FALSE, GParamFlags(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_DISPLAY] = g_param_spec_boolean("is-capturing-display", NULL, NULL,
+        FALSE, GParamFlags(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_CAPTURING_MEDIA] = g_param_spec_boolean("is-capturing-media", NULL, NULL,
+        FALSE, GParamFlags(G_PARAM_READABLE | G_PARAM_STATIC_STRINGS));
     g_object_class_install_properties(object_class, N_PROPS, obj_properties);
 
     obj_signals[SIG_GO_BACK] = g_signal_new(

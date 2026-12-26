@@ -19,6 +19,7 @@
 #include <core/webextensions/private/storage.h>
 #include <core/webextensions/private/i18n.h>
 #include <core/webextensions/private/test.h>
+#include <core/webextensions/private/extra_apis.h>
 
 namespace WebExtensions {
 
@@ -97,6 +98,7 @@ class WebExtensionsRuntimeImpl :
         StorageV2Impl, StorageAreaLocalV2Impl, StorageAreaSyncV2Impl,
         StorageAreaManagedV2Impl, StorageAreaSessionV2Impl,
         I18nImpl, WindowsImpl, ScriptingV2Impl,
+        CommandsImpl, CookiesImpl, DeclarativeNetRequestImpl,
         PageAction, TestImpl>
 {
 public:
@@ -122,6 +124,29 @@ public:
         WebExtensionDocumentKind kind) const override;
     void configure_web_view(orion::bridge::WebViewBridge& web_view) override;
     void trigger_action_clicked(orion::ExtensionId extension_id) override;
+
+    void set_platform_bridge(WebExtensionPlatformBridge bridge) override;
+    const WebExtensionPlatformBridge& platform_bridge() const override;
+    std::optional<WebExtensionActionState> action_state_for_extension(
+        orion::ExtensionId extension_id,
+        std::optional<int> tab_id = std::nullopt) const override;
+    std::vector<WebExtensionCommandInfo> commands_for_extension(
+        orion::ExtensionId extension_id) const override;
+    void trigger_command(
+        const std::string& command,
+        std::optional<orion::ExtensionId> extension_id = std::nullopt) override;
+    void notify_navigation_event(
+        WebExtensionNavigationPhase phase,
+        int64_t tab_id,
+        const std::string& url,
+        int frame_id = 0,
+        int parent_frame_id = -1,
+        const std::string& error = {}) override;
+    void notify_tab_updated(
+        int64_t tab_id,
+        const std::optional<std::string>& status,
+        const std::optional<std::string>& url,
+        const std::optional<std::string>& title) override;
 protected:
     detached_task dispatch_action_clicked(
         std::weak_ptr<orion::bridge::ProfileWorld> profile_world,
@@ -136,6 +161,7 @@ private:
     std::map<orion::ExtensionId, std::shared_ptr<WebExtension>> m_extensions;
     std::optional<WebExtensionList> m_extension_list;
     std::vector<std::function<void()>> m_pending_ready_replies;
+    WebExtensionPlatformBridge m_platform_bridge;
 };
 
 } // namespace WebExtensions

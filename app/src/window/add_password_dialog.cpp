@@ -1,6 +1,11 @@
+#include <cerrno>
+#include <cstdint>
 #include <gtk/gtk.h>
 #include <iostream>
+#include <openssl/rand.h>
 #include <sstream>
+#include <string_view>
+#include <sys/random.h>
 
 #include <common/src/log.h>
 #include <common/src/defer.h>
@@ -12,26 +17,139 @@
 
 struct _AddPasswordDialog
 {
-	AdwDialog parent;
+    AdwDialog parent;
 
     GtkEntry* url_entry;
     GtkEntry* username_entry;
     GtkEntry* password_entry;
+    GtkButton* generate_password_button;
+    GtkLabel* generated_feedback_label;
     GtkButton* save_password_button;
+
+    guint feedback_timeout_id;
 };
 
 G_DEFINE_TYPE(AddPasswordDialog, add_password_dialog, ADW_TYPE_DIALOG)
 
+namespace {
+
+bool
+fill_csprng_bytes(uint8_t* buf, size_t len)
+{
+    size_t filled = 0;
+    while (filled < len) {
+        ssize_t n = getrandom(buf + filled, len - filled, 0);
+        if (n > 0) {
+            filled += static_cast<size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return RAND_bytes(buf + filled, static_cast<int>(len - filled)) == 1;
+        }
+    }
+    return true;
+}
+
+uint32_t
+csprng_uniform(uint32_t bound)
+{
+    if (bound <= 1) return 0;
+    const uint32_t limit = (UINT32_MAX - (UINT32_MAX % bound));
+    uint32_t val = 0;
+    do {
+        if (!fill_csprng_bytes(reinterpret_cast<uint8_t*>(&val), sizeof(val))) {
+            val = g_random_int();
+            break;
+        }
+    } while (val >= limit);
+    return val % bound;
+}
+
+std::string
+generate_strong_password(size_t length = 20)
+{
+    constexpr std::string_view k_lower = "abcdefghijklmnopqrstuvwxyz";
+    constexpr std::string_view k_upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    constexpr std::string_view k_digits = "0123456789";
+    constexpr std::string_view k_symbols = "!@#$%^&*()-_=+[]{}?";
+    constexpr std::string_view k_all =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()-_=+[]{}?";
+
+    if (length < 4) length = 20;
+    std::string pw;
+    pw.reserve(length);
+
+    // Guarantee at least one character from each class
+    pw.push_back(k_lower[csprng_uniform(static_cast<uint32_t>(k_lower.size()))]);
+    pw.push_back(k_upper[csprng_uniform(static_cast<uint32_t>(k_upper.size()))]);
+    pw.push_back(k_digits[csprng_uniform(static_cast<uint32_t>(k_digits.size()))]);
+    pw.push_back(k_symbols[csprng_uniform(static_cast<uint32_t>(k_symbols.size()))]);
+
+    while (pw.size() < length) {
+        pw.push_back(k_all[csprng_uniform(static_cast<uint32_t>(k_all.size()))]);
+    }
+
+    // Fisher-Yates shuffle with CSPRNG
+    for (size_t i = pw.size() - 1; i > 0; --i) {
+        size_t j = csprng_uniform(static_cast<uint32_t>(i + 1));
+        std::swap(pw[i], pw[j]);
+    }
+    return pw;
+}
+
+} // namespace
+
 AdwDialog*
 add_password_dialog_new()
 {
-	return ADW_DIALOG(g_object_new(ADD_PASSWORD_DIALOG_TYPE, NULL));
+    return ADW_DIALOG(g_object_new(ADD_PASSWORD_DIALOG_TYPE, NULL));
+}
+
+static void
+clear_feedback_timeout(AddPasswordDialog* self)
+{
+    if (self->feedback_timeout_id != 0) {
+        g_source_remove(self->feedback_timeout_id);
+        self->feedback_timeout_id = 0;
+    }
+}
+
+static gboolean
+on_hide_feedback_timeout(gpointer user_data)
+{
+    AddPasswordDialog* self = ADD_PASSWORD_DIALOG(user_data);
+    self->feedback_timeout_id = 0;
+    if (self->generated_feedback_label) {
+        gtk_widget_set_visible(GTK_WIDGET(self->generated_feedback_label), FALSE);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void
+on_generate_password_clicked(GtkButton* button, gpointer user_data)
+{
+    AddPasswordDialog* self = ADD_PASSWORD_DIALOG(user_data);
+    std::string pw = generate_strong_password(20);
+
+    gtk_editable_set_text(GTK_EDITABLE(self->password_entry), pw.c_str());
+
+    if (GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(self))) {
+        if (GdkClipboard* clipboard = gdk_display_get_clipboard(display)) {
+            gdk_clipboard_set_text(clipboard, pw.c_str());
+        }
+    }
+
+    gtk_label_set_text(self->generated_feedback_label, _("Strong password generated and copied to clipboard."));
+    gtk_widget_set_visible(GTK_WIDGET(self->generated_feedback_label), TRUE);
+
+    clear_feedback_timeout(self);
+    self->feedback_timeout_id = g_timeout_add_seconds(4, on_hide_feedback_timeout, self);
 }
 
 static void
 on_cancel_clicked(GtkButton* button, gpointer user_data)
 {
-	adw_dialog_close(ADW_DIALOG(user_data));
+    adw_dialog_close(ADW_DIALOG(user_data));
 }
 
 struct AlreadyExistsData {
@@ -152,9 +270,18 @@ on_entry_changed(GtkEditable* editable, gpointer user_data)
 }
 
 static void
+add_password_dialog_dispose(GObject* object)
+{
+    AddPasswordDialog* self = ADD_PASSWORD_DIALOG(object);
+    clear_feedback_timeout(self);
+    G_OBJECT_CLASS(add_password_dialog_parent_class)->dispose(object);
+}
+
+static void
 add_password_dialog_init(AddPasswordDialog* self)
 {
-	gtk_widget_init_template(GTK_WIDGET(self));
+    self->feedback_timeout_id = 0;
+    gtk_widget_init_template(GTK_WIDGET(self));
 
     g_signal_connect(self->url_entry, "changed", G_CALLBACK(on_entry_changed), self);
     g_signal_connect(self->username_entry, "changed", G_CALLBACK(on_entry_changed), self);
@@ -166,14 +293,20 @@ add_password_dialog_init(AddPasswordDialog* self)
 static void
 add_password_dialog_class_init(AddPasswordDialogClass* klass)
 {
-    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
-	gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/add_password_dialog.ui");
+    GObjectClass* object_class = G_OBJECT_CLASS(klass);
+    object_class->dispose = add_password_dialog_dispose;
 
-	gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
-	gtk_widget_class_bind_template_callback(widget_class, on_save_password_clicked);
+    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+    gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/add_password_dialog.ui");
+
+    gtk_widget_class_bind_template_callback(widget_class, on_cancel_clicked);
+    gtk_widget_class_bind_template_callback(widget_class, on_save_password_clicked);
+    gtk_widget_class_bind_template_callback(widget_class, on_generate_password_clicked);
 
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, url_entry);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, username_entry);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, password_entry);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, generate_password_button);
+    gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, generated_feedback_label);
     gtk_widget_class_bind_template_child(widget_class, AddPasswordDialog, save_password_button);
 }

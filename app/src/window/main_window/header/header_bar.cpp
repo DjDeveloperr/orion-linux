@@ -24,6 +24,7 @@
 #include "util/menu_util.h"
 #include "util/ref_util.h"
 #include "util/favicon_util.h"
+#include "webextensions/webview_factory_host.h"
 #include "downloads_button_content.h"
 #include "data_item/toolbar_item.h"
 
@@ -40,6 +41,7 @@ namespace {
 
         std::vector<ExtensionButton> extension_buttons;
         std::shared_ptr<WebExtensionsRuntime::OnExtensionsUpdateDelegate> on_extensions_update_delegate;
+        std::shared_ptr<WebExtensionsRuntime::OnActionStateChangeDelegate> on_action_state_change_delegate;
     };
 }
 
@@ -1076,12 +1078,16 @@ on_extension_button_clicked(GtkButton* button, ExtensionButton* extension_button
     if(!extension) {
         return;
     }
-    if(!extension->default_popup_uri()) {
-        GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
-        if(root && MAIN_IS_WINDOW(root)) {
-            WebExtensionsRuntime& runtime = main_window_get_current_extensions_runtime(MAIN_WINDOW(root));
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
+    std::optional<std::string> popup_uri = extension->default_popup_uri();
+    if(root && MAIN_IS_WINDOW(root)) {
+        WebExtensionsRuntime& runtime = main_window_get_current_extensions_runtime(MAIN_WINDOW(root));
+        popup_uri = runtime.document_uri(extension->extension_id(), WebExtensionDocumentKind::popup);
+        if(!popup_uri) {
             runtime.trigger_action_clicked(extension->extension_id());
+            return;
         }
+    } else if(!popup_uri) {
         return;
     }
     self->extension_popover = extension_popover_new(extension->extension_id());
@@ -1166,6 +1172,15 @@ on_extensions_change(HeaderBar* self, WebExtensionList extension_list)
         } else {
             g_signal_connect(button_widget, "clicked", G_CALLBACK(on_extension_button_clicked), &extension_button);
         }
+
+        GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
+        if(root && MAIN_IS_WINDOW(root)) {
+            WebExtensionsRuntime& runtime = main_window_get_current_extensions_runtime(MAIN_WINDOW(root));
+            if(auto state = runtime.action_state_for_extension(ref->extension_id())) {
+                WebExtensions::apply_extension_action_state_to_button(
+                    GTK_WIDGET(extension_button.widget.get()), *state);
+            }
+        }
     }
 
     // TODO: fix extension buttons placement
@@ -1191,6 +1206,24 @@ header_bar_reload_profile(HeaderBar* self)
     WebExtensionsRuntime& runtime = main_window_get_current_extensions_runtime(MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(self))));
     self->cpp_wrapper.on_extensions_update_delegate = std::make_shared<WebExtensionsRuntime::OnExtensionsUpdateDelegate>(on_extensions_update_cb);
     runtime.on_extensions_update += self->cpp_wrapper.on_extensions_update_delegate;
+
+    auto on_action_state_cb = [weak_ref](WebExtensionActionState state) {
+        auto ref = weak_ref.lock();
+        if(!ref) return;
+        HeaderBar* bar = APP_HEADER_BAR(ref.get());
+        for(auto& btn : bar->cpp_wrapper.extension_buttons) {
+            auto ext = btn.extension.lock();
+            if(ext && ext->extension_id() == state.extension_id) {
+                WebExtensions::apply_extension_action_state_to_button(
+                    GTK_WIDGET(btn.widget.get()), state);
+                break;
+            }
+        }
+    };
+    self->cpp_wrapper.on_action_state_change_delegate =
+        std::make_shared<WebExtensionsRuntime::OnActionStateChangeDelegate>(on_action_state_cb);
+    runtime.on_action_state_change += self->cpp_wrapper.on_action_state_change_delegate;
+
     std::optional<WebExtensionList> extension_list = runtime.get_extensions();
     if(extension_list) {
         on_extensions_change(self, extension_list.value());

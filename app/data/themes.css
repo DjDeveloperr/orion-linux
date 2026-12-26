@@ -268,7 +268,18 @@ dimming {
 }
 
 .orion-tab-dragging {
-  opacity: 0.38;
+  opacity: 0.28;
+  transition: opacity 110ms ease;
+}
+
+.orion-capture-dot {
+  min-width: 7px;
+  min-height: 7px;
+  border-radius: 999px;
+  background-color: #ff453a;
+  box-shadow: 0 0 0 2px rgba(255, 69, 58, 0.28);
+  margin-left: 2px;
+  margin-right: 4px;
 }
 
 .tab-preview contents {
@@ -1754,7 +1765,7 @@ dimming {
 
 #main-window.orion-sidebar-layout .sidebar-pane,
 #main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane #sidebar {
-  background-color: var(--orion-sidebar-surface, var(--orion-window-tint));
+  background-color: transparent;
   box-shadow: none;
 }
 
@@ -2651,6 +2662,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-sidebar-layout .sidebar-pane,
 #main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane,
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane #sidebar,
 #main-window.orion-sidebar-layout #sidebar,
 #main-window.orion-sidebar-layout #sidebar scrolledwindow,
 #main-window.orion-sidebar-layout #sidebar listview,
@@ -3746,6 +3758,28 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   box-shadow: none;
 }
 
+/* Strip opaque inner backgrounds inside ALL popovers & WebKit context menus so
+   libglass's 240 Hz live refractive Liquid Glass shines cleanly edge-to-edge
+   (preventing GTK/Libadwaita's opaque --view-bg-color #000000 inner box). */
+#main-window popover,
+#main-window popover.menu,
+#main-window popover.background,
+#main-window popover > contents stack,
+#main-window popover > contents scrolledwindow,
+#main-window popover > contents viewport,
+#main-window popover > contents listview,
+#main-window popover > contents .view,
+#main-window popover.menu > contents stack,
+#main-window popover.menu > contents scrolledwindow,
+#main-window popover.menu > contents viewport,
+#main-window popover.menu > contents box,
+#main-window popover.menu > contents .view {
+  background: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
 #main-window.orion-compositor-glass popover > contents,
 #main-window.orion-compositor-glass popover.background > contents,
 #main-window.orion-compositor-glass popover.menu > contents,
@@ -3753,11 +3787,11 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-compositor-glass popover.orion-autofill-popover > contents,
 #main-window.orion-compositor-glass popover.orion-downloads-popover > contents,
 #main-window.orion-compositor-glass #start-page-settings-popover > contents {
-  background-color: rgba(248, 248, 250, 0.94);
+  background-color: rgba(255, 255, 255, 0.16);
   background-image: none;
-  border: 1px solid rgba(0, 0, 0, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.42);
   box-shadow: none;
-  border-radius: 12px;
+  border-radius: 14px;
   margin: 0;
 }
 
@@ -3768,11 +3802,11 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-dark.orion-compositor-glass popover.orion-autofill-popover > contents,
 #main-window.orion-dark.orion-compositor-glass popover.orion-downloads-popover > contents,
 #main-window.orion-dark.orion-compositor-glass #start-page-settings-popover > contents {
-  background-color: rgba(20, 20, 23, 0.92);
+  background-color: rgba(16, 16, 20, 0.16);
   background-image: none;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: none;
-  border-radius: 12px;
+  border-radius: 14px;
   margin: 0;
 }
 
@@ -3854,11 +3888,15 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 /* Modern macOS Safari Anchored Downloads Popover */
 #main-window popover.orion-downloads-popover > contents {
-  padding: 0;
+  padding: 8px;
+}
+
+#main-window .orion-downloads-box {
+  padding: 2px;
 }
 
 #main-window .orion-downloads-header {
-  padding: 10px 12px 9px 14px;
+  padding: 6px 6px 10px 8px;
 }
 
 #main-window .orion-downloads-title {
@@ -3937,12 +3975,13 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window .orion-downloads-list {
   background-color: transparent;
-  padding: 6px;
+  padding: 6px 0 2px 0;
 }
 
 #main-window .orion-downloads-list > row {
   border-radius: 9px;
-  padding: 7px 8px;
+  padding: 8px 10px;
+  margin: 1px 0;
   background-color: transparent;
   transition: background-color 85ms ease-out;
 }
@@ -3984,7 +4023,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window .orion-downloads-empty {
-  padding: 28px 16px;
+  padding: 36px 24px;
 }
 
 #main-window .orion-downloads-empty-label {

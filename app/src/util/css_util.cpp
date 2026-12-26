@@ -392,10 +392,35 @@ build_monochrome_css(const MonoPalette& p)
   border: 1px solid {5};
 }}
 
-popover > contents {{
+#main-window:not(.orion-compositor-glass) popover > contents {{
   background-color: {2};
   color: {7};
   border: 1px solid {5};
+}}
+
+#main-window.orion-compositor-glass popover > contents,
+#main-window.orion-compositor-glass popover.menu > contents,
+#main-window.orion-compositor-glass popover.background > contents,
+#main-window.orion-compositor-glass popover.orion-downloads-popover > contents,
+#main-window.orion-compositor-glass popover.orion-omnibox-popover > contents,
+#main-window.orion-compositor-glass popover.orion-autofill-popover > contents {{
+  background-color: color-mix(in srgb, {2} 16%, transparent);
+  background-image: none;
+  color: {7};
+  border: 1px solid {5};
+  box-shadow: none;
+}}
+
+#main-window popover > contents stack,
+#main-window popover > contents scrolledwindow,
+#main-window popover > contents viewport,
+#main-window popover > contents listview,
+#main-window popover > contents .view,
+#main-window popover.menu > contents box {{
+  background: none;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
 }}
 
 window.dialog,
