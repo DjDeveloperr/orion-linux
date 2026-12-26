@@ -1328,6 +1328,8 @@ void start_hardware_key_auth_worker(const std::shared_ptr<AuthSession>& session)
 {
     std::thread([session]() {
         const auto app_param = get_app_param();
+        std::string last_announced_unpaired_path;
+        std::string last_announced_unpaired_name;
 
         while (!session->cancelled.load(std::memory_order_relaxed) &&
                !session->pairing_mode.load(std::memory_order_relaxed)) {
@@ -1462,20 +1464,39 @@ void start_hardware_key_auth_worker(const std::shared_ptr<AuthSession>& session)
 
             if (!handled_paired_device && first_unpaired.has_value()) {
                 const auto unpaired = *first_unpaired;
-                run_on_main_thread(session, [unpaired](AuthSession& s) {
-                    if (s.dialog_closed || s.pairing_mode.load(std::memory_order_relaxed)) {
-                        return;
-                    }
-                    s.unpaired_hidraw_path = unpaired.hidraw_path;
-                    s.unpaired_product_name = unpaired.product_name;
-                    if (s.pair_key_checkbox) {
-                        std::string lbl = "Pair " + unpaired.product_name + " for 1-tap unlock";
-                        gtk_check_button_set_label(s.pair_key_checkbox, lbl.c_str());
-                        gtk_widget_set_visible(GTK_WIDGET(s.pair_key_checkbox), TRUE);
-                    }
-                });
+                if (unpaired.hidraw_path != last_announced_unpaired_path ||
+                    unpaired.product_name != last_announced_unpaired_name) {
+                    last_announced_unpaired_path = unpaired.hidraw_path;
+                    last_announced_unpaired_name = unpaired.product_name;
+                    run_on_main_thread(session, [unpaired](AuthSession& s) {
+                        if (s.dialog_closed || s.pairing_mode.load(std::memory_order_relaxed)) {
+                            return;
+                        }
+                        s.unpaired_hidraw_path = unpaired.hidraw_path;
+                        s.unpaired_product_name = unpaired.product_name;
+                        if (s.pair_key_checkbox) {
+                            std::string lbl = "Pair " + unpaired.product_name + " for 1-tap unlock";
+                            gtk_check_button_set_label(s.pair_key_checkbox, lbl.c_str());
+                            gtk_widget_set_visible(GTK_WIDGET(s.pair_key_checkbox), TRUE);
+                        }
+                    });
+                }
                 sleep_interruptible_ms(1000, session->cancelled);
             } else if (!handled_paired_device) {
+                if (!last_announced_unpaired_path.empty()) {
+                    last_announced_unpaired_path.clear();
+                    last_announced_unpaired_name.clear();
+                    run_on_main_thread(session, [](AuthSession& s) {
+                        if (s.dialog_closed || s.pairing_mode.load(std::memory_order_relaxed)) {
+                            return;
+                        }
+                        s.unpaired_hidraw_path.clear();
+                        s.unpaired_product_name.clear();
+                        if (s.pair_key_checkbox) {
+                            gtk_widget_set_visible(GTK_WIDGET(s.pair_key_checkbox), FALSE);
+                        }
+                    });
+                }
                 sleep_interruptible_ms(750, session->cancelled);
             }
         }
@@ -1624,6 +1645,11 @@ void submit_password(const std::shared_ptr<AuthSession>& session)
         std::string err;
         bool ok = verify_linux_password(pw, &err);
         scrub_string(pw);
+        if (ok) {
+            orion::log_info("user_auth: Linux password verified (want_pair=%d)", want_pair ? 1 : 0);
+        } else {
+            orion::log_warning("user_auth: Linux password verification failed: %s", err.c_str());
+        }
 
         run_on_main_thread(session, [ok, err = std::move(err), want_pair, pair_path, pair_name](AuthSession& s) {
             s.pam_in_flight.store(false, std::memory_order_relaxed);
@@ -1850,6 +1876,7 @@ void authenticate_user_async(UserAuthRequest request, UserAuthCallback callback)
     gtk_box_append(GTK_BOX(pw_section), pw_entry);
 
     GtkWidget* pair_cb = gtk_check_button_new_with_label("Pair attached security key for 1-tap unlock");
+    gtk_widget_add_css_class(pair_cb, "orion-auth-check");
     gtk_check_button_set_active(GTK_CHECK_BUTTON(pair_cb), TRUE);
     gtk_widget_set_visible(pair_cb, FALSE);
     gtk_box_append(GTK_BOX(pw_section), pair_cb);

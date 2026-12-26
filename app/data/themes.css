@@ -2281,6 +2281,38 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   background-color: rgba(255, 255, 255, 0.85);
 }
 
+.orion-auth-check {
+  font-size: 12.5px;
+  color: rgba(245, 245, 247, 0.82);
+  margin-top: 2px;
+  border-spacing: 8px;
+}
+
+.orion-auth-check > check {
+  min-width: 15px;
+  min-height: 15px;
+  padding: 0;
+  margin: 0;
+  border-radius: 4px;
+  -gtk-icon-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background-color: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.orion-auth-check > check:checked {
+  border-color: transparent;
+}
+
+#main-window:not(.orion-dark) .orion-auth-check {
+  color: rgba(20, 20, 24, 0.78);
+}
+
+#main-window:not(.orion-dark) .orion-auth-check > check {
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
 #main-window .orion-new-tab-row {
   color: var(--orion-text-tertiary);
 }

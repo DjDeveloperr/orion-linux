@@ -5340,6 +5340,21 @@ main_window_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
             ? TRUE
             : FALSE;
 
+    // Prime the GTK4 render-node cache for the full widget hierarchy first.
+    // GTK4's gtk_widget_queue_draw() walks up the parent chain and returns early
+    // if any ancestor has a NULL render_node. Because we composite subtrees
+    // (AdwDialog sheet / CommandBar card) over Liquid Glass directly, skipping
+    // dialog_host / dialog / floating-sheet / scrim would leave their render_nodes
+    // NULL and silently drop subsequent repaints inside dialogs & CommandBar.
+    // All snapshot_child_in_window_space() calls below reuse these cached nodes in O(1).
+    {
+        GtkSnapshot* prime_snap = gtk_snapshot_new();
+        GTK_WIDGET_CLASS(main_window_parent_class)->snapshot(widget, prime_snap);
+        if (GskRenderNode* prime_node = gtk_snapshot_free_to_node(prime_snap)) {
+            gsk_render_node_unref(prime_node);
+        }
+    }
+
     // 1. Render base browser scene (and CommandBar with live GPU Liquid Glass if open)
     GskRenderNode* bg_node = nullptr;
     GtkSnapshot* scene_snap = has_visible_dialog ? gtk_snapshot_new() : nullptr;
