@@ -13,7 +13,9 @@ set(CIRRUS_APPLE_SILICON_GEN "")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set(_cirrus_dt_compat "")
     if(EXISTS "/proc/device-tree/compatible")
-        file(READ "/proc/device-tree/compatible" _cirrus_dt_compat)
+        # /proc/device-tree/compatible is NUL-separated; file(READ ...) truncates at the first NUL.
+        file(STRINGS "/proc/device-tree/compatible" _cirrus_dt_compat_list ENCODING UTF-8)
+        string(JOIN " " _cirrus_dt_compat ${_cirrus_dt_compat_list})
     endif()
 
     if(CIRRUS_APPLE_SILICON STREQUAL "ON")

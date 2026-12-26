@@ -10,6 +10,9 @@
 #include <adwaita.h>
 #include <gtk/gtkunixprint.h>
 #include <glib/gi18n.h>
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+#include <webkit/webkit.h>
+#endif
 #include <regex>
 #include <rfl.hpp>
 #include <rfl/json.hpp>
