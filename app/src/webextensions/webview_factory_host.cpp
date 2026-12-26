@@ -2772,9 +2772,14 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
     webkit_settings_set_monospace_font_family(settings, monospace_font.c_str());
 
     if (WebKitFeatureList* features = webkit_settings_get_all_features()) {
+        const gsize feature_count = webkit_feature_list_get_length(features);
         auto set_feature = [&](const char* id, gboolean enabled) {
-            if (WebKitFeature* feat = webkit_feature_list_find(features, id)) {
-                webkit_settings_set_feature_enabled(settings, feat, enabled);
+            for (gsize i = 0; i < feature_count; ++i) {
+                WebKitFeature* feat = webkit_feature_list_get(features, i);
+                if (feat && g_strcmp0(webkit_feature_get_identifier(feat), id) == 0) {
+                    webkit_settings_set_feature_enabled(settings, feat, enabled);
+                    break;
+                }
             }
         };
 
