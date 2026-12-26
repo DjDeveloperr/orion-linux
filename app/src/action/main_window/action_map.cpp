@@ -108,6 +108,7 @@ static std::vector<ActionCallback> action_callbacks
 	ACTION(popular_extensions),
 	// TODO: ACTION(check_for_updates),
 	ACTION(settings),
+	ACTION(task_manager),
 	STATELESS_INT64_ACTION(orion_settings_on_page),
 	ACTION(settings_for_current_page),
 	ACTION(reset_orion),

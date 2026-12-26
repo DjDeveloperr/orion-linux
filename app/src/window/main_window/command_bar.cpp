@@ -20,6 +20,7 @@
 #include <core/core_api.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "util/action_util.h"
 #include "util/command_bar_search.h"
 #include "util/design_util.h"
@@ -104,10 +105,12 @@ struct _CommandBar {
 
     GtkBox* scrim;
     AdwClamp* card_clamp;
+    CirrusGlassCard* glass_card;
     GtkBox* card;
+    GtkBox* input_row;
     GtkLabel* scope_chip;
     GtkEntry* search_entry;
-    GtkButton* esc_chip;
+    CirrusButton* esc_chip;
     GtkSeparator* results_divider;
     GtkScrolledWindow* results_scroll;
     GtkListBox* results_list;
@@ -1130,17 +1133,18 @@ static void
 on_scrim_clicked(CommandBar* self, gint n_press, gdouble x, gdouble y, GtkGestureClick* gesture)
 {
     if (!self->state->is_open) return;
+    GtkWidget* target_card = self->glass_card ? GTK_WIDGET(self->glass_card) : GTK_WIDGET(self->card);
     graphene_point_t on_card;
     graphene_point_t on_scrim = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
-    if (gtk_widget_compute_point(GTK_WIDGET(self->scrim), GTK_WIDGET(self->card), &on_scrim, &on_card) &&
-        gtk_widget_contains(GTK_WIDGET(self->card), on_card.x, on_card.y)) {
+    if (gtk_widget_compute_point(GTK_WIDGET(self->scrim), target_card, &on_scrim, &on_card) &&
+        gtk_widget_contains(target_card, on_card.x, on_card.y)) {
         return;
     }
     command_bar_dismiss(self);
 }
 
 static void
-on_esc_clicked(CommandBar* self, GtkButton* button)
+on_esc_clicked(CommandBar* self, CirrusButton* button)
 {
     command_bar_dismiss(self);
 }
@@ -1304,6 +1308,9 @@ command_bar_open(CommandBar* self, const std::string& initial_text, bool replace
     command_bar_rebuild(self, false);
 
     gtk_widget_set_visible(GTK_WIDGET(self), TRUE);
+    if (self->glass_card) {
+        cirrus_glass_card_animate_entrance(self->glass_card);
+    }
     gtk_widget_grab_focus(GTK_WIDGET(self->search_entry));
     if (!initial_text.empty()) {
         gtk_editable_select_region(GTK_EDITABLE(self->search_entry), 0, -1);
@@ -1373,6 +1380,26 @@ command_bar_init(CommandBar* self)
     self->state = new CommandBarState();
     gtk_widget_init_template(GTK_WIDGET(self));
 
+    // Wrap the card inside a pure-GPU CirrusGlassCard (CK_CARD_SPOTLIGHT) so the
+    // Spotlight command palette renders with smoked Tahoe glass, specular rim, and spring entrance.
+    g_object_ref(self->card);
+    adw_clamp_set_child(self->card_clamp, nullptr);
+    GtkWidget* glass_card = cirrus_glass_card_new(CK_CARD_SPOTLIGHT, 16.0f);
+    gtk_widget_set_hexpand(glass_card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(glass_card), GTK_WIDGET(self->card));
+    adw_clamp_set_child(self->card_clamp, glass_card);
+    g_object_unref(self->card);
+    self->glass_card = CIRRUS_GLASS_CARD(glass_card);
+
+    // Replace raw GtkButton Esc badge with a sleek CirrusButton keycap.
+    GtkWidget* esc_btn = cirrus_button_new(_("Esc"), CK_BUTTON_SECONDARY);
+    gtk_widget_set_valign(esc_btn, GTK_ALIGN_CENTER);
+    gtk_widget_set_focusable(esc_btn, FALSE);
+    gtk_widget_set_tooltip_text(esc_btn, _("Press Esc to close"));
+    g_signal_connect_swapped(esc_btn, "clicked", G_CALLBACK(on_esc_clicked), self);
+    gtk_box_append(self->input_row, esc_btn);
+    self->esc_chip = CIRRUS_BUTTON(esc_btn);
+
     GtkEventController* key_ctrl = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(key_ctrl, GTK_PHASE_CAPTURE);
     g_signal_connect(key_ctrl, "key-pressed", G_CALLBACK(on_command_bar_key_pressed), self);
@@ -1393,9 +1420,9 @@ command_bar_class_init(CommandBarClass* klass)
     gtk_widget_class_bind_template_child(widget_class, CommandBar, scrim);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, card_clamp);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, card);
+    gtk_widget_class_bind_template_child(widget_class, CommandBar, input_row);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, scope_chip);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, search_entry);
-    gtk_widget_class_bind_template_child(widget_class, CommandBar, esc_chip);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, results_divider);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, results_scroll);
     gtk_widget_class_bind_template_child(widget_class, CommandBar, results_list);
@@ -1405,6 +1432,5 @@ command_bar_class_init(CommandBarClass* klass)
     gtk_widget_class_bind_template_callback(widget_class, on_scrim_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_search_entry_changed);
     gtk_widget_class_bind_template_callback(widget_class, on_search_entry_activate);
-    gtk_widget_class_bind_template_callback(widget_class, on_esc_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_result_row_activated);
 }

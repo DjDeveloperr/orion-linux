@@ -269,6 +269,10 @@ add_executable(${APPLICATION_COMMAND}
   src/content_block/embedded_filter_lists.cpp
   src/content_block/filter_store.cpp
   src/global_core_api.cpp
+  src/cirruskit/cirrus_spring.cpp
+  src/cirruskit/cirrus_kit.cpp
+  src/cirruskit/cirrus_controls.cpp
+  src/window/task_manager_dialog.cpp
 )
 
 target_include_directories(${APPLICATION_COMMAND}
@@ -297,9 +301,18 @@ target_compile_options(${APPLICATION_COMMAND}
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    # Enable ARMv8.2 LSE atomics + FP16 + RCPC + DotProd + Crypto (portable M1-M5+ & modern ARM64 Linux baseline).
+    # Auto-detect Apple Silicon Linux (M1-M5+) to unlock ARMv8.5-A + FJCVTZS (jscvt) + RCPC2;
+    # keep generic ARM64 builds portable on ARMv8.2-A + LSE + FP16 + DotProd + Crypto.
+    set(CIRRUS_ARM64_MARCH "armv8.2-a+fp16+rcpc+dotprod+crypto")
+    if(EXISTS "/proc/device-tree/compatible")
+        file(READ "/proc/device-tree/compatible" CIRRUS_DT_COMPAT)
+        if(CIRRUS_DT_COMPAT MATCHES "apple,")
+            set(CIRRUS_ARM64_MARCH "armv8.5-a+fp16+rcpc+dotprod+crypto")
+            message(STATUS "Detected Apple Silicon Linux — enabling -march=${CIRRUS_ARM64_MARCH}")
+        endif()
+    endif()
     target_compile_options(${APPLICATION_COMMAND} PRIVATE
-        $<$<CONFIG:Release>:-march=armv8.2-a+fp16+rcpc+dotprod+crypto>
+        $<$<CONFIG:Release>:-march=${CIRRUS_ARM64_MARCH}>
     )
 endif()
 
@@ -707,4 +720,21 @@ if(DEW_BUILD_TESTS)
     )
     target_link_libraries(dew_adaptive_refresh_tests PRIVATE PkgConfig::LIBDRM)
     add_test(NAME dew_adaptive_refresh_tests COMMAND dew_adaptive_refresh_tests)
+
+    add_executable(cirruskit_tests
+        tests/cirruskit_tests.cpp
+        src/cirruskit/cirrus_spring.cpp
+    )
+    target_include_directories(cirruskit_tests PRIVATE src)
+    set_property(TARGET cirruskit_tests PROPERTY CXX_STANDARD 20)
+    target_compile_options(cirruskit_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Werror
+        -Wno-unused-parameter
+        -fno-exceptions
+    )
+    target_link_libraries(cirruskit_tests PRIVATE PkgConfig::GTK4)
+    add_test(NAME cirruskit_tests COMMAND cirruskit_tests)
 endif()

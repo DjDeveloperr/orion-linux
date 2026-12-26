@@ -1,71 +1,89 @@
 using Gtk 4.0;
-//using Adw 1;
-
-//TODO: fix the styles to actually look good
 
 template $PrivacyPopover: Popover {
-  width-request:600;
-  autohide:true;
+  width-request: 400;
+  autohide: true;
+  name: "privacy-popover";
 
-  Box {
-    margin-top:15;
-    margin-start:15;
-    margin-end:15;
-    margin-bottom:10;
-    orientation:vertical;
-    spacing:15;
-    Box {
-      hexpand:true;
-      orientation:horizontal;
-      spacing:15;
-      Image {
-        icon-name:"orion-logo";
-        halign:start;
+  Box root_box {
+    margin-top: 14;
+    margin-start: 16;
+    margin-end: 16;
+    margin-bottom: 14;
+    orientation: vertical;
+    spacing: 12;
+
+    Box header_row {
+      hexpand: true;
+      orientation: horizontal;
+      spacing: 12;
+
+      Image website_icon {
+        icon-name: "ph-globe-simple-symbolic";
+        pixel-size: 28;
+        halign: start;
+        valign: center;
       }
+
       Box {
-        orientation:vertical;
-        hexpand:true;
-        halign:start;
-        Label {
-          halign:start;
-          label:_("kagi.com"); //TODO: set this dynamically
-          styles ["heading"]
+        orientation: vertical;
+        spacing: 2;
+        hexpand: true;
+        halign: start;
+        valign: center;
+
+        Label website_label {
+          styles ["cirrus-sheet-title"]
+          halign: start;
+          ellipsize: end;
+          label: "";
         }
+
         Label {
-          halign:start;
-          label:_("Privacy Report");
+          styles ["cirrus-row-subtitle"]
+          halign: start;
+          label: _("Privacy Report");
         }
       }
+
+      Label tracker_count_badge {
+        styles ["cirrus-mono-badge"]
+        halign: end;
+        valign: center;
+        label: "0";
+      }
+
       Image {
-        halign:end;
-        icon-name:"padlock2-symbolic";
+        halign: end;
+        valign: center;
+        pixel-size: 18;
+        icon-name: "shield-safe-symbolic";
       }
     }
 
-    Label {
-      label:_("Here belongs an AdwToggleGroup, removed for compatibility reasons because your libadwaita is older than 1.7");
-      wrap: true;
-      max-width-chars: 50;
+    Box segmented_slot {
+      orientation: vertical;
+      hexpand: true;
     }
 
-    // Adw.Toggle and Adw.ToggleGroup is not present in Adwaita 1.6 and older
-    //Adw.ToggleGroup content_toggle_group {
-    //  hexpand:true;
-    //  height-request:60;
-    //  Adw.Toggle {
-    //    label:_("XXX requests blocked"); //TODO: load correct data from program
-    //  }
-    //  Adw.Toggle {
-    //    label:_("XXX trackers prevented"); //TODO: load correct data from program
-    //  }
-    //}
+    Separator {
+      orientation: horizontal;
+      styles ["cirrus-row-divider"]
+    }
 
-    ScrolledWindow {
-      hexpand:true;
-      vexpand:true;
-      height-request:150;
-      ColumnView content_column_view {
+    ScrolledWindow content_scroll {
+      hexpand: true;
+      vexpand: true;
+      hscrollbar-policy: never;
+      vscrollbar-policy: automatic;
+      propagate-natural-height: true;
+      min-content-height: 112;
+      max-content-height: 220;
 
+      Box content_box {
+        orientation: vertical;
+        spacing: 2;
+        hexpand: true;
       }
     }
   }

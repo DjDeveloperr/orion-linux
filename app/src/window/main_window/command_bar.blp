@@ -60,15 +60,6 @@ template $CommandBar : Adw.Bin {
             changed => $on_search_entry_changed() swapped;
             activate => $on_search_entry_activate() swapped;
           }
-
-          Button esc_chip {
-            label: _("Esc");
-            valign: center;
-            focusable: false;
-            tooltip-text: _("Press Esc to close");
-            styles ["flat", "orion-command-bar-esc-chip"]
-            clicked => $on_esc_clicked() swapped;
-          }
         }
 
         Separator results_divider {

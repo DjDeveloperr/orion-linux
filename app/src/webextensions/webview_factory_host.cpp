@@ -2499,15 +2499,46 @@ WebExtensionWebViewFactoryImpl::configure_spellcheck(WebKitWebContext* context)
     }
 }
 
-static MemoryPressureSettingsPtr
-create_memory_pressure_settings(guint min_limit_mb, guint max_limit_mb, guint ram_divisor)
+static uint64_t
+detect_total_ram_mb()
 {
-    guint limit_mb = min_limit_mb;
     const long phys_pages = sysconf(_SC_PHYS_PAGES);
     const long page_size = sysconf(_SC_PAGESIZE);
-    if (phys_pages > 0 && page_size > 0 && ram_divisor > 0) {
-        const uint64_t total_mb =
-            (static_cast<uint64_t>(phys_pages) * static_cast<uint64_t>(page_size)) / (1024ULL * 1024ULL);
+    if (phys_pages <= 0 || page_size <= 0) {
+        return 0;
+    }
+    return (static_cast<uint64_t>(phys_pages) * static_cast<uint64_t>(page_size)) / (1024ULL * 1024ULL);
+}
+
+static MemoryPressureSettingsPtr
+create_memory_pressure_settings(bool is_network_process)
+{
+    const uint64_t total_mb = detect_total_ram_mb();
+    const bool constrained_ram = (total_mb == 0 || total_mb <= 16ULL * 1024ULL);
+
+    guint min_limit_mb = 512U;
+    guint max_limit_mb = 1536U;
+    guint ram_divisor = 12U;
+    double conservative_threshold = 0.55;
+    double strict_threshold = 0.78;
+
+    if (is_network_process) {
+        min_limit_mb = constrained_ram ? 192U : 256U;
+        max_limit_mb = constrained_ram ? 384U : 512U;
+        ram_divisor = constrained_ram ? 40U : 32U;
+        conservative_threshold = constrained_ram ? 0.50 : 0.55;
+        strict_threshold = constrained_ram ? 0.72 : 0.78;
+    } else if (constrained_ram) {
+        // Tight per-WebProcess budget for <= 16 GiB / UMA / Apple Silicon ARM64 systems.
+        min_limit_mb = 384U;
+        max_limit_mb = 1024U;
+        ram_divisor = 16U;
+        conservative_threshold = 0.50;
+        strict_threshold = 0.72;
+    }
+
+    guint limit_mb = min_limit_mb;
+    if (total_mb > 0 && ram_divisor > 0) {
         const uint64_t scaled_mb = total_mb / static_cast<uint64_t>(ram_divisor);
         limit_mb = static_cast<guint>(std::clamp<uint64_t>(scaled_mb, min_limit_mb, max_limit_mb));
     }
@@ -2515,12 +2546,12 @@ create_memory_pressure_settings(guint min_limit_mb, guint max_limit_mb, guint ra
     MemoryPressureSettingsPtr settings(webkit_memory_pressure_settings_new());
     webkit_memory_pressure_settings_set_memory_limit(settings.get(), limit_mb);
     // Strict threshold must be raised before setting conservative threshold above the default 0.50 strict limit.
-    webkit_memory_pressure_settings_set_strict_threshold(settings.get(), 0.78);
-    webkit_memory_pressure_settings_set_conservative_threshold(settings.get(), 0.55);
-    // Disable hard kills so active tabs are never terminated under pressure.
+    webkit_memory_pressure_settings_set_strict_threshold(settings.get(), strict_threshold);
+    webkit_memory_pressure_settings_set_conservative_threshold(settings.get(), conservative_threshold);
+    // Disable hard kills so active user tabs are never abruptly terminated unless the kernel OOMs.
     webkit_memory_pressure_settings_set_kill_threshold(settings.get(), 0.0);
-    // 25s poll interval (near WebKit's 30s default) cuts idle cross-process wakeups 5x on battery.
-    webkit_memory_pressure_settings_set_poll_interval(settings.get(), 25.0);
+    // 15s poll interval balances prompt memory reclamation with low idle wakeup overhead.
+    webkit_memory_pressure_settings_set_poll_interval(settings.get(), 15.0);
     return settings;
 }
 
@@ -2528,8 +2559,7 @@ WebKitWebContext*
 WebExtensionWebViewFactoryImpl::sync_web_context()
 {
     if(!m_context) {
-        // Lean per-WebProcess memory budget: ~680 MB on 8 GB systems, ~1360 MB on 16 GB systems.
-        auto web_memory_pressure = create_memory_pressure_settings(512U, 1536U, 12U);
+        auto web_memory_pressure = create_memory_pressure_settings(/*is_network_process=*/false);
         m_context.reset(WEBKIT_WEB_CONTEXT(g_object_new(
             WEBKIT_TYPE_WEB_CONTEXT,
             "memory-pressure-settings", web_memory_pressure.get(),
@@ -2621,7 +2651,7 @@ WebExtensionWebViewFactoryImpl::sync_network_session()
 
         static bool s_network_memory_pressure_configured = false;
         if (!s_network_memory_pressure_configured) {
-            auto network_memory_pressure = create_memory_pressure_settings(256U, 512U, 32U);
+            auto network_memory_pressure = create_memory_pressure_settings(/*is_network_process=*/true);
             webkit_network_session_set_memory_pressure_settings(network_memory_pressure.get());
             s_network_memory_pressure_configured = true;
         }
@@ -2795,9 +2825,12 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
         }
     }
 
-    // Track webkit webviews (with weak refs only) to be able to manage their content filters
+    // Track webkit webviews (with weak refs only) to be able to manage their content filters,
+    // compacting expired weak refs on creation so the vector never grows unboundedly.
+    std::erase_if(m_orion_webkit_webviews, [](const orion::gtk::WeakRefWrapper& ref) {
+        return !ref.lock();
+    });
     orion::gtk::WeakRefWrapper orion_webkit_webview_weak(orion_webkit_webview);
-    // We should occasionally clean up expired weaks from the list (periodically)
     m_orion_webkit_webviews.push_back(orion_webkit_webview_weak);
     m_orion_webkit_webviews_change->notify({.created = {orion_webkit_webview_weak}});
 

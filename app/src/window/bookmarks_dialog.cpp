@@ -31,6 +31,7 @@
 #include "data_item/profiles_columnview_item.h"
 #include "data_item/passwords_columnview_item.h"
 #include "window/url_image/url_image.h"
+#include "cirruskit/cirrus_controls.h"
 
 #define BOOKMARKS_ROOT_LIST_ITEM (bookmarks_root_list_item_get_type())
 
@@ -61,6 +62,10 @@ struct _BookmarksDialog
 	GtkColumnView* reading_column_view;
 	GtkColumnView* passwords_column_view;
 	GtkListView* extensions_list_view;
+	GtkBox* extensions_empty_container;
+	CirrusGlassCard* extensions_empty_card;
+	GListModel* extensions_observed_model;
+	gulong extensions_items_changed_handler_id;
 	GtkColumnView* profiles_column_view;
 
     GtkPopoverMenu* bookmarks_internal_folder_popover_menu;
@@ -156,7 +161,7 @@ on_uninstall_clicked(GtkButton* button, gpointer user_data)
 	adw_alert_dialog_format_body_markup(
 		ADW_ALERT_DIALOG(dialog),
         // TODO: fill the name dynamically
-		_("<b>This extension will be unistalled immediately. You can’t undo this action.</b>\n\nAre you sure you want to uninstall ‘1Password – Password Manager (example)’")
+		_("<b>This extension will be uninstalled immediately. You can’t undo this action.</b>\n\nAre you sure you want to uninstall ‘1Password – Password Manager (example)’")
     );
 
 	adw_alert_dialog_add_responses(
@@ -830,9 +835,138 @@ bookmarks_dialog_finalize(GObject* gobject)
 }
 
 static void
+activate_main_window_action(GtkWidget* widget, const char* action_name)
+{
+    GtkRoot* root = gtk_widget_get_root(widget);
+    if (!root || !MAIN_IS_WINDOW(root)) return;
+    g_action_group_activate_action(G_ACTION_GROUP(root), action_name, nullptr);
+}
+
+static void
+on_extensions_empty_chrome_clicked(CirrusButton* button, gpointer)
+{
+    activate_main_window_action(GTK_WIDGET(button), "install-from-chrome-store");
+}
+
+static void
+on_extensions_empty_firefox_clicked(CirrusButton* button, gpointer)
+{
+    activate_main_window_action(GTK_WIDGET(button), "install-from-firefox-store");
+}
+
+static void
+on_extensions_empty_unpacked_clicked(CirrusButton* button, gpointer)
+{
+    activate_main_window_action(GTK_WIDGET(button), "install-unpacked-extension");
+}
+
+static void
+bookmarks_dialog_update_extensions_empty_state(BookmarksDialog* self, GListModel* model)
+{
+    if (!self || !self->extensions_empty_container) return;
+    const bool show_empty = (model != nullptr) && (g_list_model_get_n_items(model) == 0);
+    const bool was_visible = gtk_widget_get_visible(GTK_WIDGET(self->extensions_empty_container)) != FALSE;
+    gtk_widget_set_visible(GTK_WIDGET(self->extensions_empty_container), show_empty ? TRUE : FALSE);
+    if (show_empty && !was_visible && self->extensions_empty_card) {
+        cirrus_glass_card_animate_entrance(self->extensions_empty_card);
+    }
+}
+
+static void
+on_extensions_model_items_changed(GListModel* model, guint, guint, guint, gpointer user_data)
+{
+    bookmarks_dialog_update_extensions_empty_state(BOOKMARKS_DIALOG(user_data), model);
+}
+
+static void
+bookmarks_dialog_disconnect_extensions_model(BookmarksDialog* self)
+{
+    if (self->extensions_observed_model && self->extensions_items_changed_handler_id != 0) {
+        g_signal_handler_disconnect(self->extensions_observed_model, self->extensions_items_changed_handler_id);
+    }
+    g_clear_object(&self->extensions_observed_model);
+    self->extensions_items_changed_handler_id = 0;
+}
+
+static void
+on_extensions_list_view_notify_model(GObject*, GParamSpec*, gpointer user_data)
+{
+    BookmarksDialog* self = BOOKMARKS_DIALOG(user_data);
+    bookmarks_dialog_disconnect_extensions_model(self);
+
+    GtkSelectionModel* selection = gtk_list_view_get_model(self->extensions_list_view);
+    GListModel* model = selection ? G_LIST_MODEL(selection) : nullptr;
+    if (model) {
+        self->extensions_observed_model = G_LIST_MODEL(g_object_ref(model));
+        self->extensions_items_changed_handler_id = g_signal_connect(
+            model,
+            "items-changed",
+            G_CALLBACK(on_extensions_model_items_changed),
+            self);
+    }
+    bookmarks_dialog_update_extensions_empty_state(self, model);
+}
+
+static void
+bookmarks_dialog_build_extensions_empty_state(BookmarksDialog* self)
+{
+    if (!self->extensions_empty_container) return;
+
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 28, 32, 28, 32);
+    self->extensions_empty_card = CIRRUS_GLASS_CARD(card);
+
+    GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_halign(content, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(content, GTK_ALIGN_CENTER);
+
+    GtkWidget* icon = gtk_image_new_from_icon_name("ph-puzzle-piece-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 42);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_bottom(icon, 4);
+    gtk_widget_add_css_class(icon, "cirrus-empty-state-icon");
+    gtk_box_append(GTK_BOX(content), icon);
+
+    GtkWidget* title = gtk_label_new(_("No Extensions Installed"));
+    gtk_widget_set_halign(title, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(title, "cirrus-sheet-title");
+    gtk_box_append(GTK_BOX(content), title);
+
+    GtkWidget* subtitle = gtk_label_new(_("Install Chrome or Firefox extensions, or load an unpacked folder."));
+    gtk_label_set_wrap(GTK_LABEL(subtitle), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(subtitle), 44);
+    gtk_label_set_justify(GTK_LABEL(subtitle), GTK_JUSTIFY_CENTER);
+    gtk_widget_set_halign(subtitle, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(subtitle, "cirrus-sheet-subtitle");
+    gtk_box_append(GTK_BOX(content), subtitle);
+
+    GtkWidget* actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_set_halign(actions, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(actions, 10);
+
+    GtkWidget* chrome_btn = cirrus_button_new(_("Chrome Web Store"), CK_BUTTON_PRIMARY);
+    GtkWidget* firefox_btn = cirrus_button_new(_("Firefox Add-ons"), CK_BUTTON_GLASS);
+    GtkWidget* unpacked_btn = cirrus_button_new(_("Load Unpacked"), CK_BUTTON_SECONDARY);
+
+    g_signal_connect(chrome_btn, "clicked", G_CALLBACK(on_extensions_empty_chrome_clicked), nullptr);
+    g_signal_connect(firefox_btn, "clicked", G_CALLBACK(on_extensions_empty_firefox_clicked), nullptr);
+    g_signal_connect(unpacked_btn, "clicked", G_CALLBACK(on_extensions_empty_unpacked_clicked), nullptr);
+
+    gtk_box_append(GTK_BOX(actions), chrome_btn);
+    gtk_box_append(GTK_BOX(actions), firefox_btn);
+    gtk_box_append(GTK_BOX(actions), unpacked_btn);
+    gtk_box_append(GTK_BOX(content), actions);
+
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), content);
+    gtk_box_append(self->extensions_empty_container, card);
+}
+
+static void
 bookmarks_dialog_dispose(GObject* gobject)
 {
     BookmarksDialog* self = BOOKMARKS_DIALOG(gobject);
+
+    bookmarks_dialog_disconnect_extensions_model(self);
     
     GtkPopoverMenu* menus[] = {
         self->bookmarks_internal_folder_popover_menu,
@@ -905,6 +1039,9 @@ bookmarks_dialog_init(BookmarksDialog* self)
     // needed for selection change handling
     g_signal_connect(self->passwords_column_view, "map", G_CALLBACK(bookmarks_dialog_passwords_column_view_map), self);
     g_signal_connect(self->passwords_column_view, "unmap", G_CALLBACK(bookmarks_dialog_passwords_column_view_unmap), self);
+
+    bookmarks_dialog_build_extensions_empty_state(self);
+    g_signal_connect(self->extensions_list_view, "notify::model", G_CALLBACK(on_extensions_list_view_notify_model), self);
 }
 
 static GObject*
@@ -950,6 +1087,7 @@ bookmarks_dialog_class_init(BookmarksDialogClass* klass)
 	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, reading_column_view);
 	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, passwords_column_view);
 	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, extensions_list_view);
+	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, extensions_empty_container);
 	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, profiles_column_view);
 
 	gtk_widget_class_bind_template_child(widget_class, BookmarksDialog, login_password_entry);

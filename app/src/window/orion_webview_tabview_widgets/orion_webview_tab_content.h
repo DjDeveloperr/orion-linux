@@ -16,6 +16,8 @@ enum class UpdateBackend { no, yes };
 
 //should only ever be used from OrionWebviewTabView
 OrionWebviewTabContent* orion_webview_tab_content_new_from_dto(orion::TabDto dto, std::vector<orion::TabBackForwardListEntryDto> back_forward_list);
+OrionWebviewTabContent* orion_webview_tab_content_new_from_dto_lazy(
+    orion::TabDto dto, std::vector<orion::TabBackForwardListEntryDto> back_forward_list, bool lazy_restore);
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 OrionWebviewTabContent* orion_webview_tab_content_new_from_webview(orion::TabId id, OrionWebkitWebview* source);
 #endif
@@ -46,6 +48,11 @@ OrionWebviewTabView* orion_webview_tab_content_get_tabview(OrionWebviewTabConten
 bool orion_webview_tab_content_get_is_loading(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_is_on_custom_widget(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_suspended(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_is_lazy_unloaded(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_needs_wake(OrionWebviewTabContent* content);
+void orion_webview_tab_content_wake(OrionWebviewTabContent* content);
+void orion_webview_tab_content_mark_active(OrionWebviewTabContent* content);
+gint64 orion_webview_tab_content_get_last_active_monotonic_us(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_readerable(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_reader_mode_enabled(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_playing_audio(OrionWebviewTabContent* content);

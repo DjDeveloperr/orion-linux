@@ -83,3 +83,4 @@ void orion_webview_tab_view_load_bookmark_folder(OrionWebviewTabView* view, orio
 void orion_webview_tab_view_load_bookmark(OrionWebviewTabView* view, orion::BookmarkId id);
 OrionWebviewTabContent* orion_webview_tab_view_get_current_tab_content(OrionWebviewTabView* self);
 void orion_webview_tab_view_select_next_created_tab_with_id(OrionWebviewTabView* view, orion::TabId id);
+int orion_webview_tab_view_sleep_inactive_tabs(OrionWebviewTabView* view);

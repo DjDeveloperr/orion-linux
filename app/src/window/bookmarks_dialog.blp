@@ -19,8 +19,11 @@ SizeGroup {
 template $BookmarksDialog: Adw.Dialog {
   content-width: 1000;
   content-height: 700;
-  title: _("Bookmarks window");
+  title: _("Library");
   name: "bookmarks-dialog";
+  styles [
+    "cirrus-library-dialog",
+  ]
 
   Adw.NavigationSplitView {
     sidebar: Adw.NavigationPage navigationSidebar{
@@ -498,10 +501,10 @@ template $BookmarksDialog: Adw.Dialog {
                 }
               };
             }
-            content: Box { //inner table
+            content: Overlay extensions_overlay {
               vexpand:true;
               hexpand:true;
-              ScrolledWindow {
+              child: ScrolledWindow {
                 hexpand:true;
                 vexpand:true;
                 hscrollbar-policy:never;
@@ -589,6 +592,16 @@ template $BookmarksDialog: Adw.Dialog {
                   };
                   map => $on_extensions_list_view_map();
                 }
+              };
+              [overlay]
+              Box extensions_empty_container {
+                visible: false;
+                halign: center;
+                valign: center;
+                margin-start: 28;
+                margin-end: 28;
+                margin-top: 24;
+                margin-bottom: 24;
               }
             };
             [bottom]

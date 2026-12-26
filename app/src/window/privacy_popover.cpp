@@ -1,12 +1,14 @@
 #define ENABLE_VERBOSE_LOGS 0
 
+#include <glib/gi18n.h>
 #include <gtk/gtk.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "privacy_popover.h"
 #include "util/ref_util.h"
-#include "util/uri_util.h"
 #include "util/text_util.h"
+#include "util/uri_util.h"
 #include "window/main_window/main_window.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_content.h"
 
@@ -26,13 +28,12 @@ struct _PrivacyPopover
 {
     GtkPopover parent;
 
-#ifdef ENABLE_ADW_17_API
     GtkImage* website_icon;
     GtkLabel* website_label;
-    AdwToggleGroup* content_toggle_group;
-    AdwToggle* requests_toggle;
-    AdwToggle* trackers_toggle;
-    GtkListBox* content_list_box;
+    GtkLabel* tracker_count_badge;
+    GtkBox* segmented_slot;
+    GtkBox* content_box;
+    CirrusSegmented* content_segmented;
 
     std::vector<std::string> tracker_domains;
     std::string tracker_status_message;
@@ -43,14 +44,13 @@ struct _PrivacyPopover
     gulong resources_changed_handler;
     gulong loading_changed_handler;
     guint tracker_refresh_timeout_id;
-#endif
 };
 
 G_DEFINE_TYPE(PrivacyPopover, privacy_popover, GTK_TYPE_POPOVER)
 
-#ifdef ENABLE_ADW_17_API
-
 static constexpr guint TRACKER_REFRESH_DELAY_MS = 250;
+static constexpr guint TAB_TRACKERS = 0;
+static constexpr guint TAB_REQUESTS = 1;
 
 static void
 cancel_scheduled_tracker_refresh(PrivacyPopover* self)
@@ -191,21 +191,92 @@ bind_website_icon(PrivacyPopover* self, OrionWebviewTabContent* content)
 static void
 clear_content_list(PrivacyPopover* self)
 {
-    while (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(self->content_list_box)))
-        gtk_list_box_remove(self->content_list_box, child);
+    while (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(self->content_box)))
+        gtk_box_remove(self->content_box, child);
 }
 
 static void
-append_content_list_label(PrivacyPopover* self, const char* text)
+append_empty_state(
+    PrivacyPopover* self,
+    const char* icon_name,
+    const char* title,
+    const char* subtitle)
 {
-    GtkWidget* label = gtk_label_new(text);
-    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    gtk_widget_set_hexpand(box, TRUE);
+    gtk_widget_set_vexpand(box, TRUE);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(box, 18);
+    gtk_widget_set_margin_bottom(box, 18);
+    gtk_widget_set_margin_start(box, 12);
+    gtk_widget_set_margin_end(box, 12);
+
+    if (icon_name && *icon_name) {
+        GtkWidget* icon = gtk_image_new_from_icon_name(icon_name);
+        gtk_image_set_pixel_size(GTK_IMAGE(icon), 24);
+        gtk_widget_set_opacity(icon, 0.58);
+        gtk_box_append(GTK_BOX(box), icon);
+    }
+
+    if (title && *title) {
+        GtkWidget* title_lbl = gtk_label_new(title);
+        gtk_widget_add_css_class(title_lbl, "cirrus-row-title");
+        gtk_label_set_justify(GTK_LABEL(title_lbl), GTK_JUSTIFY_CENTER);
+        gtk_box_append(GTK_BOX(box), title_lbl);
+    }
+
+    if (subtitle && *subtitle) {
+        GtkWidget* sub_lbl = gtk_label_new(subtitle);
+        gtk_widget_add_css_class(sub_lbl, "cirrus-row-subtitle");
+        gtk_label_set_wrap(GTK_LABEL(sub_lbl), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(sub_lbl), 38);
+        gtk_label_set_justify(GTK_LABEL(sub_lbl), GTK_JUSTIFY_CENTER);
+        gtk_box_append(GTK_BOX(box), sub_lbl);
+    }
+
+    gtk_box_append(self->content_box, box);
+}
+
+static void
+append_tracker_row(PrivacyPopover* self, const std::string& domain, bool add_divider)
+{
+    if (add_divider) {
+        GtkWidget* sep = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+        gtk_widget_add_css_class(sep, "cirrus-row-divider");
+        gtk_widget_set_margin_start(sep, 8);
+        gtk_widget_set_margin_end(sep, 8);
+        gtk_box_append(self->content_box, sep);
+    }
+
+    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_set_hexpand(row, TRUE);
+    gtk_widget_add_css_class(row, "cirrus-setting-row");
+    gtk_widget_set_margin_top(row, 6);
+    gtk_widget_set_margin_bottom(row, 6);
+    gtk_widget_set_margin_start(row, 8);
+    gtk_widget_set_margin_end(row, 8);
+
+    GtkWidget* icon = gtk_image_new_from_icon_name("shield-safe-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 14);
+    gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
+    gtk_widget_set_opacity(icon, 0.65);
+    gtk_box_append(GTK_BOX(row), icon);
+
+    GtkWidget* label = gtk_label_new(domain.c_str());
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_margin_top(label, 6);
-    gtk_widget_set_margin_bottom(label, 6);
-    gtk_widget_set_margin_start(label, 10);
-    gtk_widget_set_margin_end(label, 10);
-    gtk_list_box_append(self->content_list_box, label);
+    gtk_widget_set_hexpand(label, TRUE);
+    gtk_widget_set_valign(label, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(label, "cirrus-row-title");
+    gtk_box_append(GTK_BOX(row), label);
+
+    GtkWidget* badge = gtk_label_new(_("Prevented"));
+    gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(badge, "cirrus-mono-badge");
+    gtk_box_append(GTK_BOX(row), badge);
+
+    gtk_box_append(self->content_box, row);
 }
 
 static void
@@ -213,40 +284,55 @@ render_active_report(PrivacyPopover* self)
 {
     clear_content_list(self);
 
-    if (adw_toggle_group_get_active(self->content_toggle_group) != 1) {
-        append_content_list_label(self, _("Blocked request details are not available yet."));
+    if (cirrus_segmented_get_selected(self->content_segmented) == TAB_REQUESTS) {
+        append_empty_state(
+            self,
+            "shield-safe-symbolic",
+            _("Blocked Requests"),
+            _("Blocked request details are not available yet."));
         return;
     }
 
     if (self->tracker_summary_loading) {
-        append_content_list_label(self, _("Loading tracker information…"));
+        append_empty_state(
+            self,
+            nullptr,
+            _("Checking Trackers…"),
+            _("Loading tracker information…"));
         return;
     }
 
     if (self->tracker_domains.empty()) {
-        append_content_list_label(
-            self,
-            self->tracker_status_message.empty()
-                ? _("No trackers found for this website.")
-                : self->tracker_status_message.c_str());
+        const char* subtitle = self->tracker_status_message.empty()
+            ? _("No known trackers were prevented on this website.")
+            : self->tracker_status_message.c_str();
+        const char* title = self->tracker_status_message.empty()
+            ? _("No Trackers Blocked")
+            : _("Tracking Prevention");
+        append_empty_state(self, "shield-safe-symbolic", title, subtitle);
         return;
     }
 
-    for (const std::string& domain : self->tracker_domains)
-        append_content_list_label(self, domain.c_str());
+    bool first = true;
+    for (const std::string& domain : self->tracker_domains) {
+        append_tracker_row(self, domain, !first);
+        first = false;
+    }
 }
 
 static void
 update_tracker_toggle_label(PrivacyPopover* self)
 {
     const int count = static_cast<int>(self->tracker_domains.size());
-    std::string text = orion::text::translatef("Blocked Trackers: %1$d", count);
-    adw_toggle_set_label(self->trackers_toggle, text.c_str());
+    std::string seg_text = orion::text::translatef("Trackers (%1$d)", count);
+    cirrus_segmented_set_label(self->content_segmented, TAB_TRACKERS, seg_text.c_str());
+
+    std::string badge_text = std::to_string(count);
+    gtk_label_set_text(self->tracker_count_badge, badge_text.c_str());
 }
 
 static void
-on_content_toggle_group_active_changed(
-    AdwToggleGroup*, GParamSpec*, PrivacyPopover* self)
+on_segmented_selected_changed(CirrusSegmented*, guint, PrivacyPopover* self)
 {
     render_active_report(self);
 }
@@ -361,17 +447,12 @@ get_itp_summary_ready_cb(GObject* source_object, GAsyncResult* result, gpointer 
 }
 
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-#endif // ENABLE_ADW_17_API
 
 GtkPopover*
 privacy_popover_new()
 {
     PrivacyPopover* self = PRIVACY_POPOVER(g_object_new(PRIVACY_POPOVER_TYPE, NULL));
-    
-    // Select trackers toggle by default for the time being until
-    // blocked requests toggle is implemeted
-    adw_toggle_group_set_active(self->content_toggle_group, 1);
-
+    cirrus_segmented_set_selected_immediate(self->content_segmented, TAB_TRACKERS);
     return GTK_POPOVER(self);
 }
 
@@ -381,7 +462,6 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
     g_return_if_fail(PRIVACY_IS_POPOVER(self));
     g_return_if_fail(MAIN_IS_WINDOW(main_window));
 
-#ifdef ENABLE_ADW_17_API
     cancel_scheduled_tracker_refresh(self);
     ++self->tracker_summary_generation;
     self->tracker_summary_loading = false;
@@ -392,7 +472,7 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
     set_current_tab_content(self, content);
     bind_website_icon(self, content);
     if (!content) {
-        gtk_label_set_label(self->website_label, "");
+        gtk_label_set_text(self->website_label, _("This Page"));
         self->tracker_status_message = _("No website is selected.");
         update_tracker_toggle_label(self);
         render_active_report(self);
@@ -403,7 +483,9 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     const std::string first_party_domain = orion::registrable_domain_from_uri(uri);
-    gtk_label_set_label(self->website_label, first_party_domain.c_str());
+    gtk_label_set_text(
+        self->website_label,
+        first_party_domain.empty() ? _("This Page") : first_party_domain.c_str());
 
     if (first_party_domain.empty()) {
         self->tracker_status_message = _("Tracker information is unavailable for this page.");
@@ -431,7 +513,8 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
     }
 
     self->tracker_summary_loading = true;
-    adw_toggle_set_label(self->trackers_toggle, _("Loading trackers…"));
+    cirrus_segmented_set_label(self->content_segmented, TAB_TRACKERS, _("Trackers (…)"));
+    gtk_label_set_text(self->tracker_count_badge, "…");
     render_active_report(self);
 
     auto* request = new TrackerSummaryRequest {
@@ -443,39 +526,52 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
     webkit_network_session_get_itp_summary(
         network_session, nullptr, get_itp_summary_ready_cb, request);
 #else
-    gtk_label_set_label(self->website_label, uri.c_str());
+    gtk_label_set_text(self->website_label, uri.empty() ? _("This Page") : uri.c_str());
     self->tracker_status_message = _("Tracker information is unavailable in this build.");
     update_tracker_toggle_label(self);
     render_active_report(self);
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-#else
-    (void)main_window;
-#endif // ENABLE_ADW_17_API
 }
 
 static void
 privacy_popover_init(PrivacyPopover* self)
 {
-#ifdef ENABLE_ADW_17_API
     std::construct_at(&self->tracker_domains);
     std::construct_at(&self->tracker_status_message);
     g_weak_ref_init(&self->current_tab_content, nullptr);
-#endif
+
     gtk_widget_init_template(GTK_WIDGET(self));
+
+    GtkWidget* seg = cirrus_segmented_new();
+    gtk_widget_set_hexpand(seg, TRUE);
+    cirrus_segmented_append(CIRRUS_SEGMENTED(seg), _("Trackers (0)"));
+    cirrus_segmented_append(CIRRUS_SEGMENTED(seg), _("Requests (–)"));
+    cirrus_segmented_set_selected_immediate(CIRRUS_SEGMENTED(seg), TAB_TRACKERS);
+    g_signal_connect(seg, "selected-changed", G_CALLBACK(on_segmented_selected_changed), self);
+    gtk_box_append(self->segmented_slot, seg);
+    self->content_segmented = CIRRUS_SEGMENTED(seg);
+
+    render_active_report(self);
+}
+
+static void
+privacy_popover_dispose(GObject* object)
+{
+    PrivacyPopover* self = PRIVACY_POPOVER(object);
+    cancel_scheduled_tracker_refresh(self);
+    set_current_tab_content(self, nullptr);
+    unbind_website_icon(self);
+    gtk_widget_dispose_template(GTK_WIDGET(self), PRIVACY_POPOVER_TYPE);
+    G_OBJECT_CLASS(privacy_popover_parent_class)->dispose(object);
 }
 
 static void
 privacy_popover_finalize(GObject* object)
 {
-#ifdef ENABLE_ADW_17_API
     PrivacyPopover* self = PRIVACY_POPOVER(object);
-    cancel_scheduled_tracker_refresh(self);
-    set_current_tab_content(self, nullptr);
     g_weak_ref_clear(&self->current_tab_content);
-    unbind_website_icon(self);
     std::destroy_at(&self->tracker_domains);
     std::destroy_at(&self->tracker_status_message);
-#endif
     G_OBJECT_CLASS(privacy_popover_parent_class)->finalize(object);
 }
 
@@ -483,20 +579,16 @@ static void
 privacy_popover_class_init(PrivacyPopoverClass* klass)
 {
     GObjectClass* object_class = G_OBJECT_CLASS(klass);
+    object_class->dispose = privacy_popover_dispose;
     object_class->finalize = privacy_popover_finalize;
 
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
     gtk_widget_class_set_template_from_resource(
         widget_class, GRESOURCE_PREFIX "/src/window/privacy_popover.ui");
 
-#ifdef ENABLE_ADW_17_API
     gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, website_icon);
     gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, website_label);
-    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, content_toggle_group);
-    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, requests_toggle);
-    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, trackers_toggle);
-    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, content_list_box);
-    gtk_widget_class_bind_template_callback(
-        widget_class, on_content_toggle_group_active_changed);
-#endif
+    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, tracker_count_badge);
+    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, segmented_slot);
+    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, content_box);
 }

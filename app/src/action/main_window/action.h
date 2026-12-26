@@ -129,6 +129,7 @@ void toggle_reader(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 void exit_reader_mode(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void show_tab_overview(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void show_downloads(GSimpleAction* self, GVariant* parameter, gpointer user_data);
+void task_manager(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void toggle_focus_mode(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void stop(GSimpleAction* self, GVariant* parameter, gpointer user_data);
 void reload_this_page(GSimpleAction* self, GVariant* parameter, gpointer user_data);

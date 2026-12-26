@@ -57,6 +57,7 @@
 #include "window/add_bookmark_dialog.h"
 #include "window/add_bookmarks_for_tabs_dialog.h"
 #include "window/clear_history_dialog.h"
+#include "window/task_manager_dialog.h"
 #include "window/import_from_url_dialog.h"
 #include "window/customize_toolbar_dialog.h"
 #include "window/low_power_mode_dialog.h"
@@ -3313,6 +3314,13 @@ clear_history(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
     MainWindow* win = MAIN_WINDOW(user_data);
 	adw_dialog_present(clear_history_dialog_new(), GTK_WIDGET(win));
+}
+
+void
+task_manager(GSimpleAction* self, GVariant* parameter, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    adw_dialog_present(cirrus_task_manager_dialog_new(win), GTK_WIDGET(win));
 }
 
 void

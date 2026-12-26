@@ -71,6 +71,7 @@ static const std::vector<ActionAccel> action_accels
 	{ "win.toggle-reader", {"<Shift><Super>r"}, GTK_PHASE_CAPTURE }, // Show Reader menu item
 	{ "win.show-tab-overview", {"<Control><Super>t"}, GTK_PHASE_CAPTURE }, // cannot use "overview.open" action directly here
 	{ "win.show-downloads", {"<Control>j"}, GTK_PHASE_CAPTURE },
+	{ "win.task-manager", {"<Shift>Escape"}, GTK_PHASE_CAPTURE },
 	{ "win.toggle-focus-mode", {"<Shift><Super>f"} },
 	{ "win.stop", {"Escape"} },
 	{ "win.reload-this-page", {"<Control>r", "F5"}, GTK_PHASE_CAPTURE },

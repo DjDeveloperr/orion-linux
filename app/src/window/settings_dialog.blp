@@ -15,11 +15,14 @@ template $SettingsDialog: Adw.Dialog {
   height-request:-1;
   title: _("Settings");
   name: "settings-dialog";
+  styles [
+    "cirrus-settings-dialog",
+  ]
   hexpand:true;
   halign:fill;
 
   Adw.ToolbarView {
-    top-bar-style: raised;
+    top-bar-style: flat;
 
     [top]
     Adw.HeaderBar {
@@ -28,6 +31,9 @@ template $SettingsDialog: Adw.Dialog {
     [top]
     ScrolledWindow {
       propagate-natural-width: true;
+      propagate-natural-height: true;
+      vscrollbar-policy: never;
+      hscrollbar-policy: automatic;
       hexpand:true;
       halign:fill;
       valign:center;
@@ -287,7 +293,7 @@ template $SettingsDialog: Adw.Dialog {
                       }
                       StringList {
                         strings [
-                          _("After Orion exits"),
+                          _("After Cirrus exits"),
                           _("Upon successful download"),
                           _("Manually"),
                         ]
@@ -388,7 +394,7 @@ template $SettingsDialog: Adw.Dialog {
                   hexpand:true;
                   wrap:true;
                   use-markup:true;
-                  label:_("Orion translations are done by the community, if you wish to contribute, <a href=\"https://kagi.com\">click here</a>"); //TODO: correct link
+                  label:_("Cirrus translations are done by the community, if you wish to contribute, <a href=\"https://kagi.com\">click here</a>"); //TODO: correct link
                 }
               }
 
@@ -887,6 +893,7 @@ template $SettingsDialog: Adw.Dialog {
 
 
               Box settingLabelAP7 {
+                visible: false;
                 layout {
                   row:9;
                   column:0;
@@ -898,6 +905,7 @@ template $SettingsDialog: Adw.Dialog {
                 }
               }
               Box box29{
+                visible: false;
                 layout {
                   row:9;
                   column:1;
@@ -906,7 +914,7 @@ template $SettingsDialog: Adw.Dialog {
                 spacing:20;
                 hexpand:false;
                 halign:start;
-                ToggleButton app_icon_button_a { //TODO: get icons
+                ToggleButton app_icon_button_a {
                   styles [
                     "app-icon-button"
                   ]
@@ -914,14 +922,14 @@ template $SettingsDialog: Adw.Dialog {
                   Image {
                     halign: center;
                     pixel-size:50;
-                    icon-name: "orion-logo";
+                    icon-name: "cirrus-logo";
                   }
                   action-name: "win.app-icon-setting";
                   action-target: "'orion-logo-a'";
                   map => $on_app_icon_radio_buttons_map();
                 }
 
-                ToggleButton app_icon_button_b { //TODO: get icons
+                ToggleButton app_icon_button_b {
                   styles [
                     "app-icon-button"
                   ]
@@ -929,13 +937,13 @@ template $SettingsDialog: Adw.Dialog {
                   Image {
                     halign: center;
                     pixel-size:50;
-                    icon-name: "orion-logo";
+                    icon-name: "cirrus-logo";
                   }
                   action-name: "win.app-icon-setting";
                   action-target: "'orion-logo-b'";
                 }
 
-                ToggleButton app_icon_button_c { //TODO: get icons
+                ToggleButton app_icon_button_c {
                   styles [
                     "app-icon-button"
                   ]
@@ -943,7 +951,7 @@ template $SettingsDialog: Adw.Dialog {
                   Image {
                     halign: center;
                     pixel-size:50;
-                    icon-name: "orion-logo";
+                    icon-name: "cirrus-logo";
                   }
                   action-name: "win.app-icon-setting";
                   action-target: "'orion-logo-c'";
@@ -995,81 +1003,10 @@ template $SettingsDialog: Adw.Dialog {
                   column:1;
                 }
                 margin-bottom:15;
-                Box {
-                  homogeneous:true;
-                  spacing:20;
-                  hexpand:false;
-                  ToggleButton tab_layout_button_a { //TODO: get icons
-                    active: true;
-                    styles [
-                      "tab-style-toggle-button",
-                    ]
-                    Box {
-                      orientation: vertical;
-                      halign: center;
-
-                      Image {
-                        halign: center;
-                        pixel-size:64;
-                        icon-name: "orion-logo";
-                      }
-
-                      Label {
-                        halign: center;
-                        label: _("Standard");
-                      }
-                    }
-                    action-name: "win.tab-layout-setting";
-                    action-target: "'standard'";
-                  }
-
-                  ToggleButton tab_layout_button_b { //TODO: get icons
-                    styles [
-                      "tab-style-toggle-button",
-                    ]
-                    group: tab_layout_button_a;
-                    Box {
-                      orientation: vertical;
-                      halign: center;
-
-                      Image {
-                        halign: center;
-                        pixel-size:64;
-                        icon-name: "orion-logo";
-                      }
-
-                      Label {
-                        halign: center;
-                        label: _("Compact");
-                      }
-                    }
-                    action-name: "win.tab-layout-setting";
-                    action-target: "'compact'";
-                  }
-
-                  ToggleButton tab_layout_button_c { //TODO: get icons
-                    styles [
-                      "tab-style-toggle-button",
-                    ]
-                    group: tab_layout_button_a;
-                    Box {
-                      orientation: vertical;
-                      halign: center;
-
-                      Image {
-                        halign: center;
-                        pixel-size:64;
-                        icon-name: "orion-logo";
-                      }
-
-                      Label {
-                        halign: center;
-                        label: _("Vertical");
-                      }
-                    }
-                    action-name: "win.tab-layout-setting";
-                    action-target: "'vertical'";
-                  }
+                Box tab_layout_preview_box {
+                  spacing: 14;
+                  hexpand: false;
+                  halign: start;
                 }
               }
 
@@ -1812,7 +1749,7 @@ template $SettingsDialog: Adw.Dialog {
                   column:1;
                 }
                 CheckButton offerToAutofillCheckButton {
-                  label:_("Offer to AutoFill passwords from Orion's Libsecret storage");
+                  label:_("Offer to AutoFill passwords from Cirrus’s Libsecret storage");
                   map => $on_offer_to_autofill_from_orion_keychain_check_button_map();
                   toggled => $on_offer_to_autofill_from_orion_keychain_check_button_toggled();
                 }
@@ -1830,7 +1767,7 @@ template $SettingsDialog: Adw.Dialog {
                       row:1;
                       column:0;
                     }
-                    label:_("Offer to save passwords to Orion's Libsecret storage");
+                    label:_("Offer to save passwords to Cirrus’s Libsecret storage");
                     map => $on_offer_to_save_to_orion_keychain_check_button_map();
                     toggled => $on_offer_to_save_to_orion_keychain_check_button_toggled();
                   }
@@ -1991,7 +1928,7 @@ template $SettingsDialog: Adw.Dialog {
                       _("After six months"),
                       _("After one year"),
                       // separator
-                      _("After Orion exits"),
+                      _("After Cirrus exits"),
                       _("Manually"),
                     ]
                   };
@@ -2031,7 +1968,7 @@ template $SettingsDialog: Adw.Dialog {
                       _("After six months"),
                       _("After one year"),
                       // separator
-                      _("After Orion exits"),
+                      _("After Cirrus exits"),
                       _("Manually"),
                     ]
                   };
@@ -2479,7 +2416,7 @@ template $SettingsDialog: Adw.Dialog {
                   halign:fill;
                   hexpand:true;
                   wrap:true;
-                  label:_("Orion can make any bookmark into a search engine with quick searches. <a href=\"https://help.kagi.com/orion/features/quick-searches.html\">Learn more</a>.");
+                  label:_("Cirrus can make any bookmark into a search engine with quick searches. <a href=\"https://help.kagi.com/orion/features/quick-searches.html\">Learn more</a>.");
                   activate-link => $on_search_learn_more_link_activated();
                 }
               }
@@ -3340,7 +3277,7 @@ template $SettingsDialog: Adw.Dialog {
                     ]
                     margin-start:24;
                     use-markup:true;
-                    label:_("Read more about <a href=\"https://kagi.com/\">web extensions support</a> in Orion"); //TODO: correct link
+                    label:_("Read more about <a href=\"https://kagi.com/\">web extensions support</a> in Cirrus"); //TODO: correct link
                   }
                 }
               }
@@ -3365,171 +3302,6 @@ template $SettingsDialog: Adw.Dialog {
       // Label advancedTab{
       //   label: _("Advanced");
       // } //End of Advanced tab
-
-      StackPage {
-        name: "plus_tab";
-        title: _("Plus");
-        child: ScrolledWindow {
-          propagate-natural-width: true;
-          propagate-natural-height: true;
-          Grid { //Plus tab
-            halign:center;
-            margin-top:40;
-            Grid {
-              halign:center;
-              layout {
-                row:0;
-                column:0;
-              }
-              row-spacing:5;
-              Image {
-                layout {
-                  row: 0;
-                  column: 0;
-                }
-                name: "orion-logo";
-                icon-name: "orion-logo";
-                pixel-size: 196;
-                margin-bottom:15;
-                halign:center;
-              }
-              Label {
-                layout {
-                  row:1;
-                  column:0;
-                }
-                styles [
-                  "gray-text",
-                ]
-                halign: center;
-                label:_("Current plan:");
-              }
-              Label {
-                layout {
-                  row:2;
-                  column:0;
-                }
-                styles [
-                  "bold-text"
-                ]
-                halign: center;
-                margin-bottom:5;
-                label:_("Free");
-              }
-              Button {
-                layout {
-                  row:3;
-                  column:0;
-                }
-                styles [
-                  "restore-purchases-button",
-                ]
-                halign: center;
-                label:_("Restore Purchase");
-                clicked => $on_restore_purchase_clicked();
-              }
-            }
-            Grid {
-              halign:center;
-              layout {
-                row:0;
-                column:1;
-              }
-              row-spacing:20;
-              Box {
-                layout {
-                  row:0;
-                  column:0;
-                }
-                halign:start;
-                Label {
-                  xalign:0;
-                  natural-wrap-mode:inherit;
-                  halign:fill;
-                  hexpand:true;
-                  wrap:true;
-                  wrap-mode:word_char;
-                  max-width-chars:65;
-                  label:_("Since we are self-funded and only generate revenue from our users directly, we currently offer Orion as a subscripion to cover the cost of development.");
-                }
-              }
-              Box box90{
-                layout {
-                  row:1;
-                  column:0;
-                }
-                halign:start;
-                orientation:vertical;
-                spacing:10;
-                Label {
-                  halign:start;
-                  margin-bottom:10;
-                  label:_("Orion+ gets you the following perks:");
-                }
-                Box box91{
-                  halign:start;
-                  Image {
-                    icon-name:"star-outline-thick-symbolic";
-                    pixel-size:20;
-                  }
-                  Label {
-                    label:_("Special Orion+ App icons");
-                    margin-start: 4;
-                  }
-                }
-                Box box92{
-                  halign:start;
-                  Image {
-                    icon-name:"star-outline-thick-symbolic";
-                    pixel-size:20;
-                  }
-                  Label {
-                    label:_("Access to Orion Release Candidate and Beta versions");
-                    margin-start: 4;
-                  }
-                }
-                Box box93{
-                  halign:start;
-                  Image {
-                    icon-name:"star-outline-thick-symbolic";
-                    pixel-size:20;
-                  }
-                  Label {
-                    label:_("Access to Orion iOS TestFlight");
-                    margin-start: 4;
-                  }
-                }
-                Box box95{
-                  halign:start;
-                  Image {
-                    icon-name:"star-outline-thick-symbolic";
-                    pixel-size:20;
-                  }
-                  Label {
-                    label:_("Your voice has more weight influencing Orion's product roadmap");
-                    margin-start: 4;
-                  }
-                }
-              }
-              Button {
-                layout {
-                  row:2;
-                  column:0;
-                }
-                halign:start;
-                label: _("Get Orion+");
-                styles ["suggested-action"]
-                action-name: "win.get-orion-plus";
-              }
-            }
-          }
-        };
-      }
-
-      // [tab]
-      // Label plusTab{
-      //   label: _("Plus");
-      // } //end of Plus tab
     };
   }
 }

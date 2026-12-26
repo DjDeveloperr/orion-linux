@@ -1,8 +1,12 @@
 #define ENABLE_VERBOSE_LOGS 0
 
 #include <gtk/gtk.h>
+#include <cstdio>
 #include <cstring>
 #include <list>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include <common/src/log.h>
 #include <common/src/uri.h>
@@ -70,6 +74,8 @@ struct _OrionWebviewTabView
     bool any_tab_playing_audio = false;
     bool any_tab_playing_audio_unmuted = false;
 
+    guint idle_discard_timer_id = 0;
+
     CppWrapper cpp_data;
 };
 
@@ -98,6 +104,133 @@ G_DEFINE_TYPE(OrionWebviewTabView, orion_webview_tab_view, ADW_TYPE_BIN)
 // Predeclarations of private methods
 static void
 sync_selected_page_to_backend(AdwTabView* view, GParamSpec* pspec, gpointer user_data);
+
+static void
+trim_heap_if_supported()
+{
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
+}
+
+static bool
+is_system_memory_pressure_high()
+{
+    FILE* fp = std::fopen("/proc/meminfo", "r");
+    if (!fp) return false;
+
+    unsigned long long mem_total_kb = 0;
+    unsigned long long mem_available_kb = 0;
+    char line[256];
+    while (std::fgets(line, sizeof(line), fp))
+    {
+        if (mem_total_kb == 0 && std::strncmp(line, "MemTotal:", 9) == 0)
+        {
+            std::sscanf(line + 9, "%llu", &mem_total_kb);
+        }
+        else if (mem_available_kb == 0 && std::strncmp(line, "MemAvailable:", 13) == 0)
+        {
+            std::sscanf(line + 13, "%llu", &mem_available_kb);
+        }
+        if (mem_total_kb > 0 && mem_available_kb > 0)
+        {
+            break;
+        }
+    }
+    std::fclose(fp);
+
+    if (mem_total_kb == 0) return false;
+    return (static_cast<double>(mem_available_kb) / static_cast<double>(mem_total_kb)) < 0.20;
+}
+
+static bool
+is_page_eligible_for_background_sleep(AdwTabView* tab_view, AdwTabPage* page, OrionWebviewTabContent** out_content)
+{
+    if (!tab_view || !page) return false;
+    if (adw_tab_view_get_selected_page(tab_view) == page) return false;
+    if (adw_tab_page_get_pinned(page)) return false;
+
+    GtkWidget* child = adw_tab_page_get_child(page);
+    if (!child || !ORION_IS_WEBVIEW_TAB_CONTAINER(child)) return false;
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(ORION_WEBVIEW_TAB_CONTAINER(child));
+    if (!content) return false;
+    if (orion_webview_tab_content_get_is_suspended(content)) return false;
+    if (orion_webview_tab_content_is_on_custom_widget(content)) return false;
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    if (!orion_webview_tab_content_get_webview(content)) return false;
+#endif
+    if (orion_webview_tab_content_get_is_playing_audio(content) && !orion_webview_tab_content_get_is_muted(content))
+        return false;
+    if (orion_webview_tab_content_get_is_capturing_media(content) ||
+        orion_webview_tab_content_get_is_capturing_camera(content) ||
+        orion_webview_tab_content_get_is_capturing_microphone(content) ||
+        orion_webview_tab_content_get_is_capturing_display(content))
+        return false;
+
+    if (out_content) *out_content = content;
+    return true;
+}
+
+int
+orion_webview_tab_view_sleep_inactive_tabs(OrionWebviewTabView* view)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_VIEW(view), 0);
+    if (!view->tab_view) return 0;
+
+    int suspended_count = 0;
+    const int n_pages = adw_tab_view_get_n_pages(view->tab_view);
+    for (int i = 0; i < n_pages; ++i)
+    {
+        AdwTabPage* page = adw_tab_view_get_nth_page(view->tab_view, i);
+        OrionWebviewTabContent* content = nullptr;
+        if (!is_page_eligible_for_background_sleep(view->tab_view, page, &content)) continue;
+        orion_webview_tab_content_suspend_webview(content);
+        ++suspended_count;
+    }
+    if (suspended_count > 0)
+    {
+        trim_heap_if_supported();
+    }
+    return suspended_count;
+}
+
+static gboolean
+on_idle_discard_sweep_timer(gpointer user_data)
+{
+    OrionWebviewTabView* view = ORION_WEBVIEW_TAB_VIEW(user_data);
+    if (!view || !view->tab_view) return G_SOURCE_REMOVE;
+
+    const bool high_pressure = is_system_memory_pressure_high();
+    constexpr gint64 kNormalIdleThresholdUs = 30LL * 60LL * G_USEC_PER_SEC;
+    constexpr gint64 kPressureIdleThresholdUs = 10LL * 60LL * G_USEC_PER_SEC;
+    const gint64 threshold_us = high_pressure ? kPressureIdleThresholdUs : kNormalIdleThresholdUs;
+    const gint64 now_us = g_get_monotonic_time();
+
+    int discarded = 0;
+    const int n_pages = adw_tab_view_get_n_pages(view->tab_view);
+    for (int i = 0; i < n_pages; ++i)
+    {
+        AdwTabPage* page = adw_tab_view_get_nth_page(view->tab_view, i);
+        OrionWebviewTabContent* content = nullptr;
+        if (!is_page_eligible_for_background_sleep(view->tab_view, page, &content)) continue;
+
+        const gint64 last_active_us = orion_webview_tab_content_get_last_active_monotonic_us(content);
+        if (last_active_us > 0 && (now_us - last_active_us) >= threshold_us)
+        {
+            orion_webview_tab_content_suspend_webview(content);
+            ++discarded;
+        }
+    }
+
+    if (discarded > 0)
+    {
+        orion::log_debug(
+            "on_idle_discard_sweep_timer: discarded %d idle background tab(s) (high_pressure=%d)",
+            discarded, high_pressure ? 1 : 0);
+        trim_heap_if_supported();
+    }
+    return G_SOURCE_CONTINUE;
+}
 
 //region Externally usable methods
 
@@ -649,9 +782,15 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
     orion::gtk::GObjectPtr prev_selected_child_strong = view->cpp_data.prev_selected_page_child_weak.lock();
     if(prev_selected_child_strong)
     {
-        if (!overview_open && ORION_IS_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get())) {
-            orion_webview_tab_container_capture_thumbnail(
-                ORION_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get()));
+        if (ORION_IS_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get())) {
+            OrionWebviewTabContainer* prev_container =
+                ORION_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get());
+            if (OrionWebviewTabContent* prev_content = orion_webview_tab_container_get_content(prev_container)) {
+                orion_webview_tab_content_mark_active(prev_content);
+            }
+            if (!overview_open) {
+                orion_webview_tab_container_capture_thumbnail(prev_container);
+            }
         }
         g_signal_handlers_disconnect_by_data(prev_selected_child_strong.get(), view);
     }
@@ -677,8 +816,14 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
         }, weak);
     }
 
-    OrionWebviewTabContent* content = orion_webview_tab_view_get_current_tab_content(view);
+    OrionWebviewTabContent* content = ORION_IS_WEBVIEW_TAB_CONTAINER(child)
+        ? orion_webview_tab_container_ensure_content_attached(ORION_WEBVIEW_TAB_CONTAINER(child))
+        : orion_webview_tab_view_get_current_tab_content(view);
     if (content) {
+        orion_webview_tab_content_mark_active(content);
+        if (orion_webview_tab_content_needs_wake(content)) {
+            orion_webview_tab_content_wake(content);
+        }
         bool edit_text_on_page = orion_webview_tab_content_get_edit_text_on_page(content);
         GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(view));
         if (root && MAIN_IS_WINDOW(root)) {
@@ -829,7 +974,10 @@ sync_selected_page_to_backend(AdwTabView* view, GParamSpec* pspec, gpointer user
                         auto win_ptr = win_weak.lock();
                         if (!win_ptr) return;
                         MainWindow* win = MAIN_WINDOW(win_ptr.get());
-                        main_window_reload_tab_by_tab_id(win, tab_id);
+                        OrionWebviewTabContent* tc = main_window_get_orion_webview_tab_content_by_tab_id(win, tab_id);
+                        if (tc && orion_webview_tab_content_needs_wake(tc)) {
+                            orion_webview_tab_content_wake(tc);
+                        }
                     });
                 }
             });
@@ -925,12 +1073,14 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                                 AdwTabPage* pg = ADW_TAB_PAGE(p.get());
                                 if (adw_tab_view_get_page_position(tv, pg) >= 0) {
                                     adw_tab_view_close_page_finish(tv, pg, true);
+                                    trim_heap_if_supported();
                                 }
                             });
                             return;
                         }
                         if (adw_tab_view_get_page_position(self, page) >= 0) {
                             adw_tab_view_close_page_finish(self, page, true);
+                            trim_heap_if_supported();
                         }
                         if (close_window_with_last_tab)
                         {
@@ -965,6 +1115,9 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                 AdwTabPage* pg = ADW_TAB_PAGE(page_strong.get());
                 if (adw_tab_view_get_page_position(tv, pg) >= 0) {
                     adw_tab_view_close_page_finish(tv, pg, db_ok);
+                    if (db_ok) {
+                        trim_heap_if_supported();
+                    }
                 }
             }
         };
@@ -1239,7 +1392,8 @@ orion_webview_tab_view_set_reload_button(OrionWebviewTabView* view, GtkButton* b
 }
 
 static AdwTabPage*
-orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDto& tab, bool animate_open = false)
+orion_webview_tab_view_insert_page(
+    OrionWebviewTabView* view, const orion::TabDto& tab, bool animate_open = false, bool lazy_restore = false)
 {
     orion::log_verbose("orion_webview_tab_view_insert_page: seq_num=%f", tab.seq_num);
     int len = adw_tab_view_get_n_pages(view->tab_view);
@@ -1273,12 +1427,25 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
     if(!content)
     {
         orion::gtk::WeakRefWrapper container_weak(container);
-        global_core_api->get_tab_back_forward_list_entries(tab.id, [tab, container_weak](orion::GetTabBackForwardListReply reply){
+        orion::gtk::WeakRefWrapper view_weak(view);
+        global_core_api->get_tab_back_forward_list_entries(
+            tab.id,
+            [tab, container_weak, view_weak, lazy_restore](orion::GetTabBackForwardListReply reply){
             VERIFY_LOG(reply.err);
 
             auto container_strong = container_weak.lock();
             if(!container_strong) return;
             OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(container_strong.get());
+
+            bool is_selected_page = false;
+            if (auto view_strong = view_weak.lock()) {
+                OrionWebviewTabView* tv = ORION_WEBVIEW_TAB_VIEW(view_strong.get());
+                AdwTabPage* sel = adw_tab_view_get_selected_page(tv->tab_view);
+                if (sel && adw_tab_page_get_child(sel) == GTK_WIDGET(container)) {
+                    is_selected_page = true;
+                }
+            }
+            const bool effective_lazy = lazy_restore && !is_selected_page;
 
             OrionApp* app = ORION_APP(g_application_get_default());
             OrionWebviewTabContent* content = orion_app_get_shared_tab(app, tab.id);
@@ -1292,15 +1459,24 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
                 {
                     orion_webview_tab_container_set_child_content(container, content);
                 }
+                if (is_selected_page && orion_webview_tab_content_needs_wake(content))
+                {
+                    orion_webview_tab_content_wake(content);
+                }
             }
             else
             {
-                content = g_object_ref_sink(orion_webview_tab_content_new_from_dto(tab, reply.entries));
+                content = g_object_ref_sink(
+                    orion_webview_tab_content_new_from_dto_lazy(tab, reply.entries, effective_lazy));
                 defer([content]{ g_object_unref(content); });
                 orion_app_add_shared_pinned_tab(app, content);
-                // Newly created tab content has no parent yet; always attach it immediately so restored tabs
-                // initialize and load even if Dew relaunched unfocused or before Wayland activation arrives.
+                // Newly created tab content has no parent yet; attach it immediately so tab bar/sidebar
+                // show its saved title/URL/favicon without spawning WebProcesses for lazy background tabs.
                 orion_webview_tab_container_set_child_content(container, content);
+                if (is_selected_page && orion_webview_tab_content_needs_wake(content))
+                {
+                    orion_webview_tab_content_wake(content);
+                }
             }
         });
     }
@@ -1650,7 +1826,12 @@ orion_webview_tab_view_load_uri(OrionWebviewTabView* view, orion::Uri uri)
 }
 
 static void
-orion_webview_tab_view_load_tab_from_dto(OrionWebviewTabView* view, const orion::TabDto& dto, bool set_selected, bool animate_open = false)
+orion_webview_tab_view_load_tab_from_dto(
+    OrionWebviewTabView* view,
+    const orion::TabDto& dto,
+    bool set_selected,
+    bool animate_open = false,
+    bool lazy_restore = false)
 {
     orion::log_verbose("orion_webview_tab_view_load_tab_from_dto: id=%d seq_num=%f is_pinned=%d",
         dto.id, dto.seq_num, dto.is_pinned
@@ -1659,7 +1840,7 @@ orion_webview_tab_view_load_tab_from_dto(OrionWebviewTabView* view, const orion:
 
 
     g_signal_handlers_block_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_page_attached, NULL);
-    AdwTabPage* new_page = orion_webview_tab_view_insert_page(view, dto, animate_open);
+    AdwTabPage* new_page = orion_webview_tab_view_insert_page(view, dto, animate_open, lazy_restore);
     g_signal_connect(new_page, "notify::pinned", G_CALLBACK(on_tab_page_pinned_changed), view);
     g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_page_attached, NULL);
     if(set_selected) adw_tab_view_set_selected_page(view->tab_view, new_page);
@@ -1814,6 +1995,7 @@ orion_webview_tab_view_force_close_page_silent(OrionWebviewTabView* view, AdwTab
         adw_tab_view_set_page_pinned(view->tab_view, page, false);
         adw_tab_view_close_page(view->tab_view, page);
         g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_close_page, NULL);
+        trim_heap_if_supported();
     }
 }
 
@@ -1946,7 +2128,16 @@ orion_webview_tab_view_handle_tab_change(OrionWebviewTabView* view, const orion:
                             orion::log_verbose("orion_webview_tab_view_handle_tab_change: tab_id=%lld is_suspended=%d->%d",
                                 tab_updated.id, orion_webview_tab_container_get_is_suspended(container), tab_updated.is_suspended
                             );
-                            orion_webview_tab_container_set_content_is_suspended(container, tab_updated.is_suspended);
+                            OrionWebviewTabContent* tab_content = orion_webview_tab_container_get_content(container);
+                            if (tab_updated.is_suspended) {
+                                if (tab_content) {
+                                    orion_webview_tab_content_suspend_webview(tab_content);
+                                } else {
+                                    orion_webview_tab_container_set_content_is_suspended(container, true);
+                                }
+                            } else if (!tab_content || !orion_webview_tab_content_is_lazy_unloaded(tab_content)) {
+                                orion_webview_tab_container_set_content_is_suspended(container, false);
+                            }
                         }
                         
                         if (tab_updated.parent_tab_id != orion_webview_tab_container_get_parent_id(container)) {
@@ -2013,6 +2204,7 @@ orion_webview_tab_view_init_from_tabs(OrionWebviewTabView* view, const std::vect
         OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(adw_tab_view_get_nth_page(view->tab_view, i)));
         existing_ids.push_back(orion_webview_tab_container_get_id(container));
     }
+    g_signal_handlers_block_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)on_page_selected, NULL);
     g_signal_handlers_block_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)on_tab_view_page_attached, NULL);
     g_signal_handlers_block_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)sync_selected_page_to_backend, NULL);
     for(const std::vector<orion::TabDto>* val : tabs)
@@ -2022,7 +2214,9 @@ orion_webview_tab_view_init_from_tabs(OrionWebviewTabView* view, const std::vect
             auto it = std::find(existing_ids.cbegin(), existing_ids.cend(), tab.id);
             if(it == existing_ids.cend())
             {
-                orion_webview_tab_view_load_tab_from_dto(view, tab, tab.id == selected_tab);
+                const bool is_selected = (tab.id == selected_tab);
+                orion_webview_tab_view_load_tab_from_dto(
+                    view, tab, is_selected, /*animate_open=*/false, /*lazy_restore=*/!is_selected);
                 existing_ids.push_back(tab.id);
             }
             else
@@ -2031,8 +2225,13 @@ orion_webview_tab_view_init_from_tabs(OrionWebviewTabView* view, const std::vect
             }
         }
     }
+    g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)on_page_selected, NULL);
     g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)on_tab_view_page_attached, NULL);
     g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (gpointer)sync_selected_page_to_backend, NULL);
+    if (adw_tab_view_get_selected_page(view->tab_view) != nullptr)
+    {
+        on_page_selected(view->tab_view, nullptr, view);
+    }
 }
 
 static void
@@ -2348,6 +2547,11 @@ orion_webview_tab_view_dispose(GObject* object)
     orion::log_verbose("orion_webview_tab_view_dispose: object=%p", object);
 
     OrionWebviewTabView* self = ORION_WEBVIEW_TAB_VIEW(object);
+    if (self->idle_discard_timer_id != 0)
+    {
+        g_source_remove(self->idle_discard_timer_id);
+        self->idle_discard_timer_id = 0;
+    }
     if(self->cpp_data.tabs_change_observer.has_value())
     {
         global_core_api->tabs_change().remove_observer(self->cpp_data.tabs_change_observer.value());
@@ -2398,6 +2602,9 @@ orion_webview_tab_view_init(OrionWebviewTabView* self)
     GMenu* menu = g_menu_new();
     defer([menu]{ g_object_unref(menu); });
     adw_tab_view_set_menu_model(self->tab_view, G_MENU_MODEL(menu));
+
+    self->idle_discard_timer_id = g_timeout_add_seconds_full(
+        G_PRIORITY_LOW, 300, on_idle_discard_sweep_timer, self, nullptr);
 }
 static void
 orion_webview_tab_view_set_property(GObject* object, guint prop_id, const GValue* value, GParamSpec* pspec)

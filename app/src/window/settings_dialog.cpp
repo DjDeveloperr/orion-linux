@@ -27,12 +27,12 @@
 #include "manage_website_data_dialog.h"
 #include "bookmarks_dialog.h"
 #include "reset_orion_dialog.h"
-#include "get_orion_plus_dialog.h"
-#include "log_in_to_kagi_dialog.h"
 #include "import_browser_data_dialog.h"
 #include "default_font_dialog.h"
 #include "add_website_dialog.h"
 #include "customize_theme_popover.h"
+
+#include "cirruskit/cirrus_controls.h"
 
 #include "window/settings_dialog/dropdown_settings.h"
 #include "window/settings_dialog/entry_settings.h"
@@ -46,6 +46,11 @@ struct _SettingsDialog
 	AdwDialog parent;
 
     GtkStack* stack;
+    GtkBox* tab_layout_preview_box;
+    CirrusLayoutPreview* tab_layout_preview_standard;
+    CirrusLayoutPreview* tab_layout_preview_compact;
+    CirrusLayoutPreview* tab_layout_preview_vertical;
+    orion::ObserverId tab_layout_observer_id;
     GtkButton* manage_filter_lists_button;
     GtkPopover* password_provider_help_popover;
     GtkListBox* websites_settings_sidebar_list_box;
@@ -79,6 +84,19 @@ G_DEFINE_TYPE(SettingsDialog, settings_dialog, ADW_TYPE_DIALOG)
 
 namespace {
 static void settings_dialog_present_add_website_dialog(SettingsDialog* self, GtkWidget* parent);
+
+static void
+settings_dialog_select_page_clamped(SettingsDialog* dialog, int64_t page)
+{
+    GtkSelectionModel* model = gtk_stack_get_pages(dialog->stack);
+    defer([model]{ g_object_unref(model); });
+    guint n_pages = g_list_model_get_n_items(G_LIST_MODEL(model));
+    if (n_pages == 0) return;
+    guint target = (page >= 0 && static_cast<guint64>(page) < n_pages)
+        ? static_cast<guint>(page)
+        : 0;
+    gtk_selection_model_select_item(model, target, false);
+}
 }
 
 void
@@ -104,9 +122,7 @@ settings_dialog_present_from_last_selected(MainWindow* parent_window)
             if(win)
             {
                 SettingsDialog* dialog = SETTINGS_DIALOG(g_object_new(SETTINGS_DIALOG_TYPE, NULL));
-                GtkSelectionModel* model = gtk_stack_get_pages(dialog->stack);
-                defer([model]{ g_object_unref(model); });
-                gtk_selection_model_select_item(model, reply.value, false);
+                settings_dialog_select_page_clamped(dialog, reply.value);
 
                 // mark settings dialog as open on the main window so title binding can reflect it
                 main_window_set_settings_dialog_open(win, TRUE);
@@ -140,9 +156,7 @@ settings_dialog_present_with_page_selected(MainWindow* parent_window, int page)
 {
     orion::log_debug("settings_dialog_present_with_page_selected: parent=%p page=%d", parent_window, page);
     SettingsDialog* dialog = SETTINGS_DIALOG(g_object_new(SETTINGS_DIALOG_TYPE, NULL));
-    GtkSelectionModel* model = gtk_stack_get_pages(dialog->stack);
-    defer([model]{ g_object_unref(model); });
-    gtk_selection_model_select_item(model, page, false);
+    settings_dialog_select_page_clamped(dialog, page);
     
     // mark settings dialog as open on the main window so title binding can reflect it
     main_window_set_settings_dialog_open(parent_window, TRUE);
@@ -182,9 +196,7 @@ settings_dialog_present(MainWindow* parent_window, int page)
 void
 settings_dialog_select_page(SettingsDialog* self, int page_number)
 {
-    GtkSelectionModel* model = gtk_stack_get_pages(self->stack);
-    defer([model]{ g_object_unref(model); });
-    gtk_selection_model_select_item(model, page_number, false);
+    settings_dialog_select_page_clamped(self, page_number);
 }
 
 struct FileReadData {
@@ -423,7 +435,7 @@ on_password_provider_help_clicked(GtkButton* button, gpointer user_data)
         gtk_widget_set_parent(GTK_WIDGET(dialog->password_provider_help_popover), GTK_WIDGET(button));
     }
 
-    GtkLabel* label = GTK_LABEL(gtk_label_new("— Passwords saved in Orion’s keychain can also be used in macOS / iOS Safari.\n\n— Passwords saved in Safari or 3rd party password providers can be accessed, but not updated.\n\nFor the best Password Autofill experience, import passwords into Orion’s keychain."));
+    GtkLabel* label = GTK_LABEL(gtk_label_new("— Passwords saved in Cirrus’s keychain can also be used in macOS / iOS Safari.\n\n— Passwords saved in Safari or 3rd party password providers can be accessed, but not updated.\n\nFor the best Password Autofill experience, import passwords into Cirrus’s keychain."));
 
     gtk_label_set_wrap(label, TRUE);
     gtk_label_set_max_width_chars(label, 40);
@@ -451,76 +463,6 @@ on_stack_selection_changed(GtkSelectionModel* selection, guint position, guint n
                 [](orion::SetSettingReply<int64_t> reply){VERIFY_LOG(reply.err);});
         }
     }
-}
-
-static void
-no_kagi_account_on_restore_subscription_clicked(GtkButton* button, gpointer user_data)
-{
-    adw_dialog_close(ADW_DIALOG(user_data));
-
-    adw_dialog_present(log_in_to_kagi_dialog_new(), GTK_WIDGET(user_data));
-}
-
-static void
-no_kagi_account_on_subscribe_to_orion_clicked(GtkButton* button, gpointer user_data)
-{
-    adw_dialog_close(ADW_DIALOG(user_data));
-
-    adw_dialog_present(get_orion_plus_dialog_new(), GTK_WIDGET(user_data));
-}
-
-static void
-no_kagi_account_on_cancel_clicked(GtkButton* button, gpointer user_data)
-{
-    adw_dialog_close(ADW_DIALOG(user_data));
-}
-
-static void
-on_restore_purchase_clicked(GtkButton* button, gpointer user_data)
-{
-    AdwDialog* dialog = adw_dialog_new();
-    GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    gtk_widget_set_margin_top(box, 16);
-    gtk_widget_set_margin_end(box, 16);
-    gtk_widget_set_margin_bottom(box, 16);
-    gtk_widget_set_margin_start(box, 16);
-
-    GtkWidget* image = gtk_image_new_from_icon_name("orion-logo");
-    gtk_image_set_pixel_size(GTK_IMAGE(image), 64);
-
-    GtkWidget* label1 = gtk_label_new(_("No Kagi account is logged in"));
-    const char* label1_classes[] = {"bold-text", NULL};
-    gtk_widget_set_css_classes(label1, label1_classes);
-
-    GtkWidget* label2 = gtk_label_new(_("You are not currently logged in to Kagi. If you have a Kagi account with an Orion+ log in to restore your purchase. Otherwise click “Subscribe to Orion+”"));
-    gtk_label_set_wrap(GTK_LABEL(label2), TRUE);
-    gtk_label_set_max_width_chars(GTK_LABEL(label2), 40);
-    gtk_label_set_xalign(GTK_LABEL(label2), 0.5);
-    gtk_widget_set_hexpand(label2, TRUE);
-    gtk_widget_set_halign(label2, GTK_ALIGN_CENTER);
-
-    GtkWidget* button1 = gtk_button_new_with_label(_("Log in to Restore Subscription"));
-    GtkWidget* button2 = gtk_button_new_with_label(_("Subscribe to Orion+"));
-    GtkWidget* button3 = gtk_button_new_with_label(_("Cancel"));
-
-    const char* button1_classes[] = {"suggested-action", NULL};
-    gtk_widget_set_css_classes(button1, button1_classes);
-    gtk_widget_set_margin_top(button1, 8);
-    gtk_widget_set_margin_top(button3, 8);
-
-    gtk_box_append(GTK_BOX(box), image);
-    gtk_box_append(GTK_BOX(box), label1);
-    gtk_box_append(GTK_BOX(box), label2);
-    gtk_box_append(GTK_BOX(box), button1);
-    gtk_box_append(GTK_BOX(box), button2);
-    gtk_box_append(GTK_BOX(box), button3);
-
-    g_signal_connect(button1, "clicked", G_CALLBACK(no_kagi_account_on_restore_subscription_clicked), dialog);
-    g_signal_connect(button2, "clicked", G_CALLBACK(no_kagi_account_on_subscribe_to_orion_clicked), dialog);
-    g_signal_connect(button3, "clicked", G_CALLBACK(no_kagi_account_on_cancel_clicked), dialog);
-
-    adw_dialog_set_child(dialog, box);
-    adw_dialog_present(dialog, GTK_WIDGET(user_data));
 }
 
 static void
@@ -1002,9 +944,9 @@ on_configured_websites_factory_setup(GtkSignalListItemFactory*, GtkListItem* lis
     gtk_widget_set_margin_bottom(box, 5);
     gtk_widget_set_halign(box, GTK_ALIGN_FILL);
 
-    GtkWidget* image = gtk_image_new_from_icon_name("orion-logo");
+    GtkWidget* image = gtk_image_new_from_icon_name("ph-globe-simple-symbolic");
     gtk_widget_set_halign(image, GTK_ALIGN_START);
-    gtk_image_set_pixel_size(GTK_IMAGE(image), 25);
+    gtk_image_set_pixel_size(GTK_IMAGE(image), 18);
     gtk_box_append(GTK_BOX(box), image);
 
     GtkWidget* website_label = gtk_label_new(nullptr);
@@ -1379,6 +1321,96 @@ on_remove_website_clicked(GtkButton* button, gpointer user_data)
 }
 
 static void
+settings_dialog_apply_tab_layout_selection(SettingsDialog* self, orion::settings::TabLayout layout)
+{
+    if (!self) return;
+    if (self->tab_layout_preview_standard) {
+        cirrus_layout_preview_set_selected(
+            self->tab_layout_preview_standard,
+            layout == orion::settings::TabLayout::standard);
+    }
+    if (self->tab_layout_preview_compact) {
+        cirrus_layout_preview_set_selected(
+            self->tab_layout_preview_compact,
+            layout == orion::settings::TabLayout::compact);
+    }
+    if (self->tab_layout_preview_vertical) {
+        cirrus_layout_preview_set_selected(
+            self->tab_layout_preview_vertical,
+            layout == orion::settings::TabLayout::vertical);
+    }
+}
+
+static void
+settings_dialog_activate_tab_layout(SettingsDialog* self, orion::settings::TabLayout layout, const char* target)
+{
+    settings_dialog_apply_tab_layout_selection(self, layout);
+    MainWindow* main_window = orion::gtk::get_root_main_window(GTK_WIDGET(self));
+    if (!main_window) return;
+    g_action_group_activate_action(
+        G_ACTION_GROUP(main_window),
+        "tab-layout-setting",
+        g_variant_new_string(target));
+}
+
+static void
+on_tab_layout_standard_clicked(CirrusLayoutPreview*, gpointer user_data)
+{
+    settings_dialog_activate_tab_layout(
+        SETTINGS_DIALOG(user_data),
+        orion::settings::TabLayout::standard,
+        "standard");
+}
+
+static void
+on_tab_layout_compact_clicked(CirrusLayoutPreview*, gpointer user_data)
+{
+    settings_dialog_activate_tab_layout(
+        SETTINGS_DIALOG(user_data),
+        orion::settings::TabLayout::compact,
+        "compact");
+}
+
+static void
+on_tab_layout_vertical_clicked(CirrusLayoutPreview*, gpointer user_data)
+{
+    settings_dialog_activate_tab_layout(
+        SETTINGS_DIALOG(user_data),
+        orion::settings::TabLayout::vertical,
+        "vertical");
+}
+
+static void
+on_tab_layout_preview_box_map(GtkWidget*, SettingsDialog* self)
+{
+    orion::ProfileId profile_id;
+    if (!settings_dialog_get_current_profile_id(GTK_WIDGET(self), &profile_id)) return;
+
+    orion::gtk::WeakRefWrapper self_weak(self);
+    global_core_api->get_setting(
+        profile_id,
+        orion::settings::tabs::tab_layout,
+        [self_weak](orion::GetSettingReply<orion::settings::TabLayout> reply) {
+            VERIFY_LOG(reply.err);
+            if (reply.err) return;
+            auto strong = self_weak.lock();
+            if (!strong) return;
+            settings_dialog_apply_tab_layout_selection(SETTINGS_DIALOG(strong.get()), reply.value);
+        });
+
+    if (self->tab_layout_observer_id.value) return;
+
+    self->tab_layout_observer_id = global_core_api->add_single_setting_change_observer(
+        orion::settings::tabs::tab_layout,
+        [self_weak, profile_id](orion::SingleSettingChange<orion::settings::TabLayout> change) {
+            if (change.profile_id != profile_id) return;
+            auto strong = self_weak.lock();
+            if (!strong) return;
+            settings_dialog_apply_tab_layout_selection(SETTINGS_DIALOG(strong.get()), change.new_value);
+        });
+}
+
+static void
 on_destroy(SettingsDialog* self, gpointer user_data)
 {
     if (self->password_provider_help_popover) {
@@ -1386,6 +1418,7 @@ on_destroy(SettingsDialog* self, gpointer user_data)
         self->password_provider_help_popover = NULL;
     }
 
+    global_core_api->single_setting_change().clear_observer(&self->tab_layout_observer_id);
     global_core_api->settings_change().clear_observer(&self->websites_settings_observer_id);
     global_core_api->filter_lists_change().clear_observer(&self->filter_lists_observer_id);
     orion::contentblock::filter_lists_sync_change().clear_observer(
@@ -1653,6 +1686,7 @@ settings_dialog_finalize(GObject* object)
 {
     SettingsDialog* self = SETTINGS_DIALOG(object);
 
+    std::destroy_at(&self->tab_layout_observer_id);
     std::destroy_at(&self->filter_lists_observer_id);
     std::destroy_at(&self->filter_lists_sync_observer_id);
     std::destroy_at(&self->websites_settings_observer_id);
@@ -1666,6 +1700,7 @@ settings_dialog_init(SettingsDialog* win)
 {
     g_type_ensure(CUSTOMIZE_THEME_POPOVER_TYPE);
 
+    std::construct_at(&win->tab_layout_observer_id);
     std::construct_at(&win->filter_lists_observer_id);
     std::construct_at(&win->filter_lists_sync_observer_id);
     std::construct_at(&win->websites_settings_observer_id);
@@ -1674,6 +1709,25 @@ settings_dialog_init(SettingsDialog* win)
     win->icloud_sync_pending = false;
     
 	gtk_widget_init_template(GTK_WIDGET(win));
+
+    if (win->tab_layout_preview_box) {
+        GtkWidget* std_card = cirrus_layout_preview_new(CK_LAYOUT_STANDARD, _("Standard"));
+        GtkWidget* cmp_card = cirrus_layout_preview_new(CK_LAYOUT_COMPACT, _("Compact"));
+        GtkWidget* vrt_card = cirrus_layout_preview_new(CK_LAYOUT_VERTICAL, _("Vertical"));
+
+        win->tab_layout_preview_standard = CIRRUS_LAYOUT_PREVIEW(std_card);
+        win->tab_layout_preview_compact = CIRRUS_LAYOUT_PREVIEW(cmp_card);
+        win->tab_layout_preview_vertical = CIRRUS_LAYOUT_PREVIEW(vrt_card);
+
+        gtk_box_append(win->tab_layout_preview_box, std_card);
+        gtk_box_append(win->tab_layout_preview_box, cmp_card);
+        gtk_box_append(win->tab_layout_preview_box, vrt_card);
+
+        g_signal_connect(std_card, "clicked", G_CALLBACK(on_tab_layout_standard_clicked), win);
+        g_signal_connect(cmp_card, "clicked", G_CALLBACK(on_tab_layout_compact_clicked), win);
+        g_signal_connect(vrt_card, "clicked", G_CALLBACK(on_tab_layout_vertical_clicked), win);
+        g_signal_connect(win->tab_layout_preview_box, "map", G_CALLBACK(on_tab_layout_preview_box_map), win);
+    }
 
     settings_dialog_configure_configured_websites_list_view(win);
 
@@ -1711,6 +1765,7 @@ settings_dialog_class_init(SettingsDialogClass* klass)
 
 	gtk_widget_class_bind_template_child(widget_class, SettingsDialog, manage_filter_lists_button);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, stack);
+    gtk_widget_class_bind_template_child(widget_class, SettingsDialog, tab_layout_preview_box);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, websites_settings_sidebar_list_box);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, websites_default_settings_stack);
     gtk_widget_class_bind_template_child(widget_class, SettingsDialog, configured_websites_list_view);
@@ -1737,7 +1792,6 @@ settings_dialog_class_init(SettingsDialogClass* klass)
     gtk_widget_class_bind_template_callback(widget_class, on_reset_orion_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_manage_extensions_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_password_provider_help_clicked);
-    gtk_widget_class_bind_template_callback(widget_class, on_restore_purchase_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_import_browser_data_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_customize_default_font_clicked);
     gtk_widget_class_bind_template_callback(widget_class, on_add_website_clicked);

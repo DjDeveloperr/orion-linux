@@ -20,6 +20,9 @@
 #include <unistd.h>
 #include <vector>
 #include <xf86drm.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #include "util/adaptive_refresh.h"
 #include "util/adaptive_refresh_gtk.h"
@@ -147,10 +150,12 @@ configure_platform_gpu_and_media_defaults()
         // Keep WebKitGTK DMABuf renderer, GStreamer DMABuf/GL sinks, and default GSK renderer
         // enabled for zero-copy UMA + DCP overlay scanout and gtk4-clearstem GPU shaders.
         // Boost direct GStreamer v4l2codecs (Apple AVD H.264/HEVC/VP9/AV1 & AVE H.264/HEVC)
-        // above va wrappers so WebKitGTK decodes/encodes directly with memory:DMABuf.
+        // above software/va wrappers so WebKitGTK decodes/encodes directly with memory:DMABuf.
         setenv(
             "GST_PLUGIN_FEATURE_RANK",
-            "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,v4l2h264enc:260,v4l2h265enc:260",
+            "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,"
+            "v4l2h264dec:258,v4l2h265dec:258,v4l2vp9dec:258,v4l2av1dec:258,"
+            "v4l2h264enc:260,v4l2h265enc:260",
             0
         );
         return;
@@ -182,7 +187,19 @@ configure_platform_gpu_and_media_defaults()
         return;
     }
 
-    // AMD / Intel: leave Vulkan, DMABuf zero-copy, and VA-API enabled cleanly.
+#if defined(__aarch64__)
+    // Non-NVIDIA ARM64 Linux (V4L2 stateless/stateful media engines):
+    // Prioritize V4L2 hardware video decoders while keeping zero-copy DMA-BUF rendering enabled.
+    setenv(
+        "GST_PLUGIN_FEATURE_RANK",
+        "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,"
+        "v4l2h264dec:258,v4l2h265dec:258,v4l2vp9dec:258,v4l2av1dec:258,"
+        "v4l2h264enc:260,v4l2h265enc:260",
+        0
+    );
+#endif
+
+    // AMD / Intel / non-NVIDIA ARM64: leave Vulkan, DMABuf zero-copy, and HW video decode enabled.
 }
 
 // On Linux distros whose Fontconfig rules (e.g. 50-omarchy.conf) assign a `binding="strong"`
@@ -701,6 +718,15 @@ check_object_leaks()
 int
 main(int argc, char** argv, char** envp)
 {
+    // Cap glibc malloc arenas and tighten trim threshold before GTK/GLib/WebKit threads spawn.
+    // Cuts RSS/PSS overhead dramatically on 16 KiB-page ARM64 (Apple Silicon) and multi-threaded GTK4,
+    // and propagates MALLOC_ARENA_MAX=2 to spawned WebKit child processes.
+    setenv("MALLOC_ARENA_MAX", "2", 0);
+#if defined(__GLIBC__)
+    mallopt(M_ARENA_MAX, 2);
+    mallopt(M_TRIM_THRESHOLD, 64 * 1024);
+#endif
+
     int exit_status = 0;
     orion::Error err = init(argc, argv, envp, &exit_status);
     if (err) {
