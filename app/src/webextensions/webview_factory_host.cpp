@@ -537,6 +537,9 @@ WebExtensionWebViewFactoryImpl::sync_web_context()
             NULL
         )));
         webkit_web_context_set_cache_model(m_context.get(), WEBKIT_CACHE_MODEL_WEB_BROWSER);
+        if (const char* fc_file = std::getenv("FONTCONFIG_FILE"); fc_file && fc_file[0] != '\0') {
+            webkit_web_context_add_path_to_sandbox(m_context.get(), fc_file, TRUE);
+        }
         // Note: WebKitGTK rejects /dev/* and /sys/* in webkit_web_context_add_path_to_sandbox()
         // with g_critical; BubblewrapLauncher manages V4L2/DRM device bindings internally.
         register_schemes();
@@ -729,6 +732,26 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
     }
 
     WebKitUserContentManager* user_content_manager = webkit_user_content_manager_new();
+    // macOS Tahoe Safari-style topContentInset: at scrollY=0 webpages begin cleanly below the
+    // 48px floating Liquid Glass toolbar controls, while scrolling slides offscreen content
+    // directly underneath each refractive glass pill.
+    {
+        static const char* kTopContentInsetCss =
+            ":root:not(:fullscreen) {"
+            "  padding-top: 48px !important;"
+            "  box-sizing: border-box !important;"
+            "  scroll-padding-top: 52px;"
+            "}\n";
+        static const char* const kAllowList[] = {"http://*/*", "https://*/*", nullptr};
+        WebKitUserStyleSheet* inset_sheet = webkit_user_style_sheet_new(
+            kTopContentInsetCss,
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_STYLE_LEVEL_USER,
+            kAllowList,
+            nullptr);
+        webkit_user_content_manager_add_style_sheet(user_content_manager, inset_sheet);
+        webkit_user_style_sheet_unref(inset_sheet);
+    }
     OrionWebkitWebview* orion_webkit_webview = NULL;
     if(!related_view)
     {

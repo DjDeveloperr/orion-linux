@@ -29,6 +29,18 @@
     <file alias="icons/scalable/actions/plus-large-symbolic.svg" compressed="true">data/icons/scalable/actions/plus-large-symbolic.svg</file>
     <!-- Phosphor Icons (MIT, see data/icons/scalable/actions/Phosphor-LICENSE.txt): sidebar layout chrome -->
     <file alias="icons/scalable/actions/ph-sidebar-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-sidebar-symbolic.svg</file>
+    <!-- SF Symbols-inspired uniform Medium chrome icons -->
+    <file alias="icons/scalable/actions/sf-sidebar-left-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-sidebar-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-chevron-left-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-chevron-left-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-chevron-right-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-chevron-right-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-arrow-clockwise-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-arrow-clockwise-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-arrow-down-circle-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-arrow-down-circle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-plus-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-plus-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-square-on-square-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-square-on-square-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-star-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-star-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-star-fill-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-star-fill-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-lock-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-lock-symbolic.svg</file>
+    <file alias="icons/scalable/actions/sf-ellipsis-symbolic.svg" compressed="true">data/icons/scalable/actions/sf-ellipsis-symbolic.svg</file>
     <file alias="icons/scalable/actions/ph-arrow-left-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-left-symbolic.svg</file>
     <file alias="icons/scalable/actions/ph-arrow-right-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-right-symbolic.svg</file>
     <file alias="icons/scalable/actions/ph-arrow-clockwise-symbolic.svg" compressed="true">data/icons/scalable/actions/ph-arrow-clockwise-symbolic.svg</file>

@@ -697,7 +697,7 @@ get_certificates_button_icon(HeaderBar* self, gint64 raw_tls_status)
     {
         case orion::TlsStatus::secure:
         case orion::TlsStatus::local: // use the secure icon for local as well (similar to Firefox behavior)
-            return g_strdup("ph-lock-simple-symbolic");
+            return g_strdup("sf-lock-symbolic");
         case orion::TlsStatus::none:
         case orion::TlsStatus::insecure:
         case orion::TlsStatus::mixed:

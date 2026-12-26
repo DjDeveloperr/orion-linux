@@ -51,17 +51,18 @@ template $HeaderBar : Box {
           Box start_box { // the original HeaderBarStart
             hexpand: false;
             halign: fill;
+            valign: center;
 
               // Sidebar Button with label
               Box sidebar_button_box {
                 name: "sidebar";
                 orientation: vertical;
                 valign: center;
-                margin-end: 2; // separate this from Profiles Button
+                margin-end: 0;
 
                 Button sidebar_button {
                   name: "show-sidebar";
-                  icon-name: "ph-sidebar-symbolic";
+                  icon-name: "sf-sidebar-left-symbolic";
                   tooltip-text: _("Toggle Vertical Tabs");
                   clicked => $on_sidebar_button_clicked();
                   valign: center;
@@ -82,14 +83,15 @@ template $HeaderBar : Box {
 
                 Box back_forward_buttons_box {
                   halign: center;
-                  spacing: 2;
+                  valign: center;
+                  spacing: 0;
                   styles ["orion-nav-cluster"]
                   Button back_button {
                     name: "back";
                     tooltip-text: _("Show Previous Page");
                     valign: center;
                     styles ["toolbar-button"]
-                    icon-name: "ph-arrow-left-symbolic";
+                    icon-name: "sf-chevron-left-symbolic";
                     GestureClick {
                       propagation-phase: capture;
                       button:3; //GDK_BUTTON_SECONDARY
@@ -103,7 +105,7 @@ template $HeaderBar : Box {
                     tooltip-text: _("Show Next Page");
                     valign: center;
                     styles ["toolbar-button"]
-                    icon-name: "ph-arrow-right-symbolic";
+                    icon-name: "sf-chevron-right-symbolic";
                     GestureClick {
                       propagation-phase: capture;
                       button:3; //GDK_BUTTON_SECONDARY
@@ -266,7 +268,7 @@ template $HeaderBar : Box {
                   tooltip-text: _("Reload Page");
                   valign: center;
                   styles ["orion-url-inline-button"]
-                  icon-name: "ph-arrow-clockwise-symbolic";
+                  icon-name: "sf-arrow-clockwise-symbolic";
                 }
               }
 
@@ -336,7 +338,8 @@ template $HeaderBar : Box {
 
             Box end_box { // the original HeaderBarEnd
               hexpand: true;
-              spacing: 2;
+              valign: center;
+              spacing: 0;
               styles ["orion-toolbar-actions"]
 
               Box add_page_to_box {
@@ -346,7 +349,8 @@ template $HeaderBar : Box {
 
                 Button add_page_to_button {
                   tooltip-text: _("Add This Page to…");
-                  icon-name: "ph-star-symbolic"; // or: ph-star-fill-symbolic (when current page is bookmarked)
+                  icon-name: "sf-star-symbolic"; // or: sf-star-fill-symbolic (when current page is bookmarked)
+                  valign: center;
                   styles ["toolbar-button"]
                 }
 
@@ -387,8 +391,9 @@ template $HeaderBar : Box {
                   PopoverMenu new_tab_button_popover_menu {}
                   name: "new-tab";
                   tooltip-text: _("New Tab");
-                  icon-name: "ph-plus-symbolic";
+                  icon-name: "sf-plus-symbolic";
                   action-name: "win.new-tab";
+                  valign: center;
                   styles ["toolbar-button"]
                 }
 
@@ -420,7 +425,7 @@ template $HeaderBar : Box {
                   //icon-name: "arrow3-down-symbolic";
                   child: $DownloadsButtonContent downloads_button_content {};
                   action-name: "win.show-downloads";
-                  margin-start: 2;
+                  valign: center;
                   clicked => $downloads_button_content_notify_click(downloads_button_content);
                 }
 
@@ -438,7 +443,7 @@ template $HeaderBar : Box {
                 Button share_button {
                   tooltip-text: _("Share");
                   icon-name: "ph-export-symbolic";
-                  margin-start: 2;
+                  valign: center;
                   styles ["toolbar-button"]
                 }
 
@@ -455,8 +460,8 @@ template $HeaderBar : Box {
 
                 Button tab_overview_button {
                   tooltip-text: _("Tab Overview");
-                  icon-name: "ph-squares-four-symbolic";
-                  margin-start: 2;
+                  icon-name: "sf-square-on-square-symbolic";
+                  valign: center;
                   action-name: "overview.open";
                   styles ["toolbar-button"]
                 }
@@ -476,7 +481,7 @@ template $HeaderBar : Box {
                   name: "overflow-menu-button";
                   tooltip-text: _("More Tools…");
                   icon-name: "ph-dots-three-symbolic"; // TODO: use bigger icon if possible
-                  margin-start: 2;
+                  valign: center;
                   // Menu model is set programmatically in the C code
                   styles ["toolbar-button"]
                 }
@@ -491,8 +496,9 @@ template $HeaderBar : Box {
 
         // Static box with Main Menu button and window controls (minimize, maximize, close)
         Box static_box {
-          spacing: 2;
-          styles ["orion-toolbar-actions"]
+          valign: center;
+          spacing: 0;
+          styles ["orion-toolbar-actions", "orion-menu-pill"]
           // Settings, always in view (0.6 design). Hidden while the sidebar layout shows its own Settings button.
           Button settings_button {
             name: "header-settings-button";
@@ -507,7 +513,7 @@ template $HeaderBar : Box {
           MenuButton menu_button {
             name: "header-menu-button";
             // 'menu-model' is defined programmatically in the C code
-            icon-name: "ph-list-symbolic";
+            icon-name: "sf-ellipsis-symbolic";
             primary: true;
             valign: center;
             styles ["toolbar-button"]

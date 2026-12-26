@@ -2233,76 +2233,76 @@ restore_full_url_for_focus(OrionAddressEntry* self)
     self->state->active_display_text = full_url;
 }
 
-static void
-on_pointer_pressed(
-    GtkGestureClick* /*gesture*/,
-    gint n_press,
-    gdouble x,
-    gdouble y,
+static gboolean
+on_legacy_pointer_event(
+    GtkEventControllerLegacy* /*controller*/,
+    GdkEvent* event,
     OrionAddressEntry* self)
 {
-    if (!self->state) return;
-    self->state->pointer_pressed_inside = true;
-    self->state->pointer_dragged = false;
-    self->state->press_x = x;
-    self->state->press_y = y;
+    if (!self->state || !event) return FALSE;
 
-    if (!self->focus_within) {
-        // Restore full URL BEFORE GtkText computes click/drag coordinates
-        restore_full_url_for_focus(self);
-        // Only select all on a simple single click that transitions unfocused -> focused
-        self->state->select_all_on_release = (n_press == 1);
-    } else {
+    const GdkEventType type = gdk_event_get_event_type(event);
+    if (type == GDK_BUTTON_PRESS) {
+        if (gdk_button_event_get_button(event) != GDK_BUTTON_PRIMARY) {
+            return FALSE;
+        }
+        double x = 0.0, y = 0.0;
+        gdk_event_get_position(event, &x, &y);
+        self->state->pointer_pressed_inside = true;
+        self->state->pointer_dragged = false;
+        self->state->press_x = x;
+        self->state->press_y = y;
+
+        if (!self->focus_within) {
+            // Left-align & restore full URL BEFORE GtkText computes click/drag coordinates
+            gtk_editable_set_alignment(GTK_EDITABLE(self), 0.0f);
+            restore_full_url_for_focus(self);
+            self->state->select_all_on_release = true;
+        } else {
+            self->state->select_all_on_release = false;
+        }
+        return FALSE;
+    }
+
+    if (type == GDK_MOTION_NOTIFY && self->state->pointer_pressed_inside) {
+        double x = 0.0, y = 0.0;
+        gdk_event_get_position(event, &x, &y);
+        const double dx = x - self->state->press_x;
+        const double dy = y - self->state->press_y;
+        if ((dx * dx + dy * dy) > 25.0) {
+            self->state->pointer_dragged = true;
+        }
+        return FALSE;
+    }
+
+    if (type == GDK_BUTTON_RELEASE) {
+        if (gdk_button_event_get_button(event) != GDK_BUTTON_PRIMARY) {
+            return FALSE;
+        }
+        double x = 0.0, y = 0.0;
+        gdk_event_get_position(event, &x, &y);
+        const double dx = x - self->state->press_x;
+        const double dy = y - self->state->press_y;
+        bool should_select = self->state->select_all_on_release &&
+                             !self->state->pointer_dragged &&
+                             ((dx * dx + dy * dy) <= 25.0);
+
+        self->state->pointer_pressed_inside = false;
         self->state->select_all_on_release = false;
-    }
-}
 
-static void
-on_pointer_released(
-    GtkGestureClick* /*gesture*/,
-    gint n_press,
-    gdouble x,
-    gdouble y,
-    OrionAddressEntry* self)
-{
-    if (!self->state) return;
-    bool should_select = self->state->select_all_on_release &&
-                         !self->state->pointer_dragged &&
-                         n_press == 1 &&
-                         self->focus_within;
-    double dx = x - self->state->press_x;
-    double dy = y - self->state->press_y;
-    if ((dx * dx + dy * dy) > 25.0) {
-        should_select = false;
+        if (should_select && gtk_entry_get_text_length(GTK_ENTRY(self)) > 0) {
+            g_idle_add_once([](gpointer data) {
+                OrionAddressEntry* entry = ORION_ADDRESS_ENTRY(data);
+                if (entry->focus_within && gtk_entry_get_text_length(GTK_ENTRY(entry)) > 0) {
+                    gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
+                }
+                g_object_unref(entry);
+            }, g_object_ref(self));
+        }
+        return FALSE;
     }
 
-    self->state->pointer_pressed_inside = false;
-    self->state->select_all_on_release = false;
-
-    if (should_select && gtk_entry_get_text_length(GTK_ENTRY(self)) > 0) {
-        g_idle_add_once([](gpointer data) {
-            OrionAddressEntry* entry = ORION_ADDRESS_ENTRY(data);
-            if (entry->focus_within && gtk_entry_get_text_length(GTK_ENTRY(entry)) > 0) {
-                gtk_editable_select_region(GTK_EDITABLE(entry), 0, -1);
-            }
-            g_object_unref(entry);
-        }, g_object_ref(self));
-    }
-}
-
-static void
-on_pointer_motion(
-    GtkEventControllerMotion* /*controller*/,
-    gdouble x,
-    gdouble y,
-    OrionAddressEntry* self)
-{
-    if (!self->state || !self->state->pointer_pressed_inside) return;
-    double dx = x - self->state->press_x;
-    double dy = y - self->state->press_y;
-    if ((dx * dx + dy * dy) > 16.0) {
-        self->state->pointer_dragged = true;
-    }
+    return FALSE;
 }
 
 static void
@@ -2893,17 +2893,12 @@ orion_address_entry_init(OrionAddressEntry* self)
     g_signal_connect(key_controller, "key-pressed", G_CALLBACK(on_key_pressed), self);
     gtk_widget_add_controller(GTK_WIDGET(self), key_controller);
 
-    // Primary pointer click + motion tracking so initial click selects all without breaking drag-select
-    GtkGesture* click_gesture = gtk_gesture_click_new();
-    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click_gesture), GDK_BUTTON_PRIMARY);
-    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click_gesture), GTK_PHASE_CAPTURE);
-    g_signal_connect(click_gesture, "pressed", G_CALLBACK(on_pointer_pressed), self);
-    g_signal_connect(click_gesture, "released", G_CALLBACK(on_pointer_released), self);
-    gtk_widget_add_controller(GTK_WIDGET(self), GTK_EVENT_CONTROLLER(click_gesture));
-
-    GtkEventController* motion_controller = gtk_event_controller_motion_new();
-    g_signal_connect(motion_controller, "motion", G_CALLBACK(on_pointer_motion), self);
-    gtk_widget_add_controller(GTK_WIDGET(self), motion_controller);
+    // Non-claiming capture-phase pointer observer so tapping an unfocused URL bar always
+    // selects the entire URL on release even though GtkText claims its internal GtkGestureClick.
+    GtkEventController* pointer_controller = gtk_event_controller_legacy_new();
+    gtk_event_controller_set_propagation_phase(pointer_controller, GTK_PHASE_CAPTURE);
+    g_signal_connect(pointer_controller, "event", G_CALLBACK(on_legacy_pointer_event), self);
+    gtk_widget_add_controller(GTK_WIDGET(self), pointer_controller);
 
     g_signal_connect(self, "changed", G_CALLBACK(on_changed), NULL);
     g_signal_connect(self, "activate", G_CALLBACK(on_activate), NULL);

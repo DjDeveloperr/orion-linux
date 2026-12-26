@@ -47,10 +47,14 @@ template $Sidebar: Box {
   Box sidebar_layout_header {
     orientation: vertical;
     visible: false;
+    valign: start;
+    vexpand: false;
     spacing: 0;
     styles ["orion-sidebar-topbar"]
 
     WindowHandle {
+      valign: center;
+      vexpand: false;
       Box {
         spacing: 4;
         valign: center;
@@ -61,7 +65,7 @@ template $Sidebar: Box {
         }
 
         Button sidebar_layout_toggle_button {
-          icon-name: "ph-sidebar-symbolic";
+          icon-name: "sf-sidebar-left-symbolic";
           tooltip-text: _("Hide Vertical Tabs");
           valign: center;
           styles ["orion-chrome-icon-button"]
@@ -74,7 +78,7 @@ template $Sidebar: Box {
 
         Button sidebar_header_new_tab_button {
           visible: false;
-          icon-name: "ph-plus-symbolic";
+          icon-name: "sf-plus-symbolic";
           tooltip-text: _("New Tab");
           action-name: "win.new-tab";
           valign: center;

@@ -111,6 +111,7 @@ private:
     // iOS/macOS vertical rubberband overscroll bounce helpers
     double viewport_height() const;
     bool handle_vertical_rubberband(double dx, double dy);
+    void apply_overscroll_offsets();
     void apply_rubber_offset(double offset_y);
     void update_pull_refresh_visuals();
     void hide_pull_refresh_pill();
@@ -174,10 +175,14 @@ private:
     bool m_pill_is_back = true;
     double m_pill_travel = 0.0;
     double m_pill_opacity = 0.0;
+    double m_pill_scale = 1.0;
+    double m_swipe_page_offset_x = 0.0;
     PillAnimMode m_pill_anim_mode = PillAnimMode::None;
     gint64 m_pill_anim_start_us = 0;
     double m_pill_anim_start_travel = 0.0;
     double m_pill_anim_start_opacity = 0.0;
+    double m_pill_anim_start_scale = 1.0;
+    double m_pill_anim_start_page_x = 0.0;
     guint m_pill_tick_id = 0;
     guint m_swipe_inactivity_timer_id = 0;
 

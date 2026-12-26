@@ -4,16 +4,21 @@
 #include <stdlib.h>
 #include <gtk/gtk.h>
 #include <signal.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <filesystem>
 #include <stdint.h>
+#include <string>
 #include <string_view>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <vector>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
@@ -257,10 +262,93 @@ configure_platform_gpu_and_media_defaults()
     // AMD / Intel: leave Vulkan, DMABuf zero-copy, and VA-API enabled cleanly.
 }
 
+// On Linux distros whose Fontconfig rules (e.g. 50-omarchy.conf) assign a `binding="strong"`
+// sans-serif alias after 49-sansserif.conf, WebKitGTK's FreeType font selector mistakes an
+// uninstalled CSS font-family (like GitHub's "Monaspace Neon" before ui-monospace, monospace)
+// for a strong explicit match to sans-serif and stops walking the CSS fallback stack.
+// Generating a runtime Fontconfig wrapper that preserves every system & user conf.d rule
+// except 49-sansserif.conf restores spec-compliant CSS font fallback (monospace stays mono!).
+static void
+configure_webkit_fontconfig_fallback()
+{
+    const char* existing_fc = std::getenv("FONTCONFIG_FILE");
+    if (existing_fc && existing_fc[0] != '\0') {
+        return;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path conf_d("/etc/fonts/conf.d");
+    if (!std::filesystem::exists(conf_d / "49-sansserif.conf", ec)) {
+        return;
+    }
+
+    std::vector<std::string> conf_files;
+    for (const auto& entry : std::filesystem::directory_iterator(conf_d, ec)) {
+        if (ec) break;
+        const std::string name = entry.path().filename().string();
+        if (name == "49-sansserif.conf") continue;
+        if (name.size() > 5 && name.compare(name.size() - 5, 5, ".conf") == 0) {
+            conf_files.push_back(entry.path().string());
+        }
+    }
+    if (conf_files.empty()) {
+        return;
+    }
+    std::sort(conf_files.begin(), conf_files.end());
+
+    const char* data_dir = g_get_user_data_dir();
+    if (!data_dir || data_dir[0] == '\0') {
+        return;
+    }
+    std::filesystem::path dew_dir = std::filesystem::path(data_dir) / APPLICATION_COMMAND;
+    std::filesystem::create_directories(dew_dir, ec);
+    if (ec) {
+        return;
+    }
+
+    std::filesystem::path out_path = dew_dir / "webkit-fonts.conf";
+    std::string xml =
+        "<?xml version=\"1.0\"?>\n"
+        "<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n"
+        "<fontconfig>\n"
+        "  <dir>/usr/share/fonts</dir>\n"
+        "  <dir>/usr/local/share/fonts</dir>\n"
+        "  <dir prefix=\"xdg\">fonts</dir>\n"
+        "  <dir>~/.fonts</dir>\n"
+        "  <cachedir>/var/cache/fontconfig</cachedir>\n"
+        "  <cachedir prefix=\"xdg\">fontconfig</cachedir>\n";
+    for (const auto& path : conf_files) {
+        xml += "  <include ignore_missing=\"yes\">";
+        xml += path;
+        xml += "</include>\n";
+    }
+    xml += "</fontconfig>\n";
+
+    std::filesystem::path tmp_path = dew_dir / "webkit-fonts.conf.tmp";
+    FILE* f = std::fopen(tmp_path.c_str(), "wb");
+    if (!f) {
+        return;
+    }
+    const size_t written = std::fwrite(xml.data(), 1, xml.size(), f);
+    const int close_rc = std::fclose(f);
+    if (written != xml.size() || close_rc != 0) {
+        std::filesystem::remove(tmp_path, ec);
+        return;
+    }
+    std::filesystem::rename(tmp_path, out_path, ec);
+    if (ec) {
+        std::filesystem::remove(tmp_path, ec);
+        return;
+    }
+
+    setenv("FONTCONFIG_FILE", out_path.c_str(), 1);
+}
+
 static orion::Error
 init(int argc, char** argv, char** envp, int* exit_status)
 {
     configure_platform_gpu_and_media_defaults();
+    configure_webkit_fontconfig_fallback();
 
     bool debug_mode = false;
     for (int i = 1; i < argc; ++i) {

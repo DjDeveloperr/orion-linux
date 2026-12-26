@@ -61,7 +61,7 @@ orion_refresh_icon_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     GtkIconTheme* theme = gtk_icon_theme_get_for_display(display);
     GtkIconPaintable* icon = gtk_icon_theme_lookup_icon(
         theme,
-        "ph-arrow-clockwise-symbolic",
+        "sf-arrow-clockwise-symbolic",
         nullptr,
         self->pixel_size,
         gtk_widget_get_scale_factor(widget),
@@ -132,17 +132,18 @@ namespace {
 
 // Two-finger horizontal swipe tuning (logical pixels) — deliberate thresholds prevent accidental triggers
 constexpr double kSwipeDeadzonePx = 24.0;
+constexpr double kVerticalLockDeadzonePx = 12.0;
 constexpr double kSwipeHorizontalRatio = 2.0;
 constexpr gint64 kSwipeProbeFailOpenUs = 160000; // 160ms max wait if page JS is busy/loading
 constexpr double kSwipeCommitThresholdPx = 92.0;
 constexpr double kSwipeFlickMinDistPx = 48.0;
 constexpr double kSwipeFlickMinVelPxPerSec = 380.0;
-constexpr double kSwipeMaxTravelPx = 58.0;
-constexpr double kSwipeResistanceTauPx = 86.0;
-constexpr double kSwipeFadeInPx = 30.0;
-constexpr int kSwipePillFallbackSizePx = 40;
-constexpr gint64 kSwipeSpringBackDurationUs = 180000; // 180ms
-constexpr gint64 kSwipeFadeOutDurationUs = 140000;    // 140ms
+constexpr double kSwipeMaxTravelPx = 76.0;
+constexpr double kSwipeResistanceTauPx = 96.0;
+constexpr double kSwipeFadeInPx = 26.0;
+constexpr int kSwipePillFallbackSizePx = 42;
+constexpr gint64 kSwipeSpringBackDurationUs = 220000; // 220ms smooth spring-back
+constexpr gint64 kSwipeFadeOutDurationUs = 180000;    // 180ms commit pop-out
 constexpr guint kSwipeInactivityTimeoutMs = 500;
 
 // Two-finger pinch-to-zoom & Tab Overview tuning
@@ -160,15 +161,22 @@ constexpr guint kZoomHudHideDelayMs = 1100;
 // iOS / macOS UIScrollView rubberband, pull-to-refresh & critically-damped spring tuning
 constexpr double kRubberbandCoeff = 0.55;
 constexpr double kRubberbandMaxOffsetPx = 150.0;
-constexpr double kPullRefreshRevealStartPx = 24.0;
-constexpr double kPullRefreshThresholdPx = 92.0;
-constexpr int kPullRefreshTopPaddingPx = 14;
-constexpr double kPullRefreshDegPerRawPx = 1.9;
-constexpr double kPullRefreshReleaseSpinVelDegPerSec = 760.0;
+constexpr double kPullRefreshRevealStartPx = 16.0;
+constexpr double kPullRefreshThresholdPx = 88.0;
+constexpr int kPullRefreshTopPaddingPx = 12;
+constexpr double kPullRefreshDegPerRawPx = 2.1;
+constexpr double kPullRefreshReleaseSpinVelDegPerSec = 780.0;
 constexpr double kRubberSpringOmega = 16.5;       // rad/s (~340ms crisp settle)
 constexpr double kRubberSettleEpsPx = 0.25;
 constexpr double kRubberSettleVelEps = 4.0;
 constexpr gint64 kEdgeReprobeIntervalUs = 60000;  // 60ms mid-scroll edge refresh
+
+void set_pill_scale(GtkWidget* pill, double scale)
+{
+    if (!pill) return;
+    int milli = static_cast<int>(std::lround(std::clamp(scale, 0.25, 1.40) * 1000.0));
+    g_object_set_data(G_OBJECT(pill), "orion-pill-scale", GINT_TO_POINTER(milli));
+}
 
 constexpr const char* kGestureProbeWorld = "orion-trackpad-gesture-probe-world";
 
@@ -391,18 +399,6 @@ void TrackpadGestures::cancel_active_swipe()
     }
     clear_inactivity_timer();
     stop_pill_animation();
-    if (m_widgets.pull_refresh_pill && GTK_IS_BOX(m_widgets.pull_refresh_pill)) {
-        while (GtkWidget* ch = gtk_widget_get_first_child(m_widgets.pull_refresh_pill)) {
-            gtk_box_remove(GTK_BOX(m_widgets.pull_refresh_pill), ch);
-        }
-        m_pull_refresh_icon = orion_refresh_icon_new(18);
-        gtk_widget_set_halign(m_pull_refresh_icon, GTK_ALIGN_CENTER);
-        gtk_widget_set_valign(m_pull_refresh_icon, GTK_ALIGN_CENTER);
-        gtk_widget_set_hexpand(m_pull_refresh_icon, TRUE);
-        gtk_widget_set_vexpand(m_pull_refresh_icon, TRUE);
-        gtk_box_append(GTK_BOX(m_widgets.pull_refresh_pill), m_pull_refresh_icon);
-    }
-
     hide_swipe_pills();
     reset_rubberband_immediately();
 }
@@ -458,20 +454,29 @@ gboolean TrackpadGestures::get_overlay_child_position(
     allocation->height = pill_h;
 
     if (widget == m_widgets.pull_refresh_pill) {
-        // Pinned cleanly near the top edge with fixed padding (overlay pills are composited
-        // above the overscrolled webpage inside OrionLiquidGlassView so this stays rock-solid
-        // at bar_h + kPullRefreshTopPaddingPx and never slides down with the webpage).
+        // Pinned cleanly below the floating toolbar pills with fixed padding, never sliding
+        // down with the webpage while pulling down.
+        const int bar_h = m_widgets.liquid_glass_view
+            ? static_cast<int>(std::lround(
+                  orion_liquid_glass_view_get_visible_top_bar_height(m_widgets.liquid_glass_view)))
+            : 0;
         allocation->x = std::max(0, (overlay_w - pill_w) / 2);
-        allocation->y = kPullRefreshTopPaddingPx;
+        allocation->y = bar_h + kPullRefreshTopPaddingPx;
         return TRUE;
     }
 
     allocation->y = std::max(0, (overlay_h - pill_h) / 2);
 
+    // Center the side-swipe pill right inside the revealed empty side strip as the page pulls open!
+    const double gap = std::abs(m_swipe_page_offset_x);
     if (widget == m_widgets.swipe_back_pill) {
-        allocation->x = static_cast<int>(std::lround(-static_cast<double>(pill_w) + m_pill_travel));
+        const double cx = std::max(-static_cast<double>(pill_w) * 0.35, (gap - static_cast<double>(pill_w)) * 0.5);
+        allocation->x = static_cast<int>(std::lround(cx));
     } else {
-        allocation->x = static_cast<int>(std::lround(static_cast<double>(overlay_w) - m_pill_travel));
+        const double rx = std::min(
+            static_cast<double>(overlay_w) - static_cast<double>(pill_w) * 0.65,
+            static_cast<double>(overlay_w) - (gap + static_cast<double>(pill_w)) * 0.5);
+        allocation->x = static_cast<int>(std::lround(rx));
     }
     return TRUE;
 }
@@ -869,12 +874,18 @@ double TrackpadGestures::viewport_height() const
     return 800.0;
 }
 
+void TrackpadGestures::apply_overscroll_offsets()
+{
+    if (m_widgets.liquid_glass_view) {
+        orion_liquid_glass_view_set_overscroll_offset(
+            m_widgets.liquid_glass_view, m_swipe_page_offset_x, m_rubber_y);
+    }
+}
+
 void TrackpadGestures::apply_rubber_offset(double offset_y)
 {
     m_rubber_y = offset_y;
-    if (m_widgets.liquid_glass_view) {
-        orion_liquid_glass_view_set_overscroll_offset(m_widgets.liquid_glass_view, 0.0, m_rubber_y);
-    }
+    apply_overscroll_offsets();
     update_pull_refresh_visuals();
 }
 
@@ -889,6 +900,7 @@ void TrackpadGestures::hide_pull_refresh_pill()
         orion_refresh_icon_set_angle(m_pull_refresh_icon, 0.0);
     }
     if (m_widgets.pull_refresh_pill) {
+        set_pill_scale(m_widgets.pull_refresh_pill, 1.0);
         gtk_widget_remove_css_class(m_widgets.pull_refresh_pill, "armed");
         gtk_widget_set_opacity(m_widgets.pull_refresh_pill, 0.0);
         gtk_widget_set_visible(m_widgets.pull_refresh_pill, FALSE);
@@ -913,6 +925,7 @@ void TrackpadGestures::update_pull_refresh_visuals()
             hide_pull_refresh_pill();
         } else {
             m_pull_refresh_armed = false;
+            set_pill_scale(pill, 0.45);
             gtk_widget_remove_css_class(pill, "armed");
             gtk_widget_set_opacity(pill, 0.0);
             if (gtk_widget_get_visible(pill)) {
@@ -924,7 +937,8 @@ void TrackpadGestures::update_pull_refresh_visuals()
 
     const double span = std::max(1.0, kPullRefreshThresholdPx - kPullRefreshRevealStartPx);
     const double progress = std::clamp((m_rubber_y - kPullRefreshRevealStartPx) / span, 0.0, 1.0);
-    gtk_widget_set_opacity(pill, progress);
+    const double opacity = std::clamp(progress * 2.2, 0.0, 1.0);
+    gtk_widget_set_opacity(pill, opacity);
 
     if (m_pull_refresh_icon) {
         orion_refresh_icon_set_angle(m_pull_refresh_icon, m_refresh_angle_deg);
@@ -939,6 +953,9 @@ void TrackpadGestures::update_pull_refresh_visuals()
             gtk_widget_remove_css_class(pill, "armed");
         }
     }
+
+    const double scale = 0.45 + 0.55 * ease_out_cubic(progress) + (m_pull_refresh_armed ? 0.08 : 0.0);
+    set_pill_scale(pill, scale);
 
     if (!gtk_widget_get_visible(pill)) {
         gtk_widget_set_visible(pill, TRUE);
@@ -1216,7 +1233,7 @@ gboolean TrackpadGestures::on_scroll(
         double abs_dx = std::abs(self->m_accum_dx);
         double abs_dy = std::abs(self->m_accum_dy);
 
-        if (abs_dy >= kSwipeDeadzonePx && abs_dx < kSwipeHorizontalRatio * abs_dy) {
+        if (abs_dy >= kVerticalLockDeadzonePx && abs_dx < kSwipeHorizontalRatio * abs_dy) {
             self->m_swipe_state = SwipeState::LockedScroll;
             if (self->handle_vertical_rubberband(dx, dy)) {
                 return TRUE;
@@ -1354,8 +1371,11 @@ void TrackpadGestures::update_swipe_visuals()
     if (!active_pill) return;
 
     m_pill_travel = compute_swipe_travel(m_swipe_raw_distance);
+    m_swipe_page_offset_x = m_pill_is_back ? m_pill_travel : -m_pill_travel;
+    const double progress = std::clamp(m_swipe_raw_distance / kSwipeCommitThresholdPx, 0.0, 1.0);
     m_pill_opacity = std::clamp(m_swipe_raw_distance / kSwipeFadeInPx, 0.0, 1.0);
-    bool armed = (m_swipe_raw_distance >= kSwipeCommitThresholdPx);
+    const bool armed = (m_swipe_raw_distance >= kSwipeCommitThresholdPx);
+    m_pill_scale = 0.45 + 0.55 * ease_out_cubic(progress) + (armed ? 0.08 : 0.0);
 
     if (armed) {
         gtk_widget_add_css_class(active_pill, "armed");
@@ -1363,11 +1383,13 @@ void TrackpadGestures::update_swipe_visuals()
         gtk_widget_remove_css_class(active_pill, "armed");
     }
 
+    set_pill_scale(active_pill, m_pill_scale);
     gtk_widget_set_opacity(active_pill, m_pill_opacity);
     if (!gtk_widget_get_visible(active_pill)) {
         gtk_widget_set_visible(active_pill, TRUE);
     }
 
+    apply_overscroll_offsets();
     if (m_widgets.page_content_overlay) {
         gtk_widget_queue_allocate(GTK_WIDGET(m_widgets.page_content_overlay));
     }
@@ -1382,19 +1404,7 @@ void TrackpadGestures::start_pill_animation(PillAnimMode mode, bool is_back)
 
     GtkWidget* pill = is_back ? m_widgets.swipe_back_pill : m_widgets.swipe_forward_pill;
     if (!pill || !gtk_widget_get_visible(pill) || !m_widgets.page_content_overlay) {
-        if (m_widgets.pull_refresh_pill && GTK_IS_BOX(m_widgets.pull_refresh_pill)) {
-        while (GtkWidget* ch = gtk_widget_get_first_child(m_widgets.pull_refresh_pill)) {
-            gtk_box_remove(GTK_BOX(m_widgets.pull_refresh_pill), ch);
-        }
-        m_pull_refresh_icon = orion_refresh_icon_new(18);
-        gtk_widget_set_halign(m_pull_refresh_icon, GTK_ALIGN_CENTER);
-        gtk_widget_set_valign(m_pull_refresh_icon, GTK_ALIGN_CENTER);
-        gtk_widget_set_hexpand(m_pull_refresh_icon, TRUE);
-        gtk_widget_set_vexpand(m_pull_refresh_icon, TRUE);
-        gtk_box_append(GTK_BOX(m_widgets.pull_refresh_pill), m_pull_refresh_icon);
-    }
-
-    hide_swipe_pills();
+        hide_swipe_pills();
         return;
     }
 
@@ -1403,6 +1413,8 @@ void TrackpadGestures::start_pill_animation(PillAnimMode mode, bool is_back)
     m_pill_anim_start_us = 0;
     m_pill_anim_start_travel = m_pill_travel;
     m_pill_anim_start_opacity = m_pill_opacity;
+    m_pill_anim_start_scale = m_pill_scale;
+    m_pill_anim_start_page_x = m_swipe_page_offset_x;
 
     m_pill_tick_id = gtk_widget_add_tick_callback(
         GTK_WIDGET(m_widgets.page_content_overlay),
@@ -1425,12 +1437,19 @@ void TrackpadGestures::hide_swipe_pills()
 {
     m_pill_travel = 0.0;
     m_pill_opacity = 0.0;
+    m_pill_scale = 1.0;
+    if (std::abs(m_swipe_page_offset_x) > 0.01) {
+        m_swipe_page_offset_x = 0.0;
+        apply_overscroll_offsets();
+    }
     if (m_widgets.swipe_back_pill) {
+        set_pill_scale(m_widgets.swipe_back_pill, 1.0);
         gtk_widget_remove_css_class(m_widgets.swipe_back_pill, "armed");
         gtk_widget_set_opacity(m_widgets.swipe_back_pill, 0.0);
         gtk_widget_set_visible(m_widgets.swipe_back_pill, FALSE);
     }
     if (m_widgets.swipe_forward_pill) {
+        set_pill_scale(m_widgets.swipe_forward_pill, 1.0);
         gtk_widget_remove_css_class(m_widgets.swipe_forward_pill, "armed");
         gtk_widget_set_opacity(m_widgets.swipe_forward_pill, 0.0);
         gtk_widget_set_visible(m_widgets.swipe_forward_pill, FALSE);
@@ -1468,14 +1487,20 @@ gboolean TrackpadGestures::on_pill_anim_tick(
     }
 
     if (self->m_pill_anim_mode == PillAnimMode::FadeOut) {
-        self->m_pill_travel = self->m_pill_anim_start_travel + 6.0 * eased;
+        self->m_pill_travel = self->m_pill_anim_start_travel * (1.0 - eased);
+        self->m_swipe_page_offset_x = self->m_pill_anim_start_page_x * (1.0 - eased);
+        self->m_pill_scale = self->m_pill_anim_start_scale + 0.14 * eased;
         self->m_pill_opacity = self->m_pill_anim_start_opacity * (1.0 - eased);
     } else {
         self->m_pill_travel = self->m_pill_anim_start_travel * (1.0 - eased);
+        self->m_swipe_page_offset_x = self->m_pill_anim_start_page_x * (1.0 - eased);
+        self->m_pill_scale = self->m_pill_anim_start_scale + (0.45 - self->m_pill_anim_start_scale) * eased;
         self->m_pill_opacity = self->m_pill_anim_start_opacity * (1.0 - eased);
     }
 
+    set_pill_scale(pill, self->m_pill_scale);
     gtk_widget_set_opacity(pill, self->m_pill_opacity);
+    self->apply_overscroll_offsets();
     gtk_widget_queue_allocate(widget);
     if (self->m_widgets.liquid_glass_view) {
         gtk_widget_queue_draw(GTK_WIDGET(self->m_widgets.liquid_glass_view));

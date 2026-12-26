@@ -2957,7 +2957,7 @@ main_window_refresh_bookmark_icon(MainWindow* self)
         MainWindow* self = MAIN_WINDOW(self_strong.get());
 
         GtkButton* button = header_bar_get_add_page_to_button(self->header_bar);
-        gtk_button_set_icon_name(button, reply.is_bookmarked ? "ph-star-fill-symbolic" : "ph-star-symbolic");
+        gtk_button_set_icon_name(button, reply.is_bookmarked ? "sf-star-fill-symbolic" : "sf-star-symbolic");
     });
 }
 
