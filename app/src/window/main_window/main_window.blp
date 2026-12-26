@@ -9,42 +9,41 @@ template $MainWindow: Adw.ApplicationWindow {
   realize => $main_window_realize();
   unrealize => $main_window_unrealize();
 
-  // note: AdwTabOverview should be a direct child of the window
-  // (see https://gnome.pages.gitlab.gnome.org/libadwaita/doc/1.7/class.TabOverview.html), 
-  // otherwise the tab overview button will not work
+  // Keep AdwTabOverview inside overlay_split_view.content so the vertical tab sidebar
+  // stays permanently visible on the left while Tab Overview zooms only the content pane.
 
-  content: Adw.TabOverview tab_overview {
-    enable-new-tab: true;
-    create-tab => $on_create_tab();
+  content: Overlay {
+    Adw.OverlaySplitView overlay_split_view {
+      show-sidebar: false; // initial state (avoids flickering)
+      pin-sidebar: true;
+      enable-show-gesture: false;
+      enable-hide-gesture: false;
+      min-sidebar-width: 220;
+      max-sidebar-width: 220;
+      sidebar-width-fraction: 0.22;
 
-    child: Overlay {
-      Adw.OverlaySplitView overlay_split_view {
-        show-sidebar: false; // initial state (avoids flickering)
-        pin-sidebar: true;
-        enable-show-gesture: false;
-        enable-hide-gesture: false;
-        min-sidebar-width: 220;
-        max-sidebar-width: 220;
-        sidebar-width-fraction: 0.22;
-
-        sidebar: $OrionWallpaperGlass sidebar_glass {
-          child: Gtk.Overlay sidebar_overlay {
-            child: $Sidebar sidebar {
-            };
-
-            [overlay]
-            Gtk.Box sidebar_resize_handle {
-              name: "sidebar-resize-handle";
-              halign: end;
-              valign: fill;
-              vexpand: true;
-              width-request: 6;
-              styles ["orion-sidebar-resize-handle"]
-            }
+      sidebar: $OrionWallpaperGlass sidebar_glass {
+        child: Gtk.Overlay sidebar_overlay {
+          child: $Sidebar sidebar {
           };
-        };
 
-        content: Adw.OverlaySplitView js_sidebar_split_view {
+          [overlay]
+          Gtk.Box sidebar_resize_handle {
+            name: "sidebar-resize-handle";
+            halign: end;
+            valign: fill;
+            vexpand: true;
+            width-request: 6;
+            styles ["orion-sidebar-resize-handle"]
+          }
+        };
+      };
+
+      content: Adw.TabOverview tab_overview {
+        enable-new-tab: true;
+        create-tab => $on_create_tab();
+
+        child: Adw.OverlaySplitView js_sidebar_split_view {
           show-sidebar: false;
           enable-show-gesture: false;
           enable-hide-gesture: false;
@@ -216,25 +215,25 @@ template $MainWindow: Adw.ApplicationWindow {
             };
           };
         };
-      }
+      };
+    }
 
-      [overlay]
-      $TabSwitcher tab_switcher {
-        halign:center;
-        valign:center;
-        visible: false;
-        margin-start: 24;
-        margin-end: 24;
-        margin-top: 24;
-        margin-bottom: 24;
-      }
+    [overlay]
+    $TabSwitcher tab_switcher {
+      halign:center;
+      valign:center;
+      visible: false;
+      margin-start: 24;
+      margin-end: 24;
+      margin-top: 24;
+      margin-bottom: 24;
+    }
 
-      [overlay]
-      $CommandBar command_bar {
-        visible: false;
-      }
-      get-child-position => $tab_switcher_overlay_get_child_position();
-    };
+    [overlay]
+    $CommandBar command_bar {
+      visible: false;
+    }
+    get-child-position => $tab_switcher_overlay_get_child_position();
   };
   DropControllerMotion {
     enter => $on_main_window_drop_controller_motion_enter();

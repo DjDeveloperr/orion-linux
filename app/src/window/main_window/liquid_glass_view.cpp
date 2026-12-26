@@ -391,7 +391,7 @@ effective_default_bar_bg(GtkWidget* widget)
         : GdkRGBA{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
-constexpr gint64 kBarColorAnimDurationUs = 140000; // 140ms smooth Safari-style header tint crossfade
+constexpr gint64 kBarColorAnimDurationUs = 75000; // 75ms crisp real-time Safari header tint glide
 
 gboolean
 on_bar_color_anim_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer /*user_data*/)
@@ -503,24 +503,15 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 
     const bool dark = is_dark_theme_active(widget);
     const bool is_pinching = (self->pinch_scale < 0.999);
-    const float pinch_s = static_cast<float>(std::clamp(self->pinch_scale, 0.55, 1.0));
-    GskRoundedRect pinch_rrect{};
+    const float pinch_s = static_cast<float>(std::clamp(self->pinch_scale, 0.85, 1.0));
     if (is_pinching) {
+        // Pure lightweight GPU scale over solid OLED black (zero offscreen rounded-mask stall!)
         const GdkRGBA overview_bg = dark
             ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
             : GdkRGBA{0.96f, 0.96f, 0.97f, 1.0f};
         const graphene_rect_t full_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
         gtk_snapshot_append_color(snapshot, &overview_bg, &full_rect);
 
-        const float card_w = w * pinch_s;
-        const float card_h = h * pinch_s;
-        const float card_x = (w - card_w) * 0.5f;
-        const float card_y = (h - card_h) * 0.5f;
-        const float radius = std::clamp((1.0f - pinch_s) * 72.0f, 0.0f, 20.0f);
-        const graphene_rect_t card_rect = GRAPHENE_RECT_INIT(card_x, card_y, card_w, card_h);
-        gsk_rounded_rect_init_from_rect(&pinch_rrect, &card_rect, radius);
-
-        gtk_snapshot_push_rounded_clip(snapshot, &pinch_rrect);
         const graphene_point_t center = GRAPHENE_POINT_INIT(w * 0.5f, h * 0.5f);
         const graphene_point_t neg_center = GRAPHENE_POINT_INIT(-w * 0.5f, -h * 0.5f);
         gtk_snapshot_save(snapshot);
@@ -746,13 +737,6 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 
     if (is_pinching) {
         gtk_snapshot_restore(snapshot);
-        gtk_snapshot_pop(snapshot);
-        const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-        const GdkRGBA rim = dark
-            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.14f}
-            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.12f};
-        const GdkRGBA colors[4] = {rim, rim, rim, rim};
-        gtk_snapshot_append_border(snapshot, &pinch_rrect, widths, colors);
     }
 }
 

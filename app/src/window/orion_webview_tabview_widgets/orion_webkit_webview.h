@@ -24,5 +24,6 @@ GAction* orion_webkit_webview_get_go_forward_action(OrionWebkitWebview* webview)
 void orion_webkit_webview_set_page_tweaks_enabled(OrionWebkitWebview* self, gboolean enabled);
 void orion_webkit_webview_set_preview_erased(OrionWebkitWebview* self, std::string_view selectors, std::string_view host, gboolean value);
 void orion_webkit_webview_update_preview_erased_selectors(OrionWebkitWebview* self, std::string_view selectors);
+gboolean orion_webkit_webview_get_last_bar_background(OrionWebkitWebview* self, GdkRGBA* out_bg);
 
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT

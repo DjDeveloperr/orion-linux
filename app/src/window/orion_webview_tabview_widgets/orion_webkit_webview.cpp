@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -80,6 +81,9 @@ namespace {
         bool sticky_headers_disabled_on_page = false;
 
         orion::PrivateMode private_mode;
+
+        GdkRGBA last_bar_bg{0.0f, 0.0f, 0.0f, 1.0f};
+        bool has_last_bar_bg = false;
     };
 
     // Must match the UA set in webview_factory_host.cpp to preserve Cloudflare-fix behaviour.
@@ -2951,6 +2955,152 @@ register_orion_internals_handler(OrionWebkitWebview* self)
     g_signal_connect(mgr, "script-message-with-reply-received::orionInternalsAsync", G_CALLBACK(on_orion_internals_async_call_received), self);
 }
 
+static constexpr const char* kTopBarColorWorld = "orion-top-bar-color-world";
+
+static void
+on_top_bar_color_message_received(
+    WebKitUserContentManager* /*mgr*/,
+    JSCValue* value,
+    gpointer user_data)
+{
+    OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(user_data);
+    if (!self || !value || !jsc_value_is_number(value)) return;
+    const int64_t packed = static_cast<int64_t>(std::llround(jsc_value_to_double(value)));
+    if (packed < 0) return;
+
+    GdkRGBA bg{
+        static_cast<float>((packed >> 16) & 0xFF) / 255.0f,
+        static_cast<float>((packed >> 8) & 0xFF) / 255.0f,
+        static_cast<float>(packed & 0xFF) / 255.0f,
+        1.0f,
+    };
+    self->cpp_data.last_bar_bg = bg;
+    self->cpp_data.has_last_bar_bg = true;
+
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
+    if (root && MAIN_IS_WINDOW(root)) {
+        main_window_apply_webview_bar_background(MAIN_WINDOW(root), WEBKIT_WEB_VIEW(self), &bg);
+    }
+}
+
+static void
+register_top_bar_color_observer(OrionWebkitWebview* self)
+{
+    WebKitUserContentManager* mgr = webkit_web_view_get_user_content_manager(WEBKIT_WEB_VIEW(self));
+    if (!mgr) return;
+
+    webkit_user_content_manager_register_script_message_handler(mgr, "orionTopBarColor", kTopBarColorWorld);
+    g_signal_connect_object(
+        mgr,
+        "script-message-received::orionTopBarColor",
+        G_CALLBACK(on_top_bar_color_message_received),
+        self,
+        G_CONNECT_DEFAULT);
+
+    // Real-time top-edge RGB observer running in an isolated script world:
+    // tracks scroll (including nested scroll containers & inertia), resize, load, and
+    // theme/class mutations via requestAnimationFrame and posts ONLY when the top-edge RGB changes.
+    static constexpr const char* kObserverScript =
+        "(()=>{"
+        "if(window.__orionTopBarColorInit)return;"
+        "window.__orionTopBarColorInit=true;"
+        "const handler=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.orionTopBarColor;"
+        "if(!handler)return;"
+        "let lastPacked=-2;"
+        "let raf=0;"
+        "const parse=(s)=>{"
+        "if(!s||s==='transparent')return null;"
+        "const m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
+        "if(!m)return null;"
+        "const a=m[4]!==undefined?parseFloat(m[4]):1;"
+        "return a>0.02?[+m[1],+m[2],+m[3],a]:null;"
+        "};"
+        "const comp=(layers,base)=>{"
+        "let r=base[0],g=base[1],b=base[2];"
+        "for(let i=layers.length-1;i>=0;i--){"
+        "const l=layers[i];"
+        "r=l[0]*l[3]+r*(1-l[3]);"
+        "g=l[1]*l[3]+g*(1-l[3]);"
+        "b=l[2]*l[3]+b*(1-l[3]);"
+        "}"
+        "return [Math.round(r),Math.round(g),Math.round(b)];"
+        "};"
+        "const sample=()=>{"
+        "try{"
+        "const vw=window.innerWidth||0;"
+        "if(vw<20)return;"
+        "const hcs=document.documentElement?getComputedStyle(document.documentElement):null;"
+        "const bcs=document.body?getComputedStyle(document.body):null;"
+        "const hb=parse(hcs&&hcs.backgroundColor);"
+        "const bb=parse(bcs&&bcs.backgroundColor);"
+        "if(!hb&&!bb&&document.readyState==='loading')return;"
+        "const cs=(hcs&&hcs.colorScheme)||'';"
+        "const tc=parse(bcs&&bcs.color);"
+        "const tluma=tc?(0.2126*tc[0]+0.7152*tc[1]+0.0722*tc[2]):0;"
+        "const fb=((cs.includes('dark')&&!cs.includes('light'))||tluma>130)?[18,18,20]:[255,255,255];"
+        "const bl=[];if(bb)bl.push(bb);if(hb)bl.push(hb);"
+        "const base=comp(bl,fb);"
+        "const sampleX=(x)=>{"
+        "const els=document.elementsFromPoint(x,2);"
+        "const ls=[];"
+        "for(const el of els){"
+        "if(el===document.documentElement||el===document.body)break;"
+        "const rect=el.getBoundingClientRect();"
+        "if(rect.width<vw*0.45)continue;"
+        "const c=parse(getComputedStyle(el).backgroundColor);"
+        "if(!c)continue;"
+        "ls.push(c);"
+        "if(c[3]>=0.98)return [Math.round(c[0]),Math.round(c[1]),Math.round(c[2])];"
+        "}"
+        "return comp(ls,base);"
+        "};"
+        "const c1=sampleX(Math.max(4,vw*0.08));"
+        "const c2=sampleX(vw*0.50);"
+        "const c3=sampleX(Math.min(vw-4,vw*0.92));"
+        "const eq=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2])<=12;"
+        "const rgb=eq(c1,c3)?c1:(eq(c1,c2)?c1:(eq(c2,c3)?c2:c1));"
+        "const packed=(rgb[0]*65536)+(rgb[1]*256)+rgb[2];"
+        "if(packed!==lastPacked){lastPacked=packed;handler.postMessage(packed);}"
+        "}catch(_){}"
+        "};"
+        "const schedule=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;sample();});};"
+        "window.addEventListener('scroll',schedule,{passive:true,capture:true});"
+        "window.addEventListener('resize',schedule,{passive:true});"
+        "window.addEventListener('load',schedule,{passive:true});"
+        "document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});"
+        "if(typeof MutationObserver!=='undefined'){"
+        "const mo=new MutationObserver(schedule);"
+        "const opts={attributes:true,attributeFilter:['class','style','data-color-mode','data-theme','data-dark-theme','data-light-theme']};"
+        "if(document.documentElement)mo.observe(document.documentElement,opts);"
+        "if(document.body)mo.observe(document.body,opts);"
+        "}"
+        "sample();"
+        "setTimeout(sample,180);"
+        "})();";
+
+    WebKitUserScript* script = webkit_user_script_new_for_world(
+        kObserverScript,
+        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        kTopBarColorWorld,
+        nullptr,
+        nullptr);
+    webkit_user_content_manager_add_script(mgr, script);
+    webkit_user_script_unref(script);
+}
+
+gboolean
+orion_webkit_webview_get_last_bar_background(OrionWebkitWebview* self, GdkRGBA* out_bg)
+{
+    if (!self || !ORION_IS_WEBKIT_WEBVIEW(self) || !self->cpp_data.has_last_bar_bg) {
+        return FALSE;
+    }
+    if (out_bg) {
+        *out_bg = self->cpp_data.last_bar_bg;
+    }
+    return TRUE;
+}
+
 void
 orion_webkit_webview_leave_webkit_fullscreen(OrionWebkitWebview* self)
 {
@@ -3082,6 +3232,7 @@ orion_webview_constructed(GObject* object)
 
     register_page_tweaks_disable_sticky_handlers(self);
     register_orion_internals_handler(self);
+    register_top_bar_color_observer(self);
     orion::gtk::register_webauthn_handler(self);
 
     self->constructed = true;

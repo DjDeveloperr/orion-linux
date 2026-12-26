@@ -3921,19 +3921,18 @@ on_tab_overview_open_notify(AdwTabOverview* overview, GParamSpec* /*pspec*/, gpo
             AdwTabPage* page = adw_tab_view_get_nth_page(tv, i);
             GtkWidget* child = page ? adw_tab_page_get_child(page) : nullptr;
             if (child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
-                OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(child);
-                orion_webview_tab_container_set_overview_mode(container, open);
-                if (open) {
-                    orion_webview_tab_container_capture_thumbnail(container);
-                }
+                orion_webview_tab_container_set_overview_mode(
+                    ORION_WEBVIEW_TAB_CONTAINER(child), open);
             }
         }
     }
 
     if (open) {
+        // Immediately bind already-cached thumbnails (0ms, zero WebKit snapshot IPC during the spring animation!).
         main_window_refresh_tab_overview_thumbnails(self);
-        auto* weak = g_new0(GWeakRef, 1);
-        g_weak_ref_init(weak, self);
+
+        auto* idle_weak = g_new0(GWeakRef, 1);
+        g_weak_ref_init(idle_weak, self);
         g_idle_add_once([](gpointer data) {
             auto* w = static_cast<GWeakRef*>(data);
             if (MainWindow* win = MAIN_WINDOW(g_weak_ref_get(w))) {
@@ -3942,24 +3941,44 @@ on_tab_overview_open_notify(AdwTabOverview* overview, GParamSpec* /*pspec*/, gpo
             }
             g_weak_ref_clear(w);
             g_free(w);
-        }, weak);
+        }, idle_weak);
+
+        // Defer missing/active thumbnail refresh until AFTER the 250ms Tab Overview open spring settles
+        // so the zoom-out transition runs completely stutter-free.
+        auto* timer_weak = g_new0(GWeakRef, 1);
+        g_weak_ref_init(timer_weak, self);
+        g_timeout_add(340, [](gpointer data) -> gboolean {
+            auto* w = static_cast<GWeakRef*>(data);
+            if (MainWindow* win = MAIN_WINDOW(g_weak_ref_get(w))) {
+                if (win->tab_overview && adw_tab_overview_get_open(win->tab_overview)) {
+                    if (AdwTabView* tab_view = adw_tab_overview_get_view(win->tab_overview)) {
+                        AdwTabPage* sel = adw_tab_view_get_selected_page(tab_view);
+                        const int count = adw_tab_view_get_n_pages(tab_view);
+                        for (int i = 0; i < count; ++i) {
+                            AdwTabPage* page = adw_tab_view_get_nth_page(tab_view, i);
+                            GtkWidget* child = page ? adw_tab_page_get_child(page) : nullptr;
+                            if (child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+                                OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(child);
+                                if (page == sel ||
+                                    orion_webview_tab_container_get_overview_thumbnail(container) == nullptr) {
+                                    orion_webview_tab_container_capture_thumbnail(container);
+                                }
+                            }
+                        }
+                    }
+                }
+                g_object_unref(win);
+            }
+            g_weak_ref_clear(w);
+            g_free(w);
+            return G_SOURCE_REMOVE;
+        }, timer_weak);
     }
 }
 
 void
 main_window_show_tab_overview(MainWindow* self)
 {
-    // Capture a fresh live snapshot of the currently active tab before opening Tab Overview
-    if (self->tab_overview) {
-        if (AdwTabView* tv = adw_tab_overview_get_view(self->tab_overview)) {
-            if (AdwTabPage* sel = adw_tab_view_get_selected_page(tv)) {
-                if (GtkWidget* child = adw_tab_page_get_child(sel);
-                    child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
-                    orion_webview_tab_container_capture_thumbnail(ORION_WEBVIEW_TAB_CONTAINER(child));
-                }
-            }
-        }
-    }
     gtk_widget_activate_action(GTK_WIDGET(self->tab_overview), "overview.open", NULL);
 }
 
@@ -3967,6 +3986,13 @@ void
 main_window_hide_tab_overview(MainWindow* self)
 {
     gtk_widget_activate_action(GTK_WIDGET(self->tab_overview), "overview.close", NULL);
+}
+
+gboolean
+main_window_is_tab_overview_open(MainWindow* self)
+{
+    if (!self || !MAIN_IS_WINDOW(self) || !self->tab_overview) return FALSE;
+    return adw_tab_overview_get_open(self->tab_overview);
 }
 
 void
@@ -4861,6 +4887,23 @@ main_window_get_reader_template_script(MainWindow* self)
         g_signal_connect(document_width_action, "notify::state", G_CALLBACK(main_window_notify_reader_script_data), self);
     }
     return self->reader_template_script;
+}
+
+void
+main_window_apply_webview_bar_background(MainWindow* self, WebKitWebView* webview, const GdkRGBA* bg)
+{
+    if (!self || !MAIN_IS_WINDOW(self) || !self->main_toolbar_view || !webview || !bg) {
+        return;
+    }
+    OrionWebviewTabContent* content = main_window_get_current_tab_content(self);
+    if (!content || orion_webview_tab_content_is_on_custom_widget(content)) {
+        return;
+    }
+    if (orion_webview_tab_content_get_displayed_webview(content) != webview) {
+        return;
+    }
+    orion_liquid_glass_view_set_bar_background(self->main_toolbar_view, bg);
+    orion_liquid_glass_view_set_overscroll_background(self->main_toolbar_view, bg);
 }
 #endif
 

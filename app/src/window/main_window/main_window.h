@@ -149,6 +149,7 @@ gboolean main_window_get_is_borderless(MainWindow* self);
 gboolean main_window_get_is_webkit_fullscreen(MainWindow* self);
 void main_window_show_tab_overview(MainWindow* self);
 void main_window_hide_tab_overview(MainWindow* self);
+gboolean main_window_is_tab_overview_open(MainWindow* self);
 void main_window_refresh_tab_overview_thumbnails(MainWindow* self);
 void main_window_show_downloads_popover(MainWindow* self);
 void main_window_set_settings_dialog_open(MainWindow* self, gboolean open);
@@ -180,4 +181,5 @@ const std::map<orion::WindowId, OrionWebviewTabView*>& main_window_get_tab_view_
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 WebKitUserScript* main_window_get_reader_template_script(MainWindow* self);
+void main_window_apply_webview_bar_background(MainWindow* self, WebKitWebView* webview, const GdkRGBA* bg);
 #endif

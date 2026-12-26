@@ -11,6 +11,8 @@
 
 #include "liquid_glass_view.h"
 #include "main_window.h"
+#include "window/orion_webview_tabview_widgets/orion_webkit_webview.h"
+#include "window/orion_webview_tabview_widgets/orion_webview_tab_container.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_content.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_view.h"
 
@@ -154,13 +156,13 @@ constexpr double kMagnificationSnapThreshold = 1.04;
 constexpr double kMagnificationActiveThreshold = 1.02;
 constexpr double kPinchFallbackOutScale = 1.08;
 constexpr double kPinchFallbackInScale = 0.94;
-constexpr double kPinchOverviewTrackStartScale = 0.97;
-constexpr double kPinchOverviewOpenScale = 0.68;
-constexpr double kPinchOverviewReleaseOpenScale = 0.86;
+constexpr double kPinchOverviewTrackStartScale = 0.96;
+constexpr double kPinchOverviewOpenScale = 0.84;
+constexpr double kPinchOverviewReleaseOpenScale = 0.955;
 constexpr double kPinchOverviewMaxOutScale = 1.06;
-constexpr double kPinchOverviewCloseScale = 1.18;
-constexpr double kPinchOverviewReleaseCloseScale = 1.10;
-constexpr gint64 kPinchResetDurationUs = 160000;
+constexpr double kPinchOverviewCloseScale = 1.15;
+constexpr double kPinchOverviewReleaseCloseScale = 1.07;
+constexpr gint64 kPinchResetDurationUs = 120000;
 constexpr guint kZoomHudHideDelayMs = 1100;
 
 // iOS / macOS UIScrollView rubberband, pull-to-refresh & critically-damped spring tuning
@@ -454,6 +456,13 @@ void TrackpadGestures::sync_active_webview()
             G_CALLBACK(on_webview_uri_notify),
             this
         );
+        GdkRGBA cached_bg{};
+        if (m_widgets.liquid_glass_view &&
+            ORION_IS_WEBKIT_WEBVIEW(target_wv) &&
+            orion_webkit_webview_get_last_bar_background(ORION_WEBKIT_WEBVIEW(target_wv), &cached_bg)) {
+            orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, &cached_bg);
+            orion_liquid_glass_view_set_overscroll_background(m_widgets.liquid_glass_view, &cached_bg);
+        }
         probe_page_top_bar_color(false);
     } else if (m_widgets.liquid_glass_view) {
         orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
@@ -1998,6 +2007,20 @@ gboolean TrackpadGestures::handle_pinch_begin()
             m_pinch_start_mag = get_webview_magnification(wv);
         }
     }
+    // Pre-warm missing thumbnail for the active tab right as fingers touch down (before overview opens)
+    if (m_widgets.tab_overview) {
+        if (AdwTabView* tv = adw_tab_overview_get_view(m_widgets.tab_overview)) {
+            if (AdwTabPage* sel = adw_tab_view_get_selected_page(tv)) {
+                if (GtkWidget* child = adw_tab_page_get_child(sel);
+                    child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+                    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(child);
+                    if (orion_webview_tab_container_get_overview_thumbnail(container) == nullptr) {
+                        orion_webview_tab_container_capture_thumbnail(container);
+                    }
+                }
+            }
+        }
+    }
 #endif
     return FALSE;
 }
@@ -2050,15 +2073,15 @@ gboolean TrackpadGestures::handle_pinch_update(double scale)
     void* wv = nullptr;
 #endif
 
-    // Smooth finger-tracked Safari-style pinch-in at 1.0x shrinks the live webpage card over
-    // pure OLED black and hands off seamlessly to Tab Overview (without conflicting with page zoom).
+    // Lightweight GPU finger-tracked pinch-in at 1.0x gives crisp tactile feedback (1.0 -> 0.92)
+    // and hands off cleanly into AdwTabOverview's native spring animation without double-jump stutter.
     if (!m_pinch_fallback_active &&
         m_pinch_start_mag <= kMagnificationActiveThreshold &&
         m_pinch_max_scale < kPinchOverviewMaxOutScale &&
         (m_pinch_overview_tracking || scale <= kPinchOverviewTrackStartScale))
     {
         m_pinch_overview_tracking = true;
-        m_pinch_visual_scale = std::clamp(0.64 + (scale - 0.64) * 0.90, 0.64, 1.0);
+        m_pinch_visual_scale = std::clamp(1.0 - (1.0 - scale) * 0.45, 0.92, 1.0);
         if (m_widgets.liquid_glass_view) {
             orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, m_pinch_visual_scale);
         }

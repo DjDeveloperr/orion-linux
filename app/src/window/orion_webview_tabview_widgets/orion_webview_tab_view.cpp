@@ -572,10 +572,15 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
     property_bindings.emplace_back(g_object_ref(g_object_bind_property(child, "back-list", view, "back-list", G_BINDING_SYNC_CREATE)));
     property_bindings.emplace_back(g_object_ref(g_object_bind_property(child, "forward-list", view, "forward-list", G_BINDING_SYNC_CREATE)));
 
+    GtkRoot* root_for_overview = gtk_widget_get_root(GTK_WIDGET(view));
+    const bool overview_open =
+        (root_for_overview && MAIN_IS_WINDOW(root_for_overview) &&
+         main_window_is_tab_overview_open(MAIN_WINDOW(root_for_overview)));
+
     orion::gtk::GObjectPtr prev_selected_child_strong = view->cpp_data.prev_selected_page_child_weak.lock();
     if(prev_selected_child_strong)
     {
-        if (ORION_IS_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get())) {
+        if (!overview_open && ORION_IS_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get())) {
             orion_webview_tab_container_capture_thumbnail(
                 ORION_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get()));
         }
@@ -586,7 +591,21 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
     g_signal_connect_object(child, "notify::can-go-forward", G_CALLBACK(orion_webview_tab_view_navigation_notify), view, G_CONNECT_SWAPPED);
     view->cpp_data.prev_selected_page_child_weak.reset(child);
     if (ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
-        orion_webview_tab_container_capture_thumbnail(ORION_WEBVIEW_TAB_CONTAINER(child));
+        // Defer newly-selected tab snapshot so tab switches and Tab Overview close spring never stall.
+        auto* weak = g_new0(GWeakRef, 1);
+        g_weak_ref_init(weak, child);
+        g_timeout_add(360, [](gpointer data) -> gboolean {
+            auto* w = static_cast<GWeakRef*>(data);
+            if (OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(g_weak_ref_get(w))) {
+                if (orion_webview_tab_container_get_overview_thumbnail(container) == nullptr) {
+                    orion_webview_tab_container_capture_thumbnail(container);
+                }
+                g_object_unref(container);
+            }
+            g_weak_ref_clear(w);
+            g_free(w);
+            return G_SOURCE_REMOVE;
+        }, weak);
     }
 
     OrionWebviewTabContent* content = orion_webview_tab_view_get_current_tab_content(view);
