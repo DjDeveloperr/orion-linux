@@ -22,6 +22,7 @@
 #endif
 
 #include "cirruskit/cirrus_controls.h"
+#include "util/apple_silicon.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_container.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_content.h"
 #include "window/orion_webview_tabview_widgets/orion_webview_tab_view.h"
@@ -616,7 +617,12 @@ cirrus_task_manager_dialog_init(CirrusTaskManagerDialog* self)
     gtk_widget_set_margin_top(body, 12);
     gtk_widget_set_margin_bottom(body, 16);
 
-    GtkWidget* subtitle = gtk_label_new("Live memory & process monitor");
+    std::string subtitle_text = "Live memory & process monitor";
+    if (const std::string badge = cirrus::apple_silicon::format_compact_badge(cirrus::apple_silicon::detect_profile());
+        !badge.empty()) {
+        subtitle_text += " · " + badge;
+    }
+    GtkWidget* subtitle = gtk_label_new(subtitle_text.c_str());
     gtk_label_set_xalign(GTK_LABEL(subtitle), 0.0f);
     gtk_widget_add_css_class(subtitle, "cirrus-sheet-subtitle");
     gtk_box_append(GTK_BOX(body), subtitle);

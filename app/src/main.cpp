@@ -26,6 +26,7 @@
 
 #include "util/adaptive_refresh.h"
 #include "util/adaptive_refresh_gtk.h"
+#include "util/apple_silicon.h"
 
 extern "C" {
 
@@ -119,45 +120,18 @@ static GSourceFuncs g_uv_source_funcs = {
     nullptr,
 };
 
-static bool
-is_apple_silicon_linux()
-{
-    struct stat st{};
-    if (stat("/sys/bus/platform/drivers/apple-dcp", &st) == 0) {
-        return true;
-    }
-    const int fd = open("/proc/device-tree/compatible", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return false;
-    }
-    char buf[512];
-    const ssize_t n = read(fd, buf, sizeof(buf));
-    close(fd);
-    if (n <= 0) {
-        return false;
-    }
-    // /proc/device-tree/compatible contains NUL-separated compatible strings.
-    return std::string_view(buf, static_cast<size_t>(n)).find("apple,") != std::string_view::npos;
-}
-
 static void
 configure_platform_gpu_and_media_defaults()
 {
     struct stat st{};
+    const auto& apple = cirrus::apple_silicon::detect_profile();
 
-    if (is_apple_silicon_linux()) {
+    if (apple.is_apple_silicon) {
         // Apple Silicon Linux (Asahi / Borealis / DCP / Clearstem):
-        // Keep WebKitGTK DMABuf renderer, GStreamer DMABuf/GL sinks, and default GSK renderer
-        // enabled for zero-copy UMA + DCP overlay scanout and gtk4-clearstem GPU shaders.
-        // Boost direct GStreamer v4l2codecs (Apple AVD H.264/HEVC/VP9/AV1 & AVE H.264/HEVC)
-        // above software/va wrappers so WebKitGTK decodes/encodes directly with memory:DMABuf.
-        setenv(
-            "GST_PLUGIN_FEATURE_RANK",
-            "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,"
-            "v4l2h264dec:258,v4l2h265dec:258,v4l2vp9dec:258,v4l2av1dec:258,"
-            "v4l2h264enc:260,v4l2h265enc:260",
-            0
-        );
+        // Keep WebKitGTK DMABuf renderer, GStreamer DMABuf/GL sinks, and default GSK Vulkan
+        // renderer enabled for zero-copy UMA + DCP overlay scanout and AGX TBDR GPU shaders.
+        // Runtime allocator/Skia/JSC/V4L2 tuning is already applied in main() via
+        // cirrus::apple_silicon::apply_process_tuning().
         return;
     }
 
@@ -186,18 +160,6 @@ configure_platform_gpu_and_media_defaults()
         );
         return;
     }
-
-#if defined(__aarch64__)
-    // Non-NVIDIA ARM64 Linux (V4L2 stateless/stateful media engines):
-    // Prioritize V4L2 hardware video decoders while keeping zero-copy DMA-BUF rendering enabled.
-    setenv(
-        "GST_PLUGIN_FEATURE_RANK",
-        "v4l2slh264dec:260,v4l2slh265dec:260,v4l2slvp9dec:260,v4l2slav1dec:260,"
-        "v4l2h264dec:258,v4l2h265dec:258,v4l2vp9dec:258,v4l2av1dec:258,"
-        "v4l2h264enc:260,v4l2h265enc:260",
-        0
-    );
-#endif
 
     // AMD / Intel / non-NVIDIA ARM64: leave Vulkan, DMABuf zero-copy, and HW video decode enabled.
 }
@@ -399,6 +361,10 @@ init(int argc, char** argv, char** envp, int* exit_status)
 	orion::log_info("orion-linux is starting");
     orion::log_info("App version: %s (WebKit %s)", APPLICATION_VERSION, orion::webkit::get_webkit_version().c_str());
     orion::log_info("App is beta: %s", APPLICATION_IS_BETA ? "true" : "false");
+    if (const std::string apple_summary = cirrus::apple_silicon::format_summary(cirrus::apple_silicon::detect_profile());
+        !apple_summary.empty()) {
+        orion::log_info("Hardware profile: %s", apple_summary.c_str());
+    }
     if (debug_mode) {
         orion::log_info("Debug mode: %s", debug_mode ? "true" : "false");
     }
@@ -718,14 +684,9 @@ check_object_leaks()
 int
 main(int argc, char** argv, char** envp)
 {
-    // Cap glibc malloc arenas and tighten trim threshold before GTK/GLib/WebKit threads spawn.
-    // Cuts RSS/PSS overhead dramatically on 16 KiB-page ARM64 (Apple Silicon) and multi-threaded GTK4,
-    // and propagates MALLOC_ARENA_MAX=2 to spawned WebKit child processes.
-    setenv("MALLOC_ARENA_MAX", "2", 0);
-#if defined(__GLIBC__)
-    mallopt(M_ARENA_MAX, 2);
-    mallopt(M_TRIM_THRESHOLD, 64 * 1024);
-#endif
+    // Detect Apple Silicon / ARM64 / page-size hardware topology and apply allocator,
+    // AGX TBDR Skia, V4L2 Media Engine, and JSC P/E-core thread tuning before threads spawn.
+    cirrus::apple_silicon::apply_process_tuning(cirrus::apple_silicon::detect_profile());
 
     int exit_status = 0;
     orion::Error err = init(argc, argv, envp, &exit_status);

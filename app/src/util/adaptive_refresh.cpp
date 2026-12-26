@@ -295,10 +295,16 @@ parse_config_strings(
 Config
 load_config_from_env() noexcept
 {
+    auto env_or = [](const char* primary, const char* fallback) noexcept -> const char* {
+        if (const char* v = std::getenv(primary); v && v[0]) {
+            return v;
+        }
+        return std::getenv(fallback);
+    };
     return parse_config_strings(
-        std::getenv("DEW_VRR_MODE"),
-        std::getenv("DEW_IDLE_HZ"),
-        std::getenv("DEW_BOOST_MS"));
+        env_or("CIRRUS_VRR_MODE", "DEW_VRR_MODE"),
+        env_or("CIRRUS_IDLE_HZ", "DEW_IDLE_HZ"),
+        env_or("CIRRUS_BOOST_MS", "DEW_BOOST_MS"));
 }
 
 double

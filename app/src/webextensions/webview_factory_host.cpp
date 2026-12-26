@@ -62,6 +62,7 @@
 #include "util/downloads_util.h"
 #include "util/file_util.h"
 #include "util/cookies_util.h"
+#include "util/apple_silicon.h"
 
 
 namespace WebExtensions {
@@ -2276,6 +2277,7 @@ WebExtensionWebViewFactoryImpl::on_orion_scheme_request(WebKitURISchemeRequest* 
                           params](std::string cookie_header)
     {
         std::thread([request_ref, src_url, endpoint_str, params, cookie_header = std::move(cookie_header)]() {
+            cirrus::apple_silicon::apply_background_thread_qos(cirrus::apple_silicon::detect_profile());
             struct MainReply {
                 std::shared_ptr<WebKitURISchemeRequest> request;
                 guint status = 200;
@@ -2513,8 +2515,12 @@ detect_total_ram_mb()
 static MemoryPressureSettingsPtr
 create_memory_pressure_settings(bool is_network_process)
 {
-    const uint64_t total_mb = detect_total_ram_mb();
-    const bool constrained_ram = (total_mb == 0 || total_mb <= 16ULL * 1024ULL);
+    const auto& apple = cirrus::apple_silicon::detect_profile();
+    const uint64_t total_mb = apple.total_ram_mb > 0 ? apple.total_ram_mb : detect_total_ram_mb();
+    // On Apple Silicon UMA machines, CPU and AGX GPU share LPDDR5X unified memory,
+    // so apply UMA-disciplined WebProcess budgets up through 24 GiB models as well.
+    const bool constrained_ram =
+        (total_mb == 0 || total_mb <= 16ULL * 1024ULL || (apple.is_apple_silicon && total_mb <= 24ULL * 1024ULL));
 
     guint min_limit_mb = 512U;
     guint max_limit_mb = 1536U;
@@ -2766,12 +2772,29 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
     webkit_settings_set_monospace_font_family(settings, monospace_font.c_str());
 
     if (WebKitFeatureList* features = webkit_settings_get_all_features()) {
-        if (WebKitFeature* near60 = webkit_feature_list_find(features, "PreferPageRenderingUpdatesNear60FPS")) {
-            webkit_settings_set_feature_enabled(settings, near60, FALSE);
+        auto set_feature = [&](const char* id, gboolean enabled) {
+            if (WebKitFeature* feat = webkit_feature_list_find(features, id)) {
+                webkit_settings_set_feature_enabled(settings, feat, enabled);
+            }
+        };
+
+        // Unlock full 120Hz ProMotion / 240Hz VRR rendering instead of 60fps cap.
+        set_feature("PreferPageRenderingUpdatesNear60FPS", FALSE);
+        // Enable off-main-thread WebGL, Display P3 wide-gamut 2D Canvas, and GPU fixed-position layers.
+        set_feature("AllowWebGLInWorkers", TRUE);
+        set_feature("CanvasColorSpace", TRUE);
+        set_feature("AcceleratedCompositingForFixedPosition", TRUE);
+
+        // Apple Silicon Linux hardware features (Liquid Retina XDR HDR + AVD HW codec path):
+        const auto& apple = cirrus::apple_silicon::detect_profile();
+        if (apple.is_apple_silicon) {
+            if (apple.has_apple_dcp) {
+                set_feature("SupportHDRDisplay", TRUE);
+                set_feature("SupportHDRCompositorTonemapping", TRUE);
+            }
+            set_feature("AllowMediaContentTypesRequiringHardwareSupportAsFallback", TRUE);
         }
-        if (WebKitFeature* webgl_workers = webkit_feature_list_find(features, "AllowWebGLInWorkers")) {
-            webkit_settings_set_feature_enabled(settings, webgl_workers, TRUE);
-        }
+
         webkit_feature_list_unref(features);
     }
 

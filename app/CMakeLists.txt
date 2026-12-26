@@ -36,6 +36,7 @@ add_executable(${APPLICATION_COMMAND}
   src/accel/accel.cpp
   src/util/adaptive_refresh.cpp
   src/util/adaptive_refresh_gtk.cpp
+  src/util/apple_silicon.cpp
   src/util/action_util.cpp
   src/util/dialog_util.cpp
   src/util/data_util.cpp
@@ -300,21 +301,8 @@ target_compile_options(${APPLICATION_COMMAND}
         $<$<CONFIG:Release>:-fdata-sections>
 )
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    # Auto-detect Apple Silicon Linux (M1-M5+) to unlock ARMv8.5-A + FJCVTZS (jscvt) + RCPC2;
-    # keep generic ARM64 builds portable on ARMv8.2-A + LSE + FP16 + DotProd + Crypto.
-    set(CIRRUS_ARM64_MARCH "armv8.2-a+fp16+rcpc+dotprod+crypto")
-    if(EXISTS "/proc/device-tree/compatible")
-        file(READ "/proc/device-tree/compatible" CIRRUS_DT_COMPAT)
-        if(CIRRUS_DT_COMPAT MATCHES "apple,")
-            set(CIRRUS_ARM64_MARCH "armv8.5-a+fp16+rcpc+dotprod+crypto")
-            message(STATUS "Detected Apple Silicon Linux — enabling -march=${CIRRUS_ARM64_MARCH}")
-        endif()
-    endif()
-    target_compile_options(${APPLICATION_COMMAND} PRIVATE
-        $<$<CONFIG:Release>:-march=${CIRRUS_ARM64_MARCH}>
-    )
-endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/AppleSiliconTuning.cmake)
+cirrus_apply_arm64_tuning(${APPLICATION_COMMAND})
 
 # uncomment below to enable optimizations to catch more errors/warnings (for example, maybe-uninitialized):
 #target_compile_options(${APPLICATION_COMMAND} PRIVATE -O2 -flto)
@@ -364,6 +352,11 @@ endif()
 message(LIBADWAITA1_VERSION=${LIBADWAITA1_VERSION})
 
 add_subdirectory(src)
+
+# Apply checked Apple Silicon / ARM64 ISA & 16 KiB page alignment flags across all core libraries too.
+foreach(_cirrus_sub_target IN ITEMS orion_core orion_common orion_net orion_sync)
+    cirrus_apply_arm64_tuning(${_cirrus_sub_target})
+endforeach()
 
 add_dependencies(${APPLICATION_COMMAND} webextensions)
 
@@ -737,4 +730,20 @@ if(DEW_BUILD_TESTS)
     )
     target_link_libraries(cirruskit_tests PRIVATE PkgConfig::GTK4)
     add_test(NAME cirruskit_tests COMMAND cirruskit_tests)
+
+    add_executable(apple_silicon_tests
+        tests/apple_silicon_tests.cpp
+        src/util/apple_silicon.cpp
+    )
+    target_include_directories(apple_silicon_tests PRIVATE src)
+    set_property(TARGET apple_silicon_tests PROPERTY CXX_STANDARD 20)
+    target_compile_options(apple_silicon_tests PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Werror
+        -Wno-unused-parameter
+        -fno-exceptions
+    )
+    add_test(NAME apple_silicon_tests COMMAND apple_silicon_tests)
 endif()
