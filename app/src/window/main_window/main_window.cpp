@@ -1442,8 +1442,9 @@ set_top_bar_visible(MainWindow* self, gboolean is_visible)
     orion::log_verbose("set_top_bar_visible: is_visible=%b", is_visible);
     gtk_revealer_set_reveal_child(self->main_ui_revealer, is_visible);
 
-    // Always keep webpage content flowing underneath the translucent Liquid Glass titlebar
-    orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, TRUE);
+    // Keep webpage viewport cleanly below the 48px seamless page-matched titlebar so
+    // sticky/fixed site headers never collide behind toolbar controls.
+    orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, FALSE);
 
     if (is_visible) {
         float h = orion_liquid_glass_view_get_visible_top_bar_height(self->main_toolbar_view);

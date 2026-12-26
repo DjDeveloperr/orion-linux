@@ -327,12 +327,27 @@ void TrackpadGestures::dispose()
         g_clear_object(&m_probe_cancellable);
     }
 
+    if (m_bar_color_cancellable) {
+        g_cancellable_cancel(m_bar_color_cancellable);
+        g_clear_object(&m_bar_color_cancellable);
+    }
+    clear_bar_color_retry_timer();
+
     disconnect_observed_webview();
     reset_rubberband_immediately();
     if (m_widgets.liquid_glass_view) {
         orion_liquid_glass_view_set_overscroll_background(m_widgets.liquid_glass_view, nullptr);
+        orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
     }
     g_weak_ref_clear(&m_observed_webview_ref);
+}
+
+void TrackpadGestures::clear_bar_color_retry_timer()
+{
+    if (m_bar_color_retry_timer_id) {
+        g_source_remove(m_bar_color_retry_timer_id);
+        m_bar_color_retry_timer_id = 0;
+    }
 }
 
 void TrackpadGestures::disconnect_observed_webview()
@@ -342,9 +357,17 @@ void TrackpadGestures::disconnect_observed_webview()
         if (m_observed_mag_handler_id && g_signal_handler_is_connected(obj, m_observed_mag_handler_id)) {
             g_signal_handler_disconnect(obj, m_observed_mag_handler_id);
         }
+        if (m_observed_load_changed_id && g_signal_handler_is_connected(obj, m_observed_load_changed_id)) {
+            g_signal_handler_disconnect(obj, m_observed_load_changed_id);
+        }
+        if (m_observed_uri_notify_id && g_signal_handler_is_connected(obj, m_observed_uri_notify_id)) {
+            g_signal_handler_disconnect(obj, m_observed_uri_notify_id);
+        }
         g_object_unref(obj);
     }
     m_observed_mag_handler_id = 0;
+    m_observed_load_changed_id = 0;
+    m_observed_uri_notify_id = 0;
     g_weak_ref_set(&m_observed_webview_ref, nullptr);
 }
 
@@ -352,7 +375,7 @@ void TrackpadGestures::sync_active_webview()
 {
     if (m_disposed || !m_widgets.window) return;
 
-#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && WEBKIT_CHECK_VERSION(2, 54, 0)
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     WebKitWebView* target_wv = nullptr;
     OrionWebviewTabContent* content = main_window_get_current_tab_content(m_widgets.window);
     if (content && !orion_webview_tab_content_is_on_custom_widget(content)) {
@@ -361,12 +384,17 @@ void TrackpadGestures::sync_active_webview()
 
     GObject* prev_obj = G_OBJECT(g_weak_ref_get(&m_observed_webview_ref));
     if (prev_obj == G_OBJECT(target_wv)) {
-        if (prev_obj) g_object_unref(prev_obj);
+        if (prev_obj) {
+            g_object_unref(prev_obj);
+        } else if (m_widgets.liquid_glass_view) {
+            orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
+        }
         return;
     }
     if (prev_obj) g_object_unref(prev_obj);
 
     disconnect_observed_webview();
+    clear_bar_color_retry_timer();
     reset_rubberband_immediately();
     if (m_widgets.liquid_glass_view) {
         orion_liquid_glass_view_set_overscroll_background(m_widgets.liquid_glass_view, nullptr);
@@ -374,15 +402,197 @@ void TrackpadGestures::sync_active_webview()
 
     if (target_wv) {
         g_weak_ref_set(&m_observed_webview_ref, target_wv);
+#if WEBKIT_CHECK_VERSION(2, 54, 0)
         m_observed_mag_handler_id = g_signal_connect(
             target_wv,
             "notify::magnification",
             G_CALLBACK(on_webview_magnification_notify),
             this
         );
+#endif
+        m_observed_load_changed_id = g_signal_connect(
+            target_wv,
+            "load-changed",
+            G_CALLBACK(on_webview_load_changed),
+            this
+        );
+        m_observed_uri_notify_id = g_signal_connect(
+            target_wv,
+            "notify::uri",
+            G_CALLBACK(on_webview_uri_notify),
+            this
+        );
+        probe_page_top_bar_color(false);
+    } else if (m_widgets.liquid_glass_view) {
+        orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
     }
 #endif
 }
+
+gboolean TrackpadGestures::on_bar_color_retry_timeout(gpointer user_data)
+{
+    auto* self = static_cast<TrackpadGestures*>(user_data);
+    self->m_bar_color_retry_timer_id = 0;
+    if (!self->m_disposed) {
+        self->probe_page_top_bar_color(false);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+void TrackpadGestures::probe_page_top_bar_color(bool schedule_followup)
+{
+    if (m_disposed || !m_widgets.window || !m_widgets.liquid_glass_view) return;
+
+    ++m_bar_color_generation;
+    if (m_bar_color_cancellable) {
+        g_cancellable_cancel(m_bar_color_cancellable);
+        g_clear_object(&m_bar_color_cancellable);
+    }
+
+    if (schedule_followup) {
+        clear_bar_color_retry_timer();
+        m_bar_color_retry_timer_id = g_timeout_add(240, on_bar_color_retry_timeout, this);
+    }
+
+    OrionWebviewTabContent* content = main_window_get_current_tab_content(m_widgets.window);
+    if (!content || orion_webview_tab_content_is_on_custom_widget(content)) {
+        orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
+        return;
+    }
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* wv = orion_webview_tab_content_get_displayed_webview(content);
+    if (!wv) {
+        orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
+        return;
+    }
+
+    static const char* kTopBarColorScript =
+        "(()=>{"
+        "try{"
+        "const vw=window.innerWidth||0;"
+        "if(vw<20)return -1;"
+        "const parse=(s)=>{"
+        "if(!s||s==='transparent')return null;"
+        "const m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
+        "if(!m)return null;"
+        "const a=m[4]!==undefined?parseFloat(m[4]):1;"
+        "return a>0.02?[+m[1],+m[2],+m[3],a]:null;"
+        "};"
+        "const comp=(layers,base)=>{"
+        "let r=base[0],g=base[1],b=base[2];"
+        "for(let i=layers.length-1;i>=0;i--){"
+        "const l=layers[i];"
+        "r=l[0]*l[3]+r*(1-l[3]);"
+        "g=l[1]*l[3]+g*(1-l[3]);"
+        "b=l[2]*l[3]+b*(1-l[3]);"
+        "}"
+        "return [Math.round(r),Math.round(g),Math.round(b)];"
+        "};"
+        "const hcs=document.documentElement?getComputedStyle(document.documentElement):null;"
+        "const bcs=document.body?getComputedStyle(document.body):null;"
+        "const hb=parse(hcs&&hcs.backgroundColor);"
+        "const bb=parse(bcs&&bcs.backgroundColor);"
+        "const cs=(hcs&&hcs.colorScheme)||'';"
+        "const fb=(cs.includes('dark')&&!cs.includes('light'))?[18,18,20]:[255,255,255];"
+        "const bl=[];if(bb)bl.push(bb);if(hb)bl.push(hb);"
+        "const base=comp(bl,fb);"
+        "const sampleX=(x)=>{"
+        "const els=document.elementsFromPoint(x,2);"
+        "const ls=[];"
+        "for(const el of els){"
+        "if(el===document.documentElement||el===document.body)break;"
+        "const rect=el.getBoundingClientRect();"
+        "if(rect.width<vw*0.45)continue;"
+        "const c=parse(getComputedStyle(el).backgroundColor);"
+        "if(!c)continue;"
+        "ls.push(c);"
+        "if(c[3]>=0.98)return [Math.round(c[0]),Math.round(c[1]),Math.round(c[2])];"
+        "}"
+        "return comp(ls,base);"
+        "};"
+        "const c1=sampleX(Math.max(4,vw*0.08));"
+        "const c2=sampleX(vw*0.50);"
+        "const c3=sampleX(Math.min(vw-4,vw*0.92));"
+        "const eq=(a,b)=>Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2])<=12;"
+        "const rgb=eq(c1,c3)?c1:(eq(c1,c2)?c1:(eq(c2,c3)?c2:c1));"
+        "return (rgb[0]*65536)+(rgb[1]*256)+rgb[2];"
+        "}catch(_){return -1;}"
+        "})()";
+
+    m_bar_color_cancellable = g_cancellable_new();
+    auto* ctx = new ProbeContext{
+        .alive = m_alive,
+        .self = this,
+        .generation = m_bar_color_generation,
+    };
+
+    webkit_web_view_evaluate_javascript(
+        wv,
+        kTopBarColorScript,
+        -1,
+        kGestureProbeWorld,
+        nullptr,
+        m_bar_color_cancellable,
+        on_bar_color_probe_finished,
+        ctx
+    );
+#endif
+}
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+void TrackpadGestures::on_bar_color_probe_finished(
+    GObject* source_object, GAsyncResult* res, gpointer user_data)
+{
+    std::unique_ptr<ProbeContext> ctx(static_cast<ProbeContext*>(user_data));
+
+    GError* error = nullptr;
+    JSCValue* value = webkit_web_view_evaluate_javascript_finish(
+        WEBKIT_WEB_VIEW(source_object), res, &error);
+
+    int64_t packed = -1;
+    if (error) {
+        g_clear_error(&error);
+    } else if (value) {
+        if (jsc_value_is_number(value)) {
+            packed = static_cast<int64_t>(std::llround(jsc_value_to_double(value)));
+        }
+        g_object_unref(value);
+    }
+
+    auto alive = ctx->alive.lock();
+    if (!alive) return;
+
+    TrackpadGestures* self = ctx->self;
+    if (self->m_disposed || ctx->generation != self->m_bar_color_generation) return;
+    if (!self->m_widgets.liquid_glass_view || packed < 0) return;
+
+    GdkRGBA bg{
+        static_cast<float>((packed >> 16) & 0xFF) / 255.0f,
+        static_cast<float>((packed >> 8) & 0xFF) / 255.0f,
+        static_cast<float>(packed & 0xFF) / 255.0f,
+        1.0f,
+    };
+    orion_liquid_glass_view_set_bar_background(self->m_widgets.liquid_glass_view, &bg);
+    orion_liquid_glass_view_set_overscroll_background(self->m_widgets.liquid_glass_view, &bg);
+}
+
+void TrackpadGestures::on_webview_load_changed(GObject* /*obj*/, int load_event, gpointer user_data)
+{
+    auto* self = static_cast<TrackpadGestures*>(user_data);
+    if (self->m_disposed) return;
+    if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+        self->probe_page_top_bar_color(true);
+    }
+}
+
+void TrackpadGestures::on_webview_uri_notify(GObject* /*obj*/, GParamSpec* /*pspec*/, gpointer user_data)
+{
+    auto* self = static_cast<TrackpadGestures*>(user_data);
+    if (self->m_disposed) return;
+    self->probe_page_top_bar_color(true);
+}
+#endif
 
 void TrackpadGestures::cancel_active_swipe()
 {
@@ -1334,6 +1544,9 @@ void TrackpadGestures::finish_scroll_gesture()
     }
 
     if (state != SwipeState::SwipingBack && state != SwipeState::SwipingForward) {
+        // Refresh seamless titlebar tint after scrolling settles (e.g. scrolling past a site's
+        // darker top navbar onto its sticky header or main canvas).
+        probe_page_top_bar_color(false);
         return;
     }
 

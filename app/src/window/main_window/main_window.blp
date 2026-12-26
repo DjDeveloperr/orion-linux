@@ -55,8 +55,8 @@ template $MainWindow: Adw.ApplicationWindow {
           };
 
           content: $OrionLiquidGlassView main_toolbar_view {
-            // Webpage content flows continuously under the floating Liquid Glass titlebar.
-            extend-content-to-top-edge: true;
+            // Webpage viewport starts cleanly below the seamless page-matched titlebar.
+            extend-content-to-top-edge: false;
 
             top-bar: Gtk.Overlay top_bar_overlay {
               [overlay]

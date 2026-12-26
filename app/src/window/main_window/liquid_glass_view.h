@@ -27,6 +27,10 @@ double orion_liquid_glass_view_get_overscroll_offset_y(OrionLiquidGlassView* sel
 // Sets the seamless page background color shown behind rubberband overscroll (pass NULL for theme default).
 void orion_liquid_glass_view_set_overscroll_background(OrionLiquidGlassView* self, const GdkRGBA* color);
 
+// Sets the seamless page top-edge background color painted behind the titlebar strip
+// (pass NULL for theme default — OLED black in dark mode, white in light mode).
+void orion_liquid_glass_view_set_bar_background(OrionLiquidGlassView* self, const GdkRGBA* color);
+
 // Renders a real-time GPU macOS Tahoe Liquid Glass card sampling bg_node at rect.
 void orion_liquid_glass_append_card(
     GtkSnapshot* snapshot,

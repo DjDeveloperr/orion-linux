@@ -87,10 +87,14 @@ private:
     static gboolean on_rubber_spring_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer user_data);
     static gboolean on_swipe_inactivity_timeout(gpointer user_data);
     static gboolean on_zoom_hud_hide_timeout(gpointer user_data);
+    static gboolean on_bar_color_retry_timeout(gpointer user_data);
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     static void on_scroll_edge_probe_finished(GObject* source_object, GAsyncResult* res, gpointer user_data);
+    static void on_bar_color_probe_finished(GObject* source_object, GAsyncResult* res, gpointer user_data);
     static void on_webview_magnification_notify(GObject* obj, GParamSpec* pspec, gpointer user_data);
+    static void on_webview_load_changed(GObject* obj, int load_event, gpointer user_data);
+    static void on_webview_uri_notify(GObject* obj, GParamSpec* pspec, gpointer user_data);
 #endif
 
     // Internal helpers
@@ -107,6 +111,8 @@ private:
     void clear_inactivity_timer();
     void disconnect_observed_webview();
     void start_scroll_edge_probe(double widget_x, double widget_y, bool reset_ready = true);
+    void probe_page_top_bar_color(bool schedule_followup = false);
+    void clear_bar_color_retry_timer();
 
     // iOS/macOS vertical rubberband overscroll bounce helpers
     double viewport_height() const;
@@ -200,9 +206,14 @@ private:
     // Zoom HUD timer
     guint m_zoom_hud_timer_id = 0;
 
-    // Observed WebKitWebView for notify::magnification
+    // Observed WebKitWebView for notify::magnification, load-changed, and notify::uri
     GWeakRef m_observed_webview_ref;
     gulong m_observed_mag_handler_id = 0;
+    gulong m_observed_load_changed_id = 0;
+    gulong m_observed_uri_notify_id = 0;
+    uint64_t m_bar_color_generation = 0;
+    GCancellable* m_bar_color_cancellable = nullptr;
+    guint m_bar_color_retry_timer_id = 0;
 };
 
 } // namespace orion::gtk

@@ -27,6 +27,13 @@ struct _OrionLiquidGlassView {
     GdkRGBA overscroll_bg;
     gboolean has_overscroll_bg;
 
+    GdkRGBA bar_bg;
+    GdkRGBA bar_bg_start;
+    GdkRGBA bar_bg_target;
+    gboolean has_bar_bg;
+    gint64 bar_anim_start_us;
+    guint bar_anim_tick_id;
+
     float last_reported_bar_h;
 };
 
@@ -153,7 +160,44 @@ get_pill_scale(GtkWidget* widget)
     return std::clamp(static_cast<float>(milli) / 1000.0f, 0.25f, 1.40f);
 }
 
-// Compact Tahoe Liquid Glass capsule renderer for individual floating toolbar controls & gesture pills.
+// Clean matte macOS Tahoe Safari capsule renderer for toolbar controls (zero glossy plastic sheen).
+void
+append_matte_toolbar_pill(
+    GtkSnapshot* snapshot,
+    const graphene_rect_t* rect,
+    float radius,
+    bool dark)
+{
+    if (!snapshot || !rect || rect->size.width <= 2.0f || rect->size.height <= 2.0f) {
+        return;
+    }
+
+    const float clamped_radius = std::min(radius, std::min(rect->size.width, rect->size.height) * 0.5f);
+    GskRoundedRect rrect;
+    gsk_rounded_rect_init_from_rect(&rrect, rect, clamped_radius);
+
+    // 1. Subtle flat matte smoked fill matching macOS Tahoe Safari dark/light toolbar capsules
+    gtk_snapshot_push_rounded_clip(snapshot, &rrect);
+    {
+        const GdkRGBA fill = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.085f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.055f};
+        gtk_snapshot_append_color(snapshot, &fill, rect);
+    }
+    gtk_snapshot_pop(snapshot);
+
+    // 2. Whisper-subtle uniform 1px matte hairline border (no bright top sheen)
+    {
+        const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const GdkRGBA border = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.10f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.08f};
+        const GdkRGBA colors[4] = {border, border, border, border};
+        gtk_snapshot_append_border(snapshot, &rrect, widths, colors);
+    }
+}
+
+// Frosted matte capsule renderer for floating gesture pills (side-swipe, pull-to-refresh, zoom HUD).
 void
 append_liquid_glass_pill(
     GtkSnapshot* snapshot,
@@ -178,38 +222,38 @@ append_liquid_glass_pill(
     GskRoundedRect rrect;
     gsk_rounded_rect_init_from_rect(&rrect, rect, clamped_radius);
 
-    // 1. Crisp floating pill elevation shadow
+    // 1. Soft matte elevation shadow
     {
         const GdkRGBA shadow_col = dark
-            ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.42f}
-            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.14f};
+            ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.24f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f};
         gtk_snapshot_append_outset_shadow(
             snapshot,
             &rrect,
             &shadow_col,
             0.0f,
-            dark ? 4.0f : 3.0f,
+            2.0f,
             0.0f,
-            dark ? 16.0f : 12.0f);
+            10.0f);
     }
 
-    // 2. Rounded Tahoe Liquid Glass interior sampling live webpage behind the pill
+    // 2. Rounded frosted matte glass interior sampling live webpage behind the pill
     gtk_snapshot_push_rounded_clip(snapshot, &rrect);
     {
-        const float pad = 48.0f;
+        const float pad = 36.0f;
         const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(
             rect->origin.x - pad,
             rect->origin.y - pad,
             rect->size.width + pad * 2.0f,
             rect->size.height + pad * 2.0f);
         const GdkRGBA floor_bg = dark
-            ? GdkRGBA{0.04f, 0.04f, 0.05f, 1.0f}
+            ? GdkRGBA{0.08f, 0.08f, 0.09f, 1.0f}
             : GdkRGBA{0.96f, 0.96f, 0.98f, 1.0f};
 
-        const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.30f : 1.22f);
+        const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.15f : 1.10f);
         const graphene_vec4_t zero_offset = *graphene_vec4_zero();
         gtk_snapshot_push_color_matrix(snapshot, &sat, &zero_offset);
-        gtk_snapshot_push_blur(snapshot, 28.0);
+        gtk_snapshot_push_blur(snapshot, 20.0);
 
         gtk_snapshot_append_color(snapshot, &floor_bg, &pad_rect);
         if (bg_node && viewport_w > 1.0f && viewport_h > 1.0f) {
@@ -221,56 +265,22 @@ append_liquid_glass_pill(
         gtk_snapshot_pop(snapshot); // blur
         gtk_snapshot_pop(snapshot); // color matrix
 
-        // Smoked neutral crystal tint ensuring crisp icon/URL contrast over any scrolling webpage
-        {
-            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
-            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + rect->size.height);
-            const GskColorStop dark_stops[3] = {
-                {0.0f,  GdkRGBA{0.09f, 0.09f, 0.10f, 0.62f}},
-                {0.50f, GdkRGBA{0.06f, 0.06f, 0.07f, 0.56f}},
-                {1.0f,  GdkRGBA{0.04f, 0.04f, 0.05f, 0.64f}},
-            };
-            const GskColorStop light_stops[3] = {
-                {0.0f,  GdkRGBA{1.00f, 1.00f, 1.00f, 0.78f}},
-                {0.50f, GdkRGBA{0.97f, 0.98f, 0.99f, 0.70f}},
-                {1.0f,  GdkRGBA{0.94f, 0.95f, 0.97f, 0.76f}},
-            };
-            gtk_snapshot_append_linear_gradient(
-                snapshot, rect, &p0, &p1, dark ? dark_stops : light_stops, 3);
-        }
-
-        // Top refractive catchlight sheen
-        {
-            const float sheen_h = std::min(16.0f, rect->size.height * 0.52f);
-            const graphene_rect_t sheen_rect = GRAPHENE_RECT_INIT(
-                rect->origin.x, rect->origin.y, rect->size.width, sheen_h);
-            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
-            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + sheen_h);
-            const GskColorStop stops[2] = {
-                {0.0f, dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.14f} : GdkRGBA{1.0f, 1.0f, 1.0f, 0.65f}},
-                {1.0f, GdkRGBA{1.0f, 1.0f, 1.0f, 0.0f}},
-            };
-            gtk_snapshot_append_linear_gradient(snapshot, &sheen_rect, &p0, &p1, stops, 2);
-        }
+        // Clean matte smoked tint (no glossy top sheen gradient)
+        const GdkRGBA tint = dark
+            ? GdkRGBA{0.10f, 0.10f, 0.12f, 0.74f}
+            : GdkRGBA{0.98f, 0.98f, 0.99f, 0.82f};
+        gtk_snapshot_append_color(snapshot, &tint, rect);
     }
     gtk_snapshot_pop(snapshot);
 
-    // 3. Crisp 360° 1px Liquid Glass specular rim
+    // 3. Subtle uniform 1px matte hairline rim
     {
         const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-        const GdkRGBA dark_colors[4] = {
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.24f}, // top
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.13f}, // right
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.10f}, // bottom
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.13f}, // left
-        };
-        const GdkRGBA light_colors[4] = {
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.94f}, // top
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.09f}, // right
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.12f}, // bottom
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.09f}, // left
-        };
-        gtk_snapshot_append_border(snapshot, &rrect, widths, dark ? dark_colors : light_colors);
+        const GdkRGBA border = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.09f};
+        const GdkRGBA colors[4] = {border, border, border, border};
+        gtk_snapshot_append_border(snapshot, &rrect, widths, colors);
     }
 
     if (push_op) {
@@ -313,10 +323,7 @@ render_toolbar_glass_pills_recursive(
     GtkWidget* node,
     GtkWidget* view_widget,
     GtkSnapshot* snapshot,
-    GskRenderNode* backdrop_node,
-    float view_w,
-    float view_h,
-    bool dark)
+    bool bar_dark)
 {
     if (!node || !gtk_widget_get_visible(node) || !gtk_widget_get_mapped(node)) {
         return;
@@ -326,17 +333,82 @@ render_toolbar_glass_pills_recursive(
         if (gtk_widget_compute_bounds(node, view_widget, &pill_rect) &&
             pill_rect.size.width > 4.0f && pill_rect.size.height > 4.0f) {
             const float radius = std::min(pill_rect.size.width, pill_rect.size.height) * 0.5f;
-            append_liquid_glass_pill(
-                snapshot, backdrop_node, view_w, view_h, &pill_rect, radius, 1.0f, dark);
+            append_matte_toolbar_pill(snapshot, &pill_rect, radius, bar_dark);
         }
         return; // Don't double-paint nested children of a pill
     }
     for (GtkWidget* ch = gtk_widget_get_first_child(node);
          ch != nullptr;
          ch = gtk_widget_get_next_sibling(ch)) {
-        render_toolbar_glass_pills_recursive(
-            ch, view_widget, snapshot, backdrop_node, view_w, view_h, dark);
+        render_toolbar_glass_pills_recursive(ch, view_widget, snapshot, bar_dark);
     }
+}
+
+bool
+rgba_is_dark(const GdkRGBA& c)
+{
+    const float luma = 0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue;
+    return luma < 0.50f;
+}
+
+void
+sync_top_bar_contrast_class(OrionLiquidGlassView* self, bool bar_dark)
+{
+    if (!self->top_bar) return;
+    if (bar_dark) {
+        if (gtk_widget_has_css_class(self->top_bar, "orion-bar-light")) {
+            gtk_widget_remove_css_class(self->top_bar, "orion-bar-light");
+        }
+        if (!gtk_widget_has_css_class(self->top_bar, "orion-bar-dark")) {
+            gtk_widget_add_css_class(self->top_bar, "orion-bar-dark");
+        }
+    } else {
+        if (gtk_widget_has_css_class(self->top_bar, "orion-bar-dark")) {
+            gtk_widget_remove_css_class(self->top_bar, "orion-bar-dark");
+        }
+        if (!gtk_widget_has_css_class(self->top_bar, "orion-bar-light")) {
+            gtk_widget_add_css_class(self->top_bar, "orion-bar-light");
+        }
+    }
+}
+
+GdkRGBA
+effective_default_bar_bg(GtkWidget* widget)
+{
+    return is_dark_theme_active(widget)
+        ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
+        : GdkRGBA{1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+constexpr gint64 kBarColorAnimDurationUs = 140000; // 140ms smooth Safari-style header tint crossfade
+
+gboolean
+on_bar_color_anim_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer /*user_data*/)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(widget);
+    const gint64 now = frame_clock ? gdk_frame_clock_get_frame_time(frame_clock) : g_get_monotonic_time();
+    if (self->bar_anim_start_us == 0) {
+        self->bar_anim_start_us = now;
+    }
+    const double raw_t = std::clamp(
+        static_cast<double>(now - self->bar_anim_start_us) / static_cast<double>(kBarColorAnimDurationUs),
+        0.0, 1.0);
+    const double inv = 1.0 - raw_t;
+    const float t = static_cast<float>(1.0 - inv * inv * inv); // ease-out cubic
+
+    self->bar_bg.red   = self->bar_bg_start.red   + (self->bar_bg_target.red   - self->bar_bg_start.red)   * t;
+    self->bar_bg.green = self->bar_bg_start.green + (self->bar_bg_target.green - self->bar_bg_start.green) * t;
+    self->bar_bg.blue  = self->bar_bg_start.blue  + (self->bar_bg_target.blue  - self->bar_bg_start.blue)  * t;
+    self->bar_bg.alpha = 1.0f;
+
+    gtk_widget_queue_draw(widget);
+
+    if (raw_t >= 1.0) {
+        self->bar_bg = self->bar_bg_target;
+        self->bar_anim_tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
 }
 
 } // namespace
@@ -423,10 +495,19 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     const float bar_h = compute_visible_top_bar_height(self);
     const float content_top = self->extend_content_to_top_edge ? 0.0f : bar_h;
 
-    // Seamless page-matched backdrop behind rubberband overscroll
-    const GdkRGBA page_bg = self->has_overscroll_bg
-        ? self->overscroll_bg
-        : (dark ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f} : GdkRGBA{1.0f, 1.0f, 1.0f, 1.0f});
+    const GdkRGBA default_bg = effective_default_bar_bg(widget);
+    const GdkRGBA active_bar_bg = (self->has_bar_bg || self->bar_anim_tick_id != 0)
+        ? self->bar_bg
+        : default_bg;
+    const bool bar_dark = (self->has_bar_bg || self->bar_anim_tick_id != 0)
+        ? rgba_is_dark(active_bar_bg)
+        : dark;
+
+    // Seamless page-matched backdrop behind rubberband overscroll (use bar_bg on pull-down so
+    // the revealed top strip flows seamlessly out of the titlebar with zero seam!)
+    const GdkRGBA page_bg = (self->overscroll_y > 0.05 && (self->has_bar_bg || self->bar_anim_tick_id != 0))
+        ? active_bar_bg
+        : (self->has_overscroll_bg ? self->overscroll_bg : active_bar_bg);
 
     const graphene_rect_t content_rect = GRAPHENE_RECT_INIT(
         0.0f, content_top, w, std::max(0.0f, h - content_top));
@@ -597,11 +678,15 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
         }
     }
 
-    // 2. Per-control floating Tahoe Liquid Glass capsules (NO full-bar blur — offscreen content
-    // flows freely underneath each individual refractive glass control!).
-    if (!high_contrast && self->top_bar && gtk_widget_get_visible(self->top_bar) && bar_h > 0.5f) {
-        render_toolbar_glass_pills_recursive(
-            self->top_bar, widget, snapshot, backdrop_node, w, h, dark);
+    // 2. Seamless page-matched titlebar backdrop (ZERO divider line, ZERO mirrored blur clouds)
+    //    plus clean matte macOS Tahoe Safari toolbar capsules
+    if (self->top_bar && gtk_widget_get_visible(self->top_bar) && bar_h > 0.5f) {
+        const graphene_rect_t bar_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, bar_h);
+        gtk_snapshot_append_color(snapshot, &active_bar_bg, &bar_rect);
+
+        if (!high_contrast) {
+            render_toolbar_glass_pills_recursive(self->top_bar, widget, snapshot, bar_dark);
+        }
     }
 
     if (backdrop_node) {
@@ -618,6 +703,10 @@ static void
 orion_liquid_glass_view_dispose(GObject* object)
 {
     OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(object);
+    if (self->bar_anim_tick_id != 0) {
+        gtk_widget_remove_tick_callback(GTK_WIDGET(self), self->bar_anim_tick_id);
+        self->bar_anim_tick_id = 0;
+    }
     g_clear_pointer(&self->content, gtk_widget_unparent);
     g_clear_pointer(&self->top_bar, gtk_widget_unparent);
     G_OBJECT_CLASS(orion_liquid_glass_view_parent_class)->dispose(object);
@@ -686,7 +775,7 @@ orion_liquid_glass_view_class_init(OrionLiquidGlassViewClass* klass)
         static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
     properties[PROP_EXTEND_CONTENT_TO_TOP_EDGE] = g_param_spec_boolean(
-        "extend-content-to-top-edge", nullptr, nullptr, TRUE,
+        "extend-content-to-top-edge", nullptr, nullptr, FALSE,
         static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
     g_object_class_install_properties(object_class, N_PROPS, properties);
@@ -703,11 +792,17 @@ orion_liquid_glass_view_class_init(OrionLiquidGlassViewClass* klass)
 static void
 orion_liquid_glass_view_init(OrionLiquidGlassView* self)
 {
-    self->extend_content_to_top_edge = TRUE;
+    self->extend_content_to_top_edge = FALSE;
     self->overscroll_x = 0.0;
     self->overscroll_y = 0.0;
     self->overscroll_bg = GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f};
     self->has_overscroll_bg = FALSE;
+    self->bar_bg = GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f};
+    self->bar_bg_start = self->bar_bg;
+    self->bar_bg_target = self->bar_bg;
+    self->has_bar_bg = FALSE;
+    self->bar_anim_start_us = 0;
+    self->bar_anim_tick_id = 0;
     self->last_reported_bar_h = -1.0f;
     gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
 }
@@ -754,6 +849,10 @@ orion_liquid_glass_view_set_top_bar(OrionLiquidGlassView* self, GtkWidget* top_b
     self->top_bar = top_bar;
     if (self->top_bar) {
         gtk_widget_set_parent(self->top_bar, GTK_WIDGET(self));
+        const bool bar_dark = self->has_bar_bg
+            ? rgba_is_dark(self->bar_bg_target)
+            : is_dark_theme_active(GTK_WIDGET(self));
+        sync_top_bar_contrast_class(self, bar_dark);
     }
     gtk_widget_queue_resize(GTK_WIDGET(self));
     g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_TOP_BAR]);
@@ -832,6 +931,49 @@ orion_liquid_glass_view_set_overscroll_background(OrionLiquidGlassView* self, co
     self->overscroll_bg = *color;
     self->has_overscroll_bg = TRUE;
     gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+void
+orion_liquid_glass_view_set_bar_background(OrionLiquidGlassView* self, const GdkRGBA* color)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    GtkWidget* w = GTK_WIDGET(self);
+    const GdkRGBA default_bg = effective_default_bar_bg(w);
+    const bool had_custom = (self->has_bar_bg || self->bar_anim_tick_id != 0);
+    const GdkRGBA current = had_custom ? self->bar_bg : default_bg;
+    const GdkRGBA target = color ? GdkRGBA{color->red, color->green, color->blue, 1.0f} : default_bg;
+    const bool next_has_bar_bg = (color != nullptr);
+
+    sync_top_bar_contrast_class(self, next_has_bar_bg ? rgba_is_dark(target) : is_dark_theme_active(w));
+
+    const bool same_target =
+        (self->has_bar_bg == next_has_bar_bg) &&
+        std::abs(self->bar_bg_target.red - target.red) < 0.004f &&
+        std::abs(self->bar_bg_target.green - target.green) < 0.004f &&
+        std::abs(self->bar_bg_target.blue - target.blue) < 0.004f;
+    if (same_target) {
+        return;
+    }
+
+    self->has_bar_bg = next_has_bar_bg;
+    self->bar_bg_start = current;
+    self->bar_bg_target = target;
+    self->bar_anim_start_us = 0;
+
+    if (!gtk_widget_get_mapped(w)) {
+        self->bar_bg = target;
+        if (self->bar_anim_tick_id != 0) {
+            gtk_widget_remove_tick_callback(w, self->bar_anim_tick_id);
+            self->bar_anim_tick_id = 0;
+        }
+        gtk_widget_queue_draw(w);
+        return;
+    }
+
+    if (self->bar_anim_tick_id == 0) {
+        self->bar_anim_tick_id = gtk_widget_add_tick_callback(w, on_bar_color_anim_tick, nullptr, nullptr);
+    }
+    gtk_widget_queue_draw(w);
 }
 
 void
