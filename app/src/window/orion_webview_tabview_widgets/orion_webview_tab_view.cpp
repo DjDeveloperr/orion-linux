@@ -75,6 +75,7 @@ struct _OrionWebviewTabView
     bool any_tab_playing_audio_unmuted = false;
 
     guint idle_discard_timer_id = 0;
+    guint heap_trim_timer_id = 0;
 
     CppWrapper cpp_data;
 };
@@ -105,12 +106,40 @@ G_DEFINE_TYPE(OrionWebviewTabView, orion_webview_tab_view, ADW_TYPE_BIN)
 static void
 sync_selected_page_to_backend(AdwTabView* view, GParamSpec* pspec, gpointer user_data);
 
-static void
-trim_heap_if_supported()
-{
 #if defined(__GLIBC__)
+static gboolean
+on_heap_trim_timer(gpointer user_data)
+{
+    OrionWebviewTabView* view = ORION_WEBVIEW_TAB_VIEW(user_data);
+    view->heap_trim_timer_id = 0;
     malloc_trim(0);
+    return G_SOURCE_REMOVE;
+}
 #endif
+
+void
+orion_webview_tab_view_schedule_heap_trim(OrionWebviewTabView* view)
+{
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_VIEW(view));
+#if defined(__GLIBC__)
+    if (view->heap_trim_timer_id != 0)
+    {
+        g_source_remove(view->heap_trim_timer_id);
+    }
+    view->heap_trim_timer_id = g_timeout_add_seconds_full(
+        G_PRIORITY_LOW, 2, on_heap_trim_timer, view, nullptr);
+#endif
+}
+
+static void
+schedule_heap_trim_for_adw_tab_view(AdwTabView* tab_view)
+{
+    if (!tab_view) return;
+    GtkWidget* ancestor = gtk_widget_get_ancestor(GTK_WIDGET(tab_view), ORION_WEBVIEW_TAB_VIEW_TYPE);
+    if (ancestor)
+    {
+        orion_webview_tab_view_schedule_heap_trim(ORION_WEBVIEW_TAB_VIEW(ancestor));
+    }
 }
 
 static bool
@@ -171,6 +200,24 @@ is_page_eligible_for_background_sleep(AdwTabView* tab_view, AdwTabPage* page, Or
     return true;
 }
 
+bool
+orion_webview_tab_view_has_sleepable_inactive_tabs(OrionWebviewTabView* view)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_VIEW(view), false);
+    if (!view->tab_view) return false;
+
+    const int n_pages = adw_tab_view_get_n_pages(view->tab_view);
+    for (int i = 0; i < n_pages; ++i)
+    {
+        AdwTabPage* page = adw_tab_view_get_nth_page(view->tab_view, i);
+        if (is_page_eligible_for_background_sleep(view->tab_view, page, nullptr))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 int
 orion_webview_tab_view_sleep_inactive_tabs(OrionWebviewTabView* view)
 {
@@ -189,7 +236,7 @@ orion_webview_tab_view_sleep_inactive_tabs(OrionWebviewTabView* view)
     }
     if (suspended_count > 0)
     {
-        trim_heap_if_supported();
+        orion_webview_tab_view_schedule_heap_trim(view);
     }
     return suspended_count;
 }
@@ -227,7 +274,7 @@ on_idle_discard_sweep_timer(gpointer user_data)
         orion::log_debug(
             "on_idle_discard_sweep_timer: discarded %d idle background tab(s) (high_pressure=%d)",
             discarded, high_pressure ? 1 : 0);
-        trim_heap_if_supported();
+        orion_webview_tab_view_schedule_heap_trim(view);
     }
     return G_SOURCE_CONTINUE;
 }
@@ -1073,14 +1120,14 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                                 AdwTabPage* pg = ADW_TAB_PAGE(p.get());
                                 if (adw_tab_view_get_page_position(tv, pg) >= 0) {
                                     adw_tab_view_close_page_finish(tv, pg, true);
-                                    trim_heap_if_supported();
+                                    schedule_heap_trim_for_adw_tab_view(tv);
                                 }
                             });
                             return;
                         }
                         if (adw_tab_view_get_page_position(self, page) >= 0) {
                             adw_tab_view_close_page_finish(self, page, true);
-                            trim_heap_if_supported();
+                            schedule_heap_trim_for_adw_tab_view(self);
                         }
                         if (close_window_with_last_tab)
                         {
@@ -1116,7 +1163,7 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                 if (adw_tab_view_get_page_position(tv, pg) >= 0) {
                     adw_tab_view_close_page_finish(tv, pg, db_ok);
                     if (db_ok) {
-                        trim_heap_if_supported();
+                        schedule_heap_trim_for_adw_tab_view(tv);
                     }
                 }
             }
@@ -1995,7 +2042,7 @@ orion_webview_tab_view_force_close_page_silent(OrionWebviewTabView* view, AdwTab
         adw_tab_view_set_page_pinned(view->tab_view, page, false);
         adw_tab_view_close_page(view->tab_view, page);
         g_signal_handlers_unblock_matched(view->tab_view, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, (void*)on_tab_view_close_page, NULL);
-        trim_heap_if_supported();
+        orion_webview_tab_view_schedule_heap_trim(view);
     }
 }
 
@@ -2551,6 +2598,11 @@ orion_webview_tab_view_dispose(GObject* object)
     {
         g_source_remove(self->idle_discard_timer_id);
         self->idle_discard_timer_id = 0;
+    }
+    if (self->heap_trim_timer_id != 0)
+    {
+        g_source_remove(self->heap_trim_timer_id);
+        self->heap_trim_timer_id = 0;
     }
     if(self->cpp_data.tabs_change_observer.has_value())
     {

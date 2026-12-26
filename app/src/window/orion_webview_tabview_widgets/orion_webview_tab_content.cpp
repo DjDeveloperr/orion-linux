@@ -187,6 +187,7 @@ enum {
     PROP_TAB_TITLE,
     PROP_ICON,
     PROP_IS_LOADING,
+    PROP_IS_SUSPENDED,
     PROP_URI,
     PROP_CAN_GO_BACK,
     PROP_CAN_GO_FORWARD,
@@ -240,12 +241,36 @@ static void orion_webview_tab_content_request_webview(OrionWebviewTabContent* se
 static void page_tweaks_element_blockers_val_cb(gpointer self);
 #endif
 
+#if defined(__GLIBC__)
+static guint s_content_heap_trim_timer_id = 0;
+
+static gboolean
+on_content_heap_trim_timer(gpointer /*user_data*/)
+{
+    s_content_heap_trim_timer_id = 0;
+    malloc_trim(0);
+    return G_SOURCE_REMOVE;
+}
+#endif
+
 static void
 maybe_trim_heap()
 {
 #if defined(__GLIBC__)
-    malloc_trim(0);
+    if (s_content_heap_trim_timer_id != 0)
+    {
+        g_source_remove(s_content_heap_trim_timer_id);
+    }
+    s_content_heap_trim_timer_id = g_timeout_add_seconds_full(
+        G_PRIORITY_LOW, 2, on_content_heap_trim_timer, nullptr, nullptr);
 #endif
+}
+
+static void
+notify_suspended_state_changed(OrionWebviewTabContent* content)
+{
+    g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_IS_SUSPENDED]);
+    g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_ICON]);
 }
 
 static void notify_tls_status(OrionWebviewTabContent* self) {g_object_notify_by_pspec(G_OBJECT(self), obj_properties[PROP_TLS_STATUS]); }
@@ -869,7 +894,7 @@ orion_webview_tab_content_set_is_suspended(OrionWebviewTabContent* content, bool
     const bool next_effective = (content->is_suspended || content->is_lazy_unloaded);
     if (prev_effective != next_effective)
     {
-        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_ICON]);
+        notify_suspended_state_changed(content);
     }
 }
 
@@ -926,7 +951,7 @@ orion_webview_tab_content_wake(OrionWebviewTabContent* content)
     content->web_process_terminated = FALSE;
     if (was_suspended)
     {
-        g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_ICON]);
+        notify_suspended_state_changed(content);
     }
     if (!content->content_webview)
     {
@@ -1646,12 +1671,13 @@ orion_webview_tab_content_reload_internal(OrionWebviewTabContent* content, bool 
     }
 
     const bool was_terminated = content->web_process_terminated;
-    const bool was_lazy = content->is_lazy_unloaded;
+    const bool was_effective_suspended = (content->is_suspended || content->is_lazy_unloaded);
     content->web_process_terminated = FALSE;
     content->is_lazy_unloaded = FALSE;
-    if (content->is_suspended || was_lazy)
+    content->is_suspended = FALSE;
+    if (was_effective_suspended)
     {
-        orion_webview_tab_content_set_is_suspended(content, false);
+        notify_suspended_state_changed(content);
     }
 
     if (!content->content_webview)
@@ -4289,7 +4315,7 @@ orion_webview_tab_content_load_uri(OrionWebviewTabContent* content, orion::Uri u
             content->is_suspended = FALSE;
             if (was_lazy_or_suspended)
             {
-                g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_ICON]);
+                notify_suspended_state_changed(content);
             }
             orion_webview_tab_content_show_widget(content, widget);
             content->current_back_forward_index++;
@@ -4396,7 +4422,7 @@ orion_webview_tab_content_load_uri(OrionWebviewTabContent* content, orion::Uri u
             content->is_suspended = FALSE;
             if (was_lazy_or_suspended)
             {
-                g_object_notify_by_pspec(G_OBJECT(content), obj_properties[PROP_ICON]);
+                notify_suspended_state_changed(content);
             }
             content->dto.reset();
             content->uri = uri;
@@ -5473,6 +5499,9 @@ orion_webview_tab_content_get_property(GObject* object, guint property_id, GValu
         case PROP_IS_LOADING:
             g_value_set_boolean(value, orion_webview_tab_content_get_is_loading(self));
             break;
+        case PROP_IS_SUSPENDED:
+            g_value_set_boolean(value, orion_webview_tab_content_get_is_suspended(self));
+            break;
         case PROP_URI:
             g_value_set_string(value, orion_webview_tab_content_get_uri(self).uri().c_str());
             break;
@@ -6135,6 +6164,8 @@ orion_webview_tab_content_class_init(OrionWebviewTabContentClass* klass)
         "icon", NULL, NULL, G_TYPE_ICON, GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_IS_LOADING] = g_param_spec_boolean(
         "is-loading", NULL, NULL, false, GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
+    obj_properties[PROP_IS_SUSPENDED] = g_param_spec_boolean(
+        "is-suspended", NULL, NULL, false, GParamFlags(G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_URI] = g_param_spec_string(
         "uri", NULL, NULL, "", GParamFlags(G_PARAM_READWRITE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS));
     obj_properties[PROP_CAN_GO_BACK] = g_param_spec_boolean(

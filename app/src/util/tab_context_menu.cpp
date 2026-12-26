@@ -14,6 +14,28 @@
 
 namespace orion::gtk {
 
+static void
+on_sleep_inactive_tabs_activated(GSimpleAction* /*action*/, GVariant* /*parameter*/, gpointer user_data)
+{
+    MainWindow* win = MAIN_WINDOW(user_data);
+    if (!win) return;
+    if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win)) {
+        orion_webview_tab_view_sleep_inactive_tabs(tab_view);
+    }
+}
+
+static void
+ensure_sleep_inactive_tabs_action(MainWindow* win)
+{
+    if (!win || !G_IS_ACTION_MAP(win)) return;
+    if (g_action_map_lookup_action(G_ACTION_MAP(win), "sleep-inactive-tabs")) return;
+
+    GSimpleAction* action = g_simple_action_new("sleep-inactive-tabs", nullptr);
+    g_signal_connect_object(action, "activate", G_CALLBACK(on_sleep_inactive_tabs_activated), win, G_CONNECT_DEFAULT);
+    g_action_map_add_action(G_ACTION_MAP(win), G_ACTION(action));
+    g_object_unref(action);
+}
+
 // returns true if error happened and was handled
 static bool
 handle_error(Error err, Cb<Error> cb)
@@ -318,13 +340,25 @@ fill_tab_context_menu_with_favorite_state(GMenu* menu, MainWindow* win, AdwTabVi
 
                     menu_append_action_with_int64_target(section, _("Reload Tab"), "win.reload-tab", tab_id.value);
 
-                    if (orion_webview_tab_container_get_is_suspended(container) || is_start_page) {
-                        g_menu_append(section, _("Suspend Tab"), "disabled"); // disabled (but visible) item
+                    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+                    const bool is_sleeping = content
+                        ? (orion_webview_tab_content_get_is_suspended(content) != FALSE)
+                        : orion_webview_tab_container_get_is_suspended(container);
+                    const bool is_selected = (tab_id == main_window_get_current_tab_id(win));
+
+                    if (!is_selected && !is_sleeping && !is_start_page) {
+                        menu_append_action_with_int64_target(section, _("Put Tab to Sleep"), "win.suspend-tab", tab_id.value);
                     } else {
-                        menu_append_action_with_int64_target(section, _("Suspend Tab"), "win.suspend-tab", tab_id.value);
+                        g_menu_append(section, _("Put Tab to Sleep"), "disabled"); // disabled (but visible) item
                     }
 
-                    menu_append_action_with_int64_target(section, _("Suspend Other Tabs"), "win.suspend-other-tabs", tab_id.value);
+                    ensure_sleep_inactive_tabs_action(win);
+                    OrionWebviewTabView* orion_tab_view = main_window_get_webview_tab_view(win);
+                    if (orion_tab_view && orion_webview_tab_view_has_sleepable_inactive_tabs(orion_tab_view)) {
+                        g_menu_append(section, _("Sleep Inactive Tabs"), "win.sleep-inactive-tabs");
+                    } else {
+                        g_menu_append(section, _("Sleep Inactive Tabs"), "disabled");
+                    }
 
                     if (orion_webview_tab_container_get_is_playing_audio(container)) {
                         bool is_muted = orion_webview_tab_container_get_is_muted(container);

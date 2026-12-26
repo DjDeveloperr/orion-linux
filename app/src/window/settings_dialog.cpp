@@ -1731,6 +1731,8 @@ settings_dialog_init(SettingsDialog* win)
 
     settings_dialog_configure_configured_websites_list_view(win);
 
+    cirrus_upgrade_gtk_switches_in_tree(GTK_WIDGET(win));
+
     g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
     g_signal_connect(win->manage_filter_lists_button, "clicked", G_CALLBACK(on_manage_filter_lists_button_clicked), win);
     g_signal_connect(win->content_blocker_update_now_button, "clicked", G_CALLBACK(on_content_blocker_update_now_clicked), win);

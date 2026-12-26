@@ -739,10 +739,13 @@ sw_toggle(CirrusSwitch* self)
 }
 
 static void
-sw_on_pressed(GtkGestureClick*, int, double, double, gpointer user_data)
+sw_on_pressed(GtkGestureClick* gesture, int, double, double, gpointer user_data)
 {
     auto* self = CIRRUS_SWITCH(user_data);
     if (!gtk_widget_is_sensitive(GTK_WIDGET(self))) return;
+    // Claim the gesture sequence so parent AdwSwitchRow / GtkListBox does not
+    // also activate and double-toggle the switch on a direct click.
+    gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
     self->pressed = TRUE;
     self->stretch_spring.set_target(1.0f, kSpringSnappy);
     sw_ensure_tick(self);
@@ -917,9 +920,10 @@ void
 cirrus_switch_set_active(CirrusSwitch* self, gboolean active)
 {
     g_return_if_fail(CIRRUS_IS_SWITCH(self));
-    if (self->active == active) return;
-    self->active = active;
-    self->pos_spring.set_target(active ? 1.0f : 0.0f, kSpringBouncy);
+    const gboolean normalized = active ? TRUE : FALSE;
+    if (self->active == normalized) return;
+    self->active = normalized;
+    self->pos_spring.set_target(normalized ? 1.0f : 0.0f, kSpringBouncy);
     sw_ensure_tick(self);
 }
 
@@ -927,9 +931,240 @@ void
 cirrus_switch_set_active_immediate(CirrusSwitch* self, gboolean active)
 {
     g_return_if_fail(CIRRUS_IS_SWITCH(self));
-    self->active = active;
-    self->pos_spring.snap(active ? 1.0f : 0.0f);
+    const gboolean normalized = active ? TRUE : FALSE;
+    self->active = normalized;
+    self->pos_spring.snap(normalized ? 1.0f : 0.0f);
     gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+namespace {
+
+constexpr const char* kUpgradedSwitchKey = "cirrus-upgraded-switch";
+constexpr const char* kSwitchSyncingKey  = "cirrus-switch-syncing";
+
+static void
+on_cirrus_switch_toggled_sync(CirrusSwitch* cs, gpointer user_data)
+{
+    auto* sw = GTK_SWITCH(user_data);
+    if (g_object_get_data(G_OBJECT(sw), kSwitchSyncingKey) != nullptr) {
+        return;
+    }
+
+    g_object_set_data(G_OBJECT(sw), kSwitchSyncingKey, GINT_TO_POINTER(1));
+    const gboolean desired = cirrus_switch_get_active(cs) ? TRUE : FALSE;
+    if (gtk_switch_get_active(sw) != desired) {
+        // If the GtkSwitch is bound to a GAction, activate it so GTK's action helper
+        // runs; otherwise gtk_switch_set_active() emits both state-set and notify::active.
+        if (GTK_IS_ACTIONABLE(sw) && gtk_actionable_get_action_name(GTK_ACTIONABLE(sw)) != nullptr) {
+            gtk_widget_activate(GTK_WIDGET(sw));
+        } else {
+            gtk_switch_set_active(sw, desired);
+        }
+    }
+    g_object_set_data(G_OBJECT(sw), kSwitchSyncingKey, nullptr);
+
+    // If a state-set or notify::active handler synchronously reverted the native switch,
+    // reflect the authoritative native state back onto the CirrusSwitch.
+    const gboolean actual = gtk_switch_get_active(sw) ? TRUE : FALSE;
+    if (actual != (cirrus_switch_get_active(cs) ? TRUE : FALSE)) {
+        cirrus_switch_set_active(cs, actual);
+    }
+}
+
+static void
+on_gtk_switch_notify_active_sync(GObject* obj, GParamSpec*, gpointer user_data)
+{
+    auto* sw = GTK_SWITCH(obj);
+    auto* cs = CIRRUS_SWITCH(user_data);
+    if (g_object_get_data(G_OBJECT(sw), kSwitchSyncingKey) != nullptr) {
+        return;
+    }
+
+    g_object_set_data(G_OBJECT(sw), kSwitchSyncingKey, GINT_TO_POINTER(1));
+    const gboolean active = gtk_switch_get_active(sw) ? TRUE : FALSE;
+    if (gtk_widget_get_mapped(GTK_WIDGET(cs))) {
+        cirrus_switch_set_active(cs, active);
+    } else {
+        cirrus_switch_set_active_immediate(cs, active);
+    }
+    g_object_set_data(G_OBJECT(sw), kSwitchSyncingKey, nullptr);
+}
+
+static void
+on_gtk_switch_notify_sensitive_sync(GObject* obj, GParamSpec*, gpointer user_data)
+{
+    auto* sw_w = GTK_WIDGET(obj);
+    auto* cs_w = GTK_WIDGET(user_data);
+    gtk_widget_set_sensitive(cs_w, gtk_widget_get_sensitive(sw_w));
+}
+
+static void
+upgrade_single_gtk_switch(GtkSwitch* sw)
+{
+    if (!sw || !GTK_IS_SWITCH(sw)) return;
+    if (g_object_get_data(G_OBJECT(sw), kUpgradedSwitchKey) != nullptr) return;
+
+    GtkWidget* sw_w = GTK_WIDGET(sw);
+    GtkWidget* parent = gtk_widget_get_parent(sw_w);
+    if (!parent) return;
+
+    const bool parent_is_box = GTK_IS_BOX(parent);
+    bool parent_is_grid = false;
+    int grid_col = 0;
+    int grid_row = 0;
+    int grid_col_span = 1;
+    int grid_row_span = 1;
+
+    if (!parent_is_box && GTK_IS_GRID(parent)) {
+        GtkLayoutManager* lm = gtk_widget_get_layout_manager(parent);
+        if (GTK_IS_GRID_LAYOUT(lm)) {
+            GtkLayoutChild* lc = gtk_layout_manager_get_layout_child(lm, sw_w);
+            if (GTK_IS_GRID_LAYOUT_CHILD(lc)) {
+                auto* glc = GTK_GRID_LAYOUT_CHILD(lc);
+                grid_col = gtk_grid_layout_child_get_column(glc);
+                grid_row = gtk_grid_layout_child_get_row(glc);
+                grid_col_span = gtk_grid_layout_child_get_column_span(glc);
+                grid_row_span = gtk_grid_layout_child_get_row_span(glc);
+                parent_is_grid = true;
+            }
+        }
+    }
+
+    if (!parent_is_box && !parent_is_grid) {
+        return;
+    }
+
+    GtkWidget* cs_w = cirrus_switch_new(gtk_switch_get_active(sw));
+    auto* cs = CIRRUS_SWITCH(cs_w);
+
+    gtk_widget_set_sensitive(cs_w, gtk_widget_get_sensitive(sw_w));
+    gtk_widget_set_hexpand(cs_w, gtk_widget_get_hexpand(sw_w));
+    gtk_widget_set_vexpand(cs_w, gtk_widget_get_vexpand(sw_w));
+    gtk_widget_set_valign(cs_w, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(cs_w, GTK_ALIGN_END);
+    gtk_widget_set_margin_start(cs_w, gtk_widget_get_margin_start(sw_w));
+    gtk_widget_set_margin_end(cs_w, gtk_widget_get_margin_end(sw_w));
+    gtk_widget_set_margin_top(cs_w, gtk_widget_get_margin_top(sw_w));
+    gtk_widget_set_margin_bottom(cs_w, gtk_widget_get_margin_bottom(sw_w));
+    if (const char* tip = gtk_widget_get_tooltip_text(sw_w); tip && *tip) {
+        gtk_widget_set_tooltip_text(cs_w, tip);
+    }
+
+    if (parent_is_box) {
+        gtk_box_insert_child_after(GTK_BOX(parent), cs_w, sw_w);
+    } else {
+        gtk_grid_attach(GTK_GRID(parent), cs_w, grid_col, grid_row, grid_col_span, grid_row_span);
+    }
+
+    gtk_widget_set_visible(sw_w, FALSE);
+    g_object_set_data(G_OBJECT(sw), kUpgradedSwitchKey, cs_w);
+
+    g_signal_connect_object(
+        cs, "toggled",
+        G_CALLBACK(on_cirrus_switch_toggled_sync), sw, G_CONNECT_DEFAULT);
+    g_signal_connect_object(
+        sw, "notify::active",
+        G_CALLBACK(on_gtk_switch_notify_active_sync), cs, G_CONNECT_DEFAULT);
+    g_signal_connect_object(
+        sw, "notify::sensitive",
+        G_CALLBACK(on_gtk_switch_notify_sensitive_sync), cs, G_CONNECT_DEFAULT);
+}
+
+static void
+upgrade_switches_walk(GtkWidget* widget, GHashTable* visited)
+{
+    if (!widget || !GTK_IS_WIDGET(widget)) return;
+    if (g_hash_table_contains(visited, widget)) return;
+    g_hash_table_add(visited, widget);
+
+    if (GTK_IS_SWITCH(widget)) {
+        upgrade_single_gtk_switch(GTK_SWITCH(widget));
+        return;
+    }
+
+    // Walk standard GTK4 widget children (snapshot next sibling before recursing
+    // because upgrading a GtkSwitch inserts a CirrusSwitch sibling right after it).
+    for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr; ) {
+        GtkWidget* next = gtk_widget_get_next_sibling(child);
+        upgrade_switches_walk(child, visited);
+        child = next;
+    }
+
+    // Also walk containers whose logical children may not yet be parented via
+    // gtk_widget_set_parent (notably AdwDialog before adw_dialog_present()).
+    if (ADW_IS_DIALOG(widget)) {
+        upgrade_switches_walk(adw_dialog_get_child(ADW_DIALOG(widget)), visited);
+    }
+    if (ADW_IS_TOOLBAR_VIEW(widget)) {
+        upgrade_switches_walk(adw_toolbar_view_get_content(ADW_TOOLBAR_VIEW(widget)), visited);
+    }
+    if (ADW_IS_NAVIGATION_SPLIT_VIEW(widget)) {
+        if (AdwNavigationPage* sidebar = adw_navigation_split_view_get_sidebar(ADW_NAVIGATION_SPLIT_VIEW(widget))) {
+            upgrade_switches_walk(GTK_WIDGET(sidebar), visited);
+        }
+        if (AdwNavigationPage* content = adw_navigation_split_view_get_content(ADW_NAVIGATION_SPLIT_VIEW(widget))) {
+            upgrade_switches_walk(GTK_WIDGET(content), visited);
+        }
+    }
+    if (ADW_IS_NAVIGATION_PAGE(widget)) {
+        upgrade_switches_walk(adw_navigation_page_get_child(ADW_NAVIGATION_PAGE(widget)), visited);
+    }
+    if (ADW_IS_NAVIGATION_VIEW(widget)) {
+        if (GListModel* stack_model = adw_navigation_view_get_navigation_stack(ADW_NAVIGATION_VIEW(widget))) {
+            const guint n = g_list_model_get_n_items(stack_model);
+            for (guint i = 0; i < n; ++i) {
+                gpointer item = g_list_model_get_item(stack_model, i);
+                if (GTK_IS_WIDGET(item)) {
+                    upgrade_switches_walk(GTK_WIDGET(item), visited);
+                }
+                if (item) g_object_unref(item);
+            }
+            g_object_unref(stack_model);
+        }
+    }
+    if (GTK_IS_STACK(widget)) {
+        if (GtkSelectionModel* pages = gtk_stack_get_pages(GTK_STACK(widget))) {
+            const guint n = g_list_model_get_n_items(G_LIST_MODEL(pages));
+            for (guint i = 0; i < n; ++i) {
+                gpointer item = g_list_model_get_item(G_LIST_MODEL(pages), i);
+                if (GTK_IS_STACK_PAGE(item)) {
+                    upgrade_switches_walk(gtk_stack_page_get_child(GTK_STACK_PAGE(item)), visited);
+                }
+                if (item) g_object_unref(item);
+            }
+            g_object_unref(pages);
+        }
+    }
+    if (ADW_IS_VIEW_STACK(widget)) {
+        if (GtkSelectionModel* pages = adw_view_stack_get_pages(ADW_VIEW_STACK(widget))) {
+            const guint n = g_list_model_get_n_items(G_LIST_MODEL(pages));
+            for (guint i = 0; i < n; ++i) {
+                gpointer item = g_list_model_get_item(G_LIST_MODEL(pages), i);
+                if (ADW_IS_VIEW_STACK_PAGE(item)) {
+                    upgrade_switches_walk(adw_view_stack_page_get_child(ADW_VIEW_STACK_PAGE(item)), visited);
+                }
+                if (item) g_object_unref(item);
+            }
+            g_object_unref(pages);
+        }
+    }
+    if (GTK_IS_SCROLLED_WINDOW(widget)) {
+        upgrade_switches_walk(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(widget)), visited);
+    }
+    if (GTK_IS_POPOVER(widget)) {
+        upgrade_switches_walk(gtk_popover_get_child(GTK_POPOVER(widget)), visited);
+    }
+}
+
+} // namespace
+
+void
+cirrus_upgrade_gtk_switches_in_tree(GtkWidget* root)
+{
+    if (!root || !GTK_IS_WIDGET(root)) return;
+    GHashTable* visited = g_hash_table_new(g_direct_hash, g_direct_equal);
+    upgrade_switches_walk(root, visited);
+    g_hash_table_unref(visited);
 }
 
 /* =========================================================================

@@ -543,7 +543,9 @@ suspend_tabs_internal(MainWindow* win, const std::vector<TabId>& tab_ids)
                 });
             }
 
-            AdwTabView* view = orion_webview_tab_view_get_actual_view(main_window_get_webview_tab_view(win));
+            OrionWebviewTabView* tab_view_widget = main_window_get_webview_tab_view(win);
+            AdwTabView* view = orion_webview_tab_view_get_actual_view(tab_view_widget);
+            bool suspended_any = false;
         
             int len = adw_tab_view_get_n_pages(view);
             for(int i = 0; i<len; i++)
@@ -555,8 +557,16 @@ suspend_tabs_internal(MainWindow* win, const std::vector<TabId>& tab_ids)
                 {
                     // suspend tab's webkit webview
                     OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
-                    if(content) orion_webview_tab_content_suspend_webview(content);
+                    if(content)
+                    {
+                        orion_webview_tab_content_suspend_webview(content);
+                        suspended_any = true;
+                    }
                 }
+            }
+            if (suspended_any && tab_view_widget)
+            {
+                orion_webview_tab_view_schedule_heap_trim(tab_view_widget);
             }
         });
     });

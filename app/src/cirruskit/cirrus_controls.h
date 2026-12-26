@@ -61,6 +61,13 @@ gboolean   cirrus_switch_get_active(CirrusSwitch* self);
 void       cirrus_switch_set_active(CirrusSwitch* self, gboolean active);
 void       cirrus_switch_set_active_immediate(CirrusSwitch* self, gboolean active);
 
+// Recursively upgrades every GtkSwitch in a widget tree (including inside AdwSwitchRow,
+// AdwActionRow, AdwExpanderRow, GtkStack, AdwViewStack, AdwNavigationView, AdwDialog) to
+// a kinetic GPU-rendered CirrusSwitch while keeping the hidden GtkSwitch bidirectionally
+// synced so all existing template pointers, notify::active, state-set, and GAction bindings
+// continue working unchanged.
+void       cirrus_upgrade_gtk_switches_in_tree(GtkWidget* root);
+
 /* =========================================================================
  * 4. CirrusSegmented — Pure GPU Glass Capsule with Spring-Gliding Pill Thumb
  * ========================================================================= */

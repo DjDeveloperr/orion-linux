@@ -8,6 +8,8 @@ template $SettingsForWebsitePopover: Adw.Dialog {
   title: _("Website Settings");
 
   Adw.ToolbarView toolbar_view {
+    top-bar-style: flat;
+
     [top]
     Adw.HeaderBar {}
 
@@ -217,7 +219,7 @@ template $SettingsForWebsitePopover: Adw.Dialog {
                 Label {
                   margin-start: 0;
                   margin-top: 20;
-                  label:_("LastPass");
+                  label:_("LastPass:");
                 }
               }
               Box {

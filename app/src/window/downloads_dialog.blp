@@ -4,84 +4,104 @@ template $DownloadsDialog: Gtk.Popover {
   has-arrow: false;
   position: bottom;
   autohide: true;
-  styles ["orion-downloads-popover"]
+  styles ["cirrus-popover"]
 
-  Box content_box {
+  Box glass_host {
     orientation: vertical;
-    spacing: 0;
-    width-request: 360;
-    styles ["orion-downloads-box"]
 
-    Box header_row {
-      orientation: horizontal;
-      hexpand: true;
-      halign: fill;
-      valign: center;
-      spacing: 6;
-      styles ["orion-downloads-header"]
+    Box content_box {
+      orientation: vertical;
+      spacing: 0;
+      width-request: 368;
+      styles ["orion-downloads-box"]
 
-      Label {
-        label: _("Downloads");
-        halign: start;
+      Box header_row {
+        orientation: horizontal;
         hexpand: true;
-        styles ["orion-downloads-title"]
-      }
-
-      Button clear_button {
-        label: _("Clear");
-        clicked => $on_clear_button_clicked();
-        sensitive: bind template.show_listview;
+        halign: fill;
         valign: center;
-        styles ["orion-downloads-clear-btn"]
+        spacing: 8;
+        margin-start: 14;
+        margin-end: 12;
+        margin-top: 12;
+        margin-bottom: 10;
+
+        Label {
+          label: _("Downloads");
+          halign: start;
+          hexpand: true;
+          styles ["cirrus-sheet-title"]
+        }
+
+        Box header_actions_box {
+          orientation: horizontal;
+          spacing: 6;
+          valign: center;
+        }
       }
 
-      Button move_to_trash_button {
-        icon-name: "user-trash-symbolic";
-        tooltip-text: _("Move Finished Downloads to Trash");
-        clicked => $on_move_to_trash_button_clicked();
-        sensitive: bind template.show_listview;
-        valign: center;
-        styles ["orion-downloads-icon-btn"]
+      Separator {
+        orientation: horizontal;
+        styles ["cirrus-row-divider"]
       }
-    }
 
-    Separator {
-      orientation: horizontal;
-      styles ["orion-downloads-divider"]
-    }
+      ScrolledWindow listview_container {
+        max-content-height: 360;
+        propagate-natural-height: true;
+        hscrollbar-policy: never;
+        visible: bind template.show-listview;
 
-    ScrolledWindow listview_container {
-      max-content-height: 360;
-      propagate-natural-height: true;
-      hscrollbar-policy: never;
-      visible: bind template.show-listview;
-
-      ListView downloads_listview {
-        styles ["orion-downloads-list"]
-        single-click-activate: true;
-        activate => $on_downloads_listview_activate();
-        factory: BuilderListItemFactory {
-          template ListItem {
-            child: $DownloadsItemWidget {
-              item: bind template.item;
-              context-menu-closed => $on_context_menu_closed();
-            };
-          }
-        };
+        ListView downloads_listview {
+          styles ["orion-downloads-list"]
+          margin-start: 6;
+          margin-end: 6;
+          margin-bottom: 8;
+          single-click-activate: true;
+          activate => $on_downloads_listview_activate();
+          factory: BuilderListItemFactory {
+            template ListItem {
+              child: $DownloadsItemWidget {
+                item: bind template.item;
+                context-menu-closed => $on_context_menu_closed();
+              };
+            }
+          };
+        }
       }
-    }
 
-    Box empty_list_message {
-      visible: bind $invert_bool(template.show-listview) as <bool>;
-      hexpand: true;
-      valign: center;
-      styles ["orion-downloads-empty"]
-
-      Label {
+      Box empty_list_message {
+        orientation: vertical;
+        spacing: 6;
+        visible: bind $invert_bool(template.show-listview) as <bool>;
         hexpand: true;
         halign: center;
-        label: _("No Downloads");
-        styles ["orion-downloads-empty-label"]
+        valign: center;
+        margin-top: 28;
+        margin-bottom: 30;
+        margin-start: 20;
+        margin-end: 20;
+
+        Image {
+          icon-name: "sf-arrow-down-circle-symbolic";
+          pixel-size: 28;
+          opacity: 0.55;
+          styles ["cirrus-empty-state-icon"]
+        }
+
+        Label {
+          halign: center;
+          label: _("No Downloads");
+          styles ["cirrus-row-title"]
+        }
+
+        Label {
+          halign: center;
+          justify: center;
+          wrap: true;
+          max-width-chars: 34;
+          label: _("Files you download will appear here.");
+          styles ["cirrus-row-subtitle"]
+        }
       }
     }
   }

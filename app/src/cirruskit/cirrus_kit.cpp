@@ -340,10 +340,10 @@ draw_glass_surface(
                             : GdkRGBA{0.97f, 0.97f, 0.98f, 0.66f};
             break;
         case GlassStyle::Popover:
-            top_fill = dark ? GdkRGBA{0.09f, 0.095f, 0.11f, 0.24f}
-                            : GdkRGBA{1.0f, 1.0f, 1.0f, 0.24f};
-            bot_fill = dark ? GdkRGBA{0.05f, 0.055f, 0.065f, 0.20f}
-                            : GdkRGBA{0.96f, 0.96f, 0.98f, 0.20f};
+            top_fill = dark ? GdkRGBA{0.112f, 0.115f, 0.132f, 0.94f}
+                            : GdkRGBA{0.988f, 0.988f, 0.995f, 0.96f};
+            bot_fill = dark ? GdkRGBA{0.064f, 0.067f, 0.078f, 0.97f}
+                            : GdkRGBA{0.948f, 0.951f, 0.964f, 0.97f};
             break;
         case GlassStyle::Pill:
             top_fill = dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.155f}

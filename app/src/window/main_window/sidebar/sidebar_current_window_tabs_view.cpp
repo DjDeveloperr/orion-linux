@@ -22,6 +22,188 @@
 #include <common/src/defer.h>
 #include <core/settings.h>
 #include <algorithm>
+#include <string>
+
+namespace {
+
+std::string
+format_sidebar_tab_tooltip(AdwTabPage* page, OrionWebviewTabContent* content)
+{
+    const char* title = page ? adw_tab_page_get_title(page) : nullptr;
+    std::string base = (title && title[0] != '\0') ? std::string(title) : std::string();
+    if (base.empty() && content) {
+        base = orion_webview_tab_content_get_title(content);
+    }
+    const bool is_sleeping = content && (orion_webview_tab_content_get_is_suspended(content) != FALSE);
+    if (is_sleeping) {
+        if (base.empty()) {
+            return std::string(_("New Tab")) + " · " + _("Sleeping");
+        }
+        return base + " · " + _("Sleeping");
+    }
+    return base;
+}
+
+struct SidebarTabSleepingWatcher {
+    GWeakRef row_weak;
+    GWeakRef page_weak;
+    GWeakRef content_weak;
+    gulong suspended_handler_id = 0;
+    gulong title_handler_id = 0;
+    gulong icon_handler_id = 0;
+
+    SidebarTabSleepingWatcher()
+    {
+        g_weak_ref_init(&row_weak, nullptr);
+        g_weak_ref_init(&page_weak, nullptr);
+        g_weak_ref_init(&content_weak, nullptr);
+    }
+
+    ~SidebarTabSleepingWatcher()
+    {
+        unbind();
+        g_weak_ref_clear(&row_weak);
+        g_weak_ref_clear(&page_weak);
+        g_weak_ref_clear(&content_weak);
+    }
+
+    void unbind()
+    {
+        if (GObject* content_obj = G_OBJECT(g_weak_ref_get(&content_weak))) {
+            if (suspended_handler_id != 0) {
+                g_signal_handler_disconnect(content_obj, suspended_handler_id);
+            }
+            g_object_unref(content_obj);
+        }
+        suspended_handler_id = 0;
+        g_weak_ref_set(&content_weak, nullptr);
+
+        if (GObject* page_obj = G_OBJECT(g_weak_ref_get(&page_weak))) {
+            if (title_handler_id != 0) {
+                g_signal_handler_disconnect(page_obj, title_handler_id);
+            }
+            if (icon_handler_id != 0) {
+                g_signal_handler_disconnect(page_obj, icon_handler_id);
+            }
+            g_object_unref(page_obj);
+        }
+        title_handler_id = 0;
+        icon_handler_id = 0;
+        g_weak_ref_set(&page_weak, nullptr);
+
+        if (GtkWidget* row = GTK_WIDGET(g_weak_ref_get(&row_weak))) {
+            gtk_widget_remove_css_class(row, "cirrus-tab-sleeping");
+            gtk_widget_set_tooltip_text(row, nullptr);
+            g_object_unref(row);
+        }
+    }
+
+    void sync()
+    {
+        GtkWidget* row = GTK_WIDGET(g_weak_ref_get(&row_weak));
+        if (!row) return;
+        defer([row]{ g_object_unref(row); });
+
+        AdwTabPage* page = ADW_TAB_PAGE(g_weak_ref_get(&page_weak));
+        defer([page]{ if (page) g_object_unref(page); });
+
+        OrionWebviewTabContent* content = ORION_WEBVIEW_TAB_CONTENT(g_weak_ref_get(&content_weak));
+        if (!content && page) {
+            GtkWidget* page_child = adw_tab_page_get_child(page);
+            if (page_child && ORION_IS_WEBVIEW_TAB_CONTAINER(page_child)) {
+                if (OrionWebviewTabContent* late_content =
+                        orion_webview_tab_container_get_content(ORION_WEBVIEW_TAB_CONTAINER(page_child))) {
+                    g_weak_ref_set(&content_weak, late_content);
+                    suspended_handler_id = g_signal_connect(
+                        late_content, "notify::is-suspended", G_CALLBACK(on_page_or_content_notify), this);
+                    content = ORION_WEBVIEW_TAB_CONTENT(g_object_ref(late_content));
+                }
+            }
+        }
+        defer([content]{ if (content) g_object_unref(content); });
+
+        const bool is_sleeping = content && (orion_webview_tab_content_get_is_suspended(content) != FALSE);
+        if (is_sleeping) {
+            gtk_widget_add_css_class(row, "cirrus-tab-sleeping");
+        } else {
+            gtk_widget_remove_css_class(row, "cirrus-tab-sleeping");
+        }
+
+        GtkWidget* sidebar_widget = gtk_widget_get_ancestor(row, APP_SIDEBAR_TYPE);
+        const bool use_native_tooltip = sidebar_widget && sidebar_get_sidebar_layout(APP_SIDEBAR(sidebar_widget));
+        if (use_native_tooltip || is_sleeping) {
+            std::string tooltip = format_sidebar_tab_tooltip(page, content);
+            gtk_widget_set_tooltip_text(row, tooltip.empty() ? nullptr : tooltip.c_str());
+        } else {
+            gtk_widget_set_tooltip_text(row, nullptr);
+        }
+    }
+
+    void bind(GtkListItem* item)
+    {
+        unbind();
+        if (!item) return;
+
+        GtkWidget* row = orion_tab_anim_box_unwrap(gtk_list_item_get_child(item));
+        g_weak_ref_set(&row_weak, row);
+
+        AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
+        if (!page) return;
+
+        g_weak_ref_set(&page_weak, page);
+        title_handler_id = g_signal_connect(page, "notify::title", G_CALLBACK(on_page_or_content_notify), this);
+        icon_handler_id = g_signal_connect(page, "notify::icon", G_CALLBACK(on_page_or_content_notify), this);
+
+        GtkWidget* page_child = adw_tab_page_get_child(page);
+        if (page_child && ORION_IS_WEBVIEW_TAB_CONTAINER(page_child)) {
+            if (OrionWebviewTabContent* content =
+                    orion_webview_tab_container_get_content(ORION_WEBVIEW_TAB_CONTAINER(page_child))) {
+                g_weak_ref_set(&content_weak, content);
+                suspended_handler_id = g_signal_connect(
+                    content, "notify::is-suspended", G_CALLBACK(on_page_or_content_notify), this);
+            }
+        }
+
+        sync();
+    }
+
+    static void on_page_or_content_notify(GObject* /*obj*/, GParamSpec* /*pspec*/, gpointer user_data)
+    {
+        auto* self = static_cast<SidebarTabSleepingWatcher*>(user_data);
+        self->sync();
+    }
+
+    static void on_list_item_notify_item(GObject* obj, GParamSpec* /*pspec*/, gpointer user_data)
+    {
+        auto* self = static_cast<SidebarTabSleepingWatcher*>(user_data);
+        self->bind(GTK_LIST_ITEM(obj));
+    }
+};
+
+constexpr const char* k_sidebar_sleeping_watcher_key = "cirrus-sidebar-sleeping-watcher";
+
+void
+ensure_sidebar_tab_sleeping_watcher(GtkListItem* item, bool rebind_if_exists)
+{
+    if (!item) return;
+    auto* watcher = static_cast<SidebarTabSleepingWatcher*>(
+        g_object_get_data(G_OBJECT(item), k_sidebar_sleeping_watcher_key));
+    if (!watcher) {
+        watcher = new SidebarTabSleepingWatcher();
+        g_signal_connect(
+            item, "notify::item", G_CALLBACK(SidebarTabSleepingWatcher::on_list_item_notify_item), watcher);
+        g_object_set_data_full(
+            G_OBJECT(item),
+            k_sidebar_sleeping_watcher_key,
+            watcher,
+            [](gpointer data) { delete static_cast<SidebarTabSleepingWatcher*>(data); });
+        watcher->bind(item);
+    } else if (rebind_if_exists) {
+        watcher->bind(item);
+    }
+}
+
+} // namespace
 
 static gboolean
 is_page_pinned_filter_func(gpointer item, gpointer user_data)
@@ -915,27 +1097,46 @@ on_tab_event_controller_motion_enter(GtkListItem* item)
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(box)));
     if(!win) return;
 
+    ensure_sidebar_tab_sleeping_watcher(item, /*rebind_if_exists=*/false);
+
+    AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
+    GtkWidget* page_child = page ? adw_tab_page_get_child(page) : nullptr;
+    OrionWebviewTabContent* content = (page_child && ORION_IS_WEBVIEW_TAB_CONTAINER(page_child))
+        ? orion_webview_tab_container_get_content(ORION_WEBVIEW_TAB_CONTAINER(page_child))
+        : nullptr;
+
     // Chrome-style vertical tabs: suppress flickering tab_preview popovers and use native tooltip
     GtkWidget* sidebar_widget = gtk_widget_get_ancestor(box, APP_SIDEBAR_TYPE);
     if (sidebar_widget && sidebar_get_sidebar_layout(APP_SIDEBAR(sidebar_widget))) {
-        AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
-        const char* title = page ? adw_tab_page_get_title(page) : NULL;
-        gtk_widget_set_tooltip_text(box, (title && title[0] != '\0') ? title : NULL);
+        std::string tooltip = format_sidebar_tab_tooltip(page, content);
+        gtk_widget_set_tooltip_text(box, tooltip.empty() ? NULL : tooltip.c_str());
         return;
     }
-    gtk_widget_set_tooltip_text(box, NULL);
 
     GAction* setting = g_action_map_lookup_action(G_ACTION_MAP(win), "show-tab-preview-on-hover");
     GVariant* var = g_action_get_state(setting);
     defer([var]{ g_variant_unref(var); });
-    if(!g_variant_get_boolean(var)) return;
+    if(!g_variant_get_boolean(var)) {
+        std::string tooltip = format_sidebar_tab_tooltip(page, content);
+        gtk_widget_set_tooltip_text(box, tooltip.empty() ? NULL : tooltip.c_str());
+        return;
+    }
+
+    const bool is_sleeping = content && (orion_webview_tab_content_get_is_suspended(content) != FALSE);
+    if (is_sleeping) {
+        std::string tooltip = format_sidebar_tab_tooltip(page, content);
+        gtk_widget_set_tooltip_text(box, tooltip.empty() ? NULL : tooltip.c_str());
+    } else {
+        gtk_widget_set_tooltip_text(box, NULL);
+    }
+
+    if (!page || !page_child) return;
 
     GtkPopover* popover = GTK_POPOVER(gtk_widget_get_prev_sibling(gtk_widget_get_last_child(box)));
     orion::gtk::WeakRefWrapper popover_ref(popover);
     orion::gtk::WeakRefWrapper box_ref(box);
 
-    AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
-    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(page_child);
     orion::TabId id = orion_webview_tab_container_get_id(container);
     orion::ProfileId profile_id = main_window_get_current_profile_id(win);
     
@@ -1207,6 +1408,8 @@ on_tab_title_notify_root(GtkLabel* label, GParamSpec* pspec, gpointer user_data)
     GtkListItem* item = GTK_LIST_ITEM(user_data);
     AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
     if (!page) return;
+
+    ensure_sidebar_tab_sleeping_watcher(item, /*rebind_if_exists=*/true);
 
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
 

@@ -4,6 +4,7 @@
 #include <core/settings.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "settings_for_website_dialog.h"
 #include "window/main_window/main_window.h"
 #include "util/text_util.h"
@@ -867,6 +868,15 @@ settings_for_website_finalize(GObject* object)
 }
 
 static void
+on_website_label_map_sync_compatibility_switch(GtkWidget*, gpointer user_data)
+{
+    auto* dialog = SETTINGS_FOR_WEBSITE_POPOVER(user_data);
+    if (dialog->compatibility_mode_switch) {
+        on_compatibility_mode_switch_map(dialog->compatibility_mode_switch, dialog);
+    }
+}
+
+static void
 settings_for_website_popover_init(SettingsForWebsitePopover* self)
 {
     std::construct_at(&self->wrapper);
@@ -874,6 +884,14 @@ settings_for_website_popover_init(SettingsForWebsitePopover* self)
 	gtk_widget_init_template(GTK_WIDGET(self));
 	
 	gtk_widget_set_parent(GTK_WIDGET(self->compatibility_help_popover), GTK_WIDGET(self));
+
+	// Upgrade native GtkSwitch controls to kinetic CirrusSwitch widgets; since the
+	// underlying compatibility_mode_switch is hidden, trigger its initial load when
+	// the visible dialog content maps.
+	cirrus_upgrade_gtk_switches_in_tree(GTK_WIDGET(self));
+	g_signal_connect(
+	    self->website_label, "map",
+	    G_CALLBACK(on_website_label_map_sync_compatibility_switch), self);
 
 	g_signal_connect(self, "destroy", G_CALLBACK(on_destroy), NULL);
 }

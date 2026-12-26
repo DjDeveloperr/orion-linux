@@ -2515,7 +2515,7 @@ template $SettingsDialog: Adw.Dialog {
           propagate-natural-height: true;
           Adw.NavigationSplitView { //Websites tab
             sidebar: Adw.NavigationPage websites_sidebar {
-              title:"websites_sidebar";
+              title: _("Websites");
               Box {
                 margin-top:35;
                 margin-start:35;
@@ -2793,7 +2793,7 @@ template $SettingsDialog: Adw.Dialog {
                       }
                       Label {
                         margin-end:20;
-                        label:"Compatibility mode";
+                        label:"Compatibility Mode";
                       }
                     }
                     Box {
@@ -2839,7 +2839,7 @@ template $SettingsDialog: Adw.Dialog {
             };
 
             content: Adw.NavigationPage websites_main_view {
-              title:"websites_main_view";
+              title: _("Website Settings");
               styles [
                 "websites-settings-main-view"
               ]

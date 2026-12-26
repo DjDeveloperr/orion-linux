@@ -5049,3 +5049,123 @@ dialog.cirrus-sheet-host.bottom-sheet bottom-sheet > sheet {
   border-color: rgba(255, 255, 255, 0.14);
   color: #f5f5f7;
 }
+
+/* ============================================================================
+ * Cirrus Sleeping / Discarded Tab Indicators (Vertical Sidebar + Horizontal Tab Bar)
+ * Subtle Apple Tahoe frosted dimmed state so sleeping (0 MiB WebProcess) tabs
+ * are immediately recognizable at a glance without visual clutter.
+ * ============================================================================ */
+
+/* Vertical sidebar tab rows (both Liquid Glass sidebar layout and classic vertical list) */
+#tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child .orion-pinned-tab-inner.cirrus-tab-sleeping {
+  outline: 1px dashed rgba(20, 20, 24, 0.14);
+  outline-offset: -1px;
+  transition: background-color 110ms ease-out, outline-color 110ms ease-out, color 110ms ease-out;
+}
+
+#main-window.orion-dark #tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-dark.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-dark.orion-sidebar-layout #sidebar .orion-pinned-grid > child .orion-pinned-tab-inner.cirrus-tab-sleeping {
+  outline: 1px dashed rgba(255, 255, 255, 0.15);
+  outline-offset: -1px;
+}
+
+#tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover:not(:selected) .orion-pinned-tab-inner.cirrus-tab-sleeping {
+  background-color: rgba(20, 20, 24, 0.045);
+  outline-color: rgba(20, 20, 24, 0.24);
+}
+
+#main-window.orion-dark #tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-dark.orion-sidebar-layout #sidebar #tabs-list-view.orion-animated-tab-list > row:hover:not(:selected) .orion-tab-row-inner.cirrus-tab-sleeping,
+#main-window.orion-dark.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover:not(:selected) .orion-pinned-tab-inner.cirrus-tab-sleeping {
+  background-color: rgba(255, 255, 255, 0.06);
+  outline-color: rgba(255, 255, 255, 0.26);
+}
+
+.orion-tab-row-inner.cirrus-tab-sleeping > label {
+  opacity: 0.62;
+  transition: opacity 110ms ease-out;
+}
+
+.orion-tab-row-inner.cirrus-tab-sleeping > box image,
+.orion-pinned-tab-inner.cirrus-tab-sleeping > overlay > box > image {
+  opacity: 0.55;
+  transition: opacity 110ms ease-out;
+}
+
+#tabs-list-view.orion-animated-tab-list > row:hover .orion-tab-row-inner.cirrus-tab-sleeping > label,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover .orion-pinned-tab-inner.cirrus-tab-sleeping > label {
+  opacity: 0.80;
+}
+
+#tabs-list-view.orion-animated-tab-list > row:hover .orion-tab-row-inner.cirrus-tab-sleeping > box image,
+#main-window.orion-sidebar-layout #sidebar .orion-pinned-grid > child:hover .orion-pinned-tab-inner.cirrus-tab-sleeping > overlay > box > image {
+  opacity: 0.72;
+}
+
+/* Horizontal tab bar pills (unpinned & pinned) */
+#tab-bar .unpinned-view row:not(:selected):not(:focus-within) .orion-tab-bar-row.cirrus-tab-sleeping > .tab {
+  outline: 1px dashed rgba(20, 20, 24, 0.15);
+  outline-offset: -1px;
+  transition: background-color 110ms ease-out, outline-color 110ms ease-out;
+}
+
+#main-window.orion-dark #tab-bar .unpinned-view row:not(:selected):not(:focus-within) .orion-tab-bar-row.cirrus-tab-sleeping > .tab {
+  outline: 1px dashed rgba(255, 255, 255, 0.16);
+  outline-offset: -1px;
+}
+
+#tab-bar .unpinned-view row:hover:not(:selected) .orion-tab-bar-row.cirrus-tab-sleeping > .tab {
+  background-color: rgba(20, 20, 24, 0.045);
+  outline-color: rgba(20, 20, 24, 0.25);
+}
+
+#main-window.orion-dark #tab-bar .unpinned-view row:hover:not(:selected) .orion-tab-bar-row.cirrus-tab-sleeping > .tab {
+  background-color: rgba(255, 255, 255, 0.065);
+  outline-color: rgba(255, 255, 255, 0.28);
+}
+
+#tab-bar .unpinned-view .orion-tab-bar-row.cirrus-tab-sleeping > .tab > box > label {
+  opacity: 0.62;
+  transition: opacity 110ms ease-out;
+}
+
+#tab-bar .unpinned-view .orion-tab-bar-row.cirrus-tab-sleeping > .tab > box > image,
+#tab-bar .cirrus-tab-sleeping > overlay > image {
+  opacity: 0.55;
+  transition: opacity 110ms ease-out;
+}
+
+#tab-bar .unpinned-view row:hover .orion-tab-bar-row.cirrus-tab-sleeping > .tab > box > label {
+  opacity: 0.80;
+}
+
+#tab-bar .unpinned-view row:hover .orion-tab-bar-row.cirrus-tab-sleeping > .tab > box > image,
+#tab-bar row:hover .cirrus-tab-sleeping > overlay > image {
+  opacity: 0.72;
+}
+
+/* ============================================================================
+ * CirrusKit Popover Shell — strip GTK's native popover frame so CirrusGlassCard
+ * renders the single crisp Tahoe squircle surface with zero double border.
+ * ============================================================================ */
+popover.cirrus-popover > contents {
+  background: transparent;
+  background-color: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  border-radius: 16px;
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.44),
+    0 3px 10px rgba(0, 0, 0, 0.24);
+}
+
+popover.cirrus-popover > arrow {
+  background: transparent;
+  border: none;
+}
