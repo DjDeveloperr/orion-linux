@@ -2,51 +2,59 @@ using Gtk 4.0;
 using Adw 1;
 
 template $AddBookmarkDialog: Adw.Dialog {
-  content-width: 600;
-  content-height: 200;
+  content-width: 500;
+  title: _("Add Bookmark");
   name: "add-bookmark-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Box {
+  Box sheet_body {
     orientation: vertical;
+    spacing: 14;
     halign: fill;
-    margin-top: 16;
-    margin-start: 16;
-    margin-end: 16;
-    margin-bottom: 16;
     hexpand: true;
-    vexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
 
+    // 1. Destination & Title section
     Box {
-      Label {
-        label: _("Add this page to:");
-      }
-    }
-
-    Box {
+      orientation: vertical;
+      spacing: 6;
       hexpand: true;
 
-      DropDown location_dropdown {
-        styles [
-          "dropdown-section-separators"
-        ]
-        margin-top: 8;
-        hexpand:true;
-        halign:fill;
-        /*
-        list-factory: BuilderListItemFactory {
-          template ListItem {
-            child: Box {
-              spacing:5;
-              Image {
-                pixel-size: 16;
-                gicon: bind ($get_checkmark_icon(template.item)) as <Gio.Icon>;
-              }
-              TreeExpander {
-                //hide-expander: true;
-                list-row: bind template.item as <TreeListRow>;
+      Label {
+        label: _("Destination");
+        halign: start;
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
+      }
+
+      Box main_card_host {
+        orientation: vertical;
+        hexpand: true;
+
+        Box main_card_content {
+          orientation: vertical;
+          spacing: 8;
+          hexpand: true;
+
+          Label {
+            label: _("Add this page to:");
+            halign: start;
+            xalign: 0;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          DropDown location_dropdown {
+            styles ["dropdown-section-separators"]
+            hexpand: true;
+            halign: fill;
+            factory: BuilderListItemFactory {
+              template ListItem {
                 child: Box {
-                  orientation:horizontal;
-                  spacing:5;
+                  orientation: horizontal;
+                  spacing: 6;
                   Image {
                     pixel-size: 16;
                     icon-name: bind ($get_icon_name(template.item)) as <string>;
@@ -55,116 +63,105 @@ template $AddBookmarkDialog: Adw.Dialog {
                   Label {
                     ellipsize: end;
                     hexpand: true;
-                    halign:start;
-                    xalign:0;
+                    halign: start;
+                    xalign: 0;
                     label: bind ($get_label(template.item)) as <string>;
                   }
                 };
               }
             };
-          }
-        };
-        */
-        factory: BuilderListItemFactory {
-          template ListItem {
-            child: Box {
-              orientation:horizontal;
-              spacing:5;
-              Image {
-                pixel-size: 16;
-                icon-name: bind ($get_icon_name(template.item)) as <string>;
-              }
-
-              Label {
-                ellipsize: end;
-                hexpand: true;
-                halign:start;
-                xalign:0;
-                label: bind ($get_label(template.item)) as <string>;
+            header-factory: BuilderListItemFactory {
+              template ListHeader {
+                child: Separator {
+                  visible: bind ($get_separator_visibility(template.item)) as <bool>;
+                };
               }
             };
           }
-        };
-        header-factory: BuilderListItemFactory {
-          template ListHeader {
-            child: Separator {
-              visible: bind ($get_separator_visibility(template.item)) as <bool>;
-            };
-          }
-        };
-      }
-    }
 
-    Entry name_entry {
-      hexpand: true;
-      halign: fill;
-      margin-top: 8;
-      text: _("Example Page Name");
-    }
-
-    // Maybe hide this section using More Options button
-    Expander {
-      margin-top: 12;
-      label-widget: Label {
-        label: _("More Options");
-        margin-start: 8;
-      };
-
-      Box {
-        orientation: vertical;
-
-        Box {
           Label {
-            margin-top: 16;
-            label: _("Address (use %s to expand with extra user input at invocation)");
+            label: _("Name");
+            halign: start;
+            xalign: 0;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
           }
-        }
 
-        Entry address_entry {
-          margin-top: 8;
-          placeholder-text: _("https://example.com/");
-        }
-
-        Entry invocation_keyword_entry {
-          margin-top: 8;
-          placeholder-text: _("Invocation character or keyword");
-        }
-        
-        Box {
-          Button {
-            margin-top: 12;
-            label: _("New Folder");
+          Entry name_entry {
+            hexpand: true;
+            halign: fill;
+            text: _("Example Page Name");
           }
         }
       }
     }
 
-    Box {
-      margin-top: 4;
-      halign: fill;
+    // 2. More Options section
+    Box options_card_host {
+      orientation: vertical;
       hexpand: true;
 
-      Box {
-        halign: end;
+      Box options_card_content {
+        orientation: vertical;
         hexpand: true;
 
-        Button cancel_button {
-          label: _("Cancel");
-          clicked => $on_cancel_button_clicked();
-        }
+        Expander {
+          label-widget: Label {
+            label: _("More Options");
+            margin-start: 6;
+            styles ["cirrus-row-title"]
+          };
 
-        Button add_button {
-          label: _("Add");
-          margin-start: 8;
-          styles ["suggested-action"]
-          clicked => $on_add_button_clicked();
+          Box {
+            orientation: vertical;
+            spacing: 8;
+            margin-top: 12;
+
+            Label {
+              label: _("Address (use %s to expand with extra user input at invocation)");
+              halign: start;
+              xalign: 0;
+              wrap: true;
+              styles ["cirrus-row-subtitle"]
+            }
+
+            Entry address_entry {
+              hexpand: true;
+              halign: fill;
+              placeholder-text: _("https://example.com/");
+            }
+
+            Label {
+              label: _("Invocation Keyword");
+              halign: start;
+              xalign: 0;
+              margin-top: 4;
+              styles ["cirrus-row-subtitle"]
+            }
+
+            Entry invocation_keyword_entry {
+              hexpand: true;
+              halign: fill;
+              placeholder-text: _("Invocation character or keyword");
+            }
+
+            Box new_folder_host {
+              orientation: horizontal;
+              halign: start;
+              margin-top: 4;
+            }
+          }
         }
       }
     }
-  }
-}
 
-SizeGroup {
-  mode: horizontal;
-  widgets [cancel_button, add_button]
+    // 3. Action footer (populated with CirrusButtons in C++)
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: end;
+      hexpand: true;
+      margin-top: 4;
+    }
+  }
 }

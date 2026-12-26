@@ -20,6 +20,7 @@
 #include <core/settings.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "search_recommendations.h"
 #include "start_page_settings_popover.h"
 #include "util/design_util.h"
@@ -62,6 +63,7 @@ struct CppData {
     StartPageState state;
     std::string instance_css_class;
     std::string loaded_bg_image_path;
+    bool has_favorites = false;
     bool has_top_sites = false;
 
     orion::ObserverId settings_observer{};
@@ -189,6 +191,7 @@ struct _SearchRecommendations
     GtkBox* overlay_box;
 
     GtkPopover* show_preferences_popover;
+    GtkPopover* active_context_popover;
     GtkCssProvider* bg_css_provider;
     guint clock_timer_id;
     gboolean compact_popover_mode;
@@ -254,21 +257,13 @@ update_clock_display(SearchRecommendations* self)
         greeting = _("Good night");
     }
 
-    char* date_str = g_date_time_format(now, "%A, %b %e");
+    char* date_str = g_date_time_format(now, "%A, %b %-d");
     std::string full = date_str
         ? std::format("{} · {}", greeting, date_str)
         : std::string(greeting);
     if (date_str) g_free(date_str);
 
     gtk_label_set_label(self->clock_greeting_label, full.c_str());
-}
-
-static gboolean
-on_clock_tick(gpointer user_data)
-{
-    SearchRecommendations* self = SEARCH_RECOMMENDATIONS(user_data);
-    update_clock_display(self);
-    return G_SOURCE_CONTINUE;
 }
 
 static void
@@ -368,7 +363,10 @@ apply_layout_and_visibility(SearchRecommendations* self)
 
     gtk_widget_set_visible(GTK_WIDGET(self->clock_section), !popover && st.show_clock);
     gtk_widget_set_visible(GTK_WIDGET(self->search_section), !popover && st.show_search_bar);
-    gtk_widget_set_visible(GTK_WIDGET(self->favorites_section), st.show_favorites);
+    gtk_widget_set_visible(
+        GTK_WIDGET(self->favorites_section),
+        st.show_favorites && (!popover || self->cpp_data.has_favorites)
+    );
     gtk_widget_set_visible(
         GTK_WIDGET(self->frequently_visited_section),
         st.show_frequently_visited && self->cpp_data.has_top_sites
@@ -529,9 +527,10 @@ present_favorite_editor_dialog(
     gtk_widget_set_halign(buttons, GTK_ALIGN_END);
     gtk_widget_set_margin_top(buttons, 6);
 
-    GtkWidget* cancel_btn = gtk_button_new_with_label(_("Cancel"));
-    GtkWidget* save_btn = gtk_button_new_with_label(edit_id.has_value() ? _("Save") : _("Add Favorite"));
-    gtk_widget_add_css_class(save_btn, "suggested-action");
+    GtkWidget* cancel_btn = cirrus_button_new(_("Cancel"), CK_BUTTON_SECONDARY);
+    GtkWidget* save_btn = cirrus_button_new(edit_id.has_value() ? _("Save") : _("Add Favorite"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_valign(cancel_btn, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(save_btn, GTK_ALIGN_CENTER);
 
     gtk_box_append(GTK_BOX(buttons), cancel_btn);
     gtk_box_append(GTK_BOX(buttons), save_btn);
@@ -562,6 +561,12 @@ present_favorite_editor_dialog(
     g_signal_connect(save_btn, "clicked", G_CALLBACK(on_favorite_dialog_save), data);
     g_signal_connect(url_entry, "activate", G_CALLBACK(on_favorite_dialog_save), data);
     g_signal_connect(title_entry, "activate", G_CALLBACK(on_favorite_dialog_save), data);
+    g_signal_connect(url_entry, "changed", G_CALLBACK(+[](GtkEditable*, gpointer ud) {
+        auto* d = static_cast<FavoriteDialogData*>(ud);
+        if (gtk_widget_get_visible(GTK_WIDGET(d->error_label))) {
+            gtk_widget_set_visible(GTK_WIDGET(d->error_label), FALSE);
+        }
+    }), data);
 
     adw_dialog_present(dialog, GTK_WIDGET(self));
     gtk_widget_grab_focus(initial_url.empty() ? url_entry : title_entry);
@@ -664,11 +669,71 @@ on_tile_middle_released(GtkGestureClick* gesture, gint n_press, gdouble x, gdoub
 }
 
 static void
+dismiss_context_popover(SearchRecommendations* self)
+{
+    if (!self || !self->active_context_popover) return;
+    GtkPopover* pop = self->active_context_popover;
+    self->active_context_popover = nullptr;
+    if (gtk_widget_get_parent(GTK_WIDGET(pop)) != nullptr) {
+        gtk_widget_unparent(GTK_WIDGET(pop));
+    }
+}
+
+static GtkPopover*
+create_context_popover(SearchRecommendations* self, GtkWidget* anchor, GtkWidget* content)
+{
+    dismiss_context_popover(self);
+
+    GtkWidget* popover = gtk_popover_new();
+    gtk_widget_set_parent(popover, GTK_WIDGET(self));
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), TRUE);
+    gtk_popover_set_child(GTK_POPOVER(popover), content);
+
+    graphene_point_t zero{};
+    graphene_point_t pos{};
+    if (gtk_widget_compute_point(anchor, GTK_WIDGET(self), &zero, &pos)) {
+        GdkRectangle rect{
+            .x = static_cast<int>(pos.x + gtk_widget_get_width(anchor) / 2),
+            .y = static_cast<int>(pos.y + gtk_widget_get_height(anchor) / 2),
+            .width = 1,
+            .height = 1,
+        };
+        gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    }
+
+    self->active_context_popover = GTK_POPOVER(popover);
+
+    orion::gtk::WeakRefWrapper sr_weak(self);
+    auto* weak_box = new orion::gtk::WeakRefWrapper(std::move(sr_weak));
+    g_signal_connect_data(
+        popover,
+        "closed",
+        G_CALLBACK(+[](GtkPopover* pop, gpointer ud) {
+            auto* w = static_cast<orion::gtk::WeakRefWrapper*>(ud);
+            if (auto strong = w->lock()) {
+                SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
+                if (sr->active_context_popover == pop) {
+                    sr->active_context_popover = nullptr;
+                }
+            }
+            if (gtk_widget_get_parent(GTK_WIDGET(pop)) != nullptr) {
+                gtk_widget_unparent(GTK_WIDGET(pop));
+            }
+        }),
+        weak_box,
+        [](gpointer ud, GClosure*) { delete static_cast<orion::gtk::WeakRefWrapper*>(ud); },
+        G_CONNECT_DEFAULT
+    );
+
+    return GTK_POPOVER(popover);
+}
+
+static void
 show_favorite_context_popover(GtkWidget* anchor, TileClickData* data)
 {
-    GtkWidget* popover = gtk_popover_new();
-    gtk_widget_set_parent(popover, anchor);
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), TRUE);
+    auto strong = data->sr.lock();
+    if (!strong) return;
+    SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
 
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_margin_start(box, 4);
@@ -683,7 +748,8 @@ show_favorite_context_popover(GtkWidget* anchor, TileClickData* data)
     gtk_box_append(GTK_BOX(box), open_new_btn);
     gtk_box_append(GTK_BOX(box), edit_btn);
     gtk_box_append(GTK_BOX(box), remove_btn);
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
+
+    GtkPopover* popover = create_context_popover(sr, anchor, box);
 
     auto* menu_copy = new TileClickData(*data);
     g_object_set_data_full(G_OBJECT(popover), "tile-menu-data", menu_copy,
@@ -693,8 +759,8 @@ show_favorite_context_popover(GtkWidget* anchor, TileClickData* data)
         GtkPopover* pop = GTK_POPOVER(ud);
         auto* d = static_cast<TileClickData*>(g_object_get_data(G_OBJECT(pop), "tile-menu-data"));
         if (d) {
-            if (auto strong = d->sr.lock()) {
-                open_url_in_window(SEARCH_RECOMMENDATIONS(strong.get()), d->url, true);
+            if (auto s = d->sr.lock()) {
+                open_url_in_window(SEARCH_RECOMMENDATIONS(s.get()), d->url, true);
             }
         }
         gtk_popover_popdown(pop);
@@ -704,13 +770,13 @@ show_favorite_context_popover(GtkWidget* anchor, TileClickData* data)
         GtkPopover* pop = GTK_POPOVER(ud);
         auto* d = static_cast<TileClickData*>(g_object_get_data(G_OBJECT(pop), "tile-menu-data"));
         if (d) {
-            if (auto strong = d->sr.lock()) {
-                SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
+            if (auto s = d->sr.lock()) {
+                SearchRecommendations* rec = SEARCH_RECOMMENDATIONS(s.get());
                 std::string t = d->title;
                 std::string u = d->url;
                 orion::BookmarkId bid = d->bookmark_id;
                 gtk_popover_popdown(pop);
-                present_favorite_editor_dialog(sr, bid, t, u);
+                present_favorite_editor_dialog(rec, bid, t, u);
                 return;
             }
         }
@@ -726,19 +792,15 @@ show_favorite_context_popover(GtkWidget* anchor, TileClickData* data)
         gtk_popover_popdown(pop);
     }), popover);
 
-    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* pop, gpointer) {
-        gtk_widget_unparent(GTK_WIDGET(pop));
-    }), nullptr);
-
-    gtk_popover_popup(GTK_POPOVER(popover));
+    gtk_popover_popup(popover);
 }
 
 static void
 show_top_site_context_popover(GtkWidget* anchor, TileClickData* data)
 {
-    GtkWidget* popover = gtk_popover_new();
-    gtk_widget_set_parent(popover, anchor);
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), TRUE);
+    auto strong = data->sr.lock();
+    if (!strong) return;
+    SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
 
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_margin_start(box, 4);
@@ -751,7 +813,8 @@ show_top_site_context_popover(GtkWidget* anchor, TileClickData* data)
 
     gtk_box_append(GTK_BOX(box), open_new_btn);
     gtk_box_append(GTK_BOX(box), add_fav_btn);
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
+
+    GtkPopover* popover = create_context_popover(sr, anchor, box);
 
     auto* menu_copy = new TileClickData(*data);
     g_object_set_data_full(G_OBJECT(popover), "tile-menu-data", menu_copy,
@@ -761,8 +824,8 @@ show_top_site_context_popover(GtkWidget* anchor, TileClickData* data)
         GtkPopover* pop = GTK_POPOVER(ud);
         auto* d = static_cast<TileClickData*>(g_object_get_data(G_OBJECT(pop), "tile-menu-data"));
         if (d) {
-            if (auto strong = d->sr.lock()) {
-                open_url_in_window(SEARCH_RECOMMENDATIONS(strong.get()), d->url, true);
+            if (auto s = d->sr.lock()) {
+                open_url_in_window(SEARCH_RECOMMENDATIONS(s.get()), d->url, true);
             }
         }
         gtk_popover_popdown(pop);
@@ -772,27 +835,23 @@ show_top_site_context_popover(GtkWidget* anchor, TileClickData* data)
         GtkPopover* pop = GTK_POPOVER(ud);
         auto* d = static_cast<TileClickData*>(g_object_get_data(G_OBJECT(pop), "tile-menu-data"));
         if (d) {
-            if (auto strong = d->sr.lock()) {
-                SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
-                orion::favorites::add(sr->cpp_data.profile_id, d->title, d->url);
+            if (auto s = d->sr.lock()) {
+                SearchRecommendations* rec = SEARCH_RECOMMENDATIONS(s.get());
+                orion::favorites::add(rec->cpp_data.profile_id, d->title, d->url);
             }
         }
         gtk_popover_popdown(pop);
     }), popover);
 
-    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* pop, gpointer) {
-        gtk_widget_unparent(GTK_WIDGET(pop));
-    }), nullptr);
-
-    gtk_popover_popup(GTK_POPOVER(popover));
+    gtk_popover_popup(popover);
 }
 
 static void
 show_reading_item_context_popover(GtkWidget* anchor, TileClickData* data)
 {
-    GtkWidget* popover = gtk_popover_new();
-    gtk_widget_set_parent(popover, anchor);
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), TRUE);
+    auto strong = data->sr.lock();
+    if (!strong) return;
+    SearchRecommendations* sr = SEARCH_RECOMMENDATIONS(strong.get());
 
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     gtk_widget_set_margin_start(box, 4);
@@ -810,7 +869,8 @@ show_reading_item_context_popover(GtkWidget* anchor, TileClickData* data)
     gtk_box_append(GTK_BOX(box), open_new_btn);
     gtk_box_append(GTK_BOX(box), toggle_read_btn);
     gtk_box_append(GTK_BOX(box), remove_btn);
-    gtk_popover_set_child(GTK_POPOVER(popover), box);
+
+    GtkPopover* popover = create_context_popover(sr, anchor, box);
 
     auto* menu_copy = new TileClickData(*data);
     g_object_set_data_full(G_OBJECT(popover), "tile-menu-data", menu_copy,
@@ -820,8 +880,8 @@ show_reading_item_context_popover(GtkWidget* anchor, TileClickData* data)
         GtkPopover* pop = GTK_POPOVER(ud);
         auto* d = static_cast<TileClickData*>(g_object_get_data(G_OBJECT(pop), "tile-menu-data"));
         if (d) {
-            if (auto strong = d->sr.lock()) {
-                open_url_in_window(SEARCH_RECOMMENDATIONS(strong.get()), d->url, true);
+            if (auto s = d->sr.lock()) {
+                open_url_in_window(SEARCH_RECOMMENDATIONS(s.get()), d->url, true);
             }
         }
         gtk_popover_popdown(pop);
@@ -849,11 +909,7 @@ show_reading_item_context_popover(GtkWidget* anchor, TileClickData* data)
         gtk_popover_popdown(pop);
     }), popover);
 
-    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* pop, gpointer) {
-        gtk_widget_unparent(GTK_WIDGET(pop));
-    }), nullptr);
-
-    gtk_popover_popup(GTK_POPOVER(popover));
+    gtk_popover_popup(popover);
 }
 
 static GtkWidget*
@@ -1001,16 +1057,23 @@ refresh_favorites(SearchRecommendations* self)
             s->cpp_data.favorites_folder_id = folder_id;
             clear_flowbox(s->favorites_flowbox);
 
+            size_t shown = 0;
             for (const auto& bm : bookmarks) {
                 if (!orion::design::is_web_url(bm.address)) continue;
                 std::string tip = std::format("{}\n{}", bm.name, orion::design::display_url(bm.address));
                 GtkWidget* tile = build_site_tile(s, bm.name, bm.address, bm.id, true, tip);
                 gtk_flow_box_append(s->favorites_flowbox, tile);
+                ++shown;
             }
 
+            s->cpp_data.has_favorites = (shown > 0);
             if (!s->compact_popover_mode) {
                 gtk_flow_box_append(s->favorites_flowbox, build_add_favorite_tile(s));
             }
+            gtk_widget_set_visible(
+                GTK_WIDGET(s->favorites_section),
+                s->cpp_data.state.show_favorites && (!s->compact_popover_mode || shown > 0)
+            );
         }
     );
 }
@@ -1132,6 +1195,7 @@ refresh_reading_list(SearchRecommendations* self)
                 if (entry.address.empty()) continue;
 
                 GtkWidget* btn = gtk_button_new();
+                gtk_widget_set_focus_on_click(btn, FALSE);
                 gtk_widget_add_css_class(btn, "flat");
                 gtk_widget_add_css_class(btn, "sp-reading-card");
                 gtk_widget_set_hexpand(btn, TRUE);
@@ -1152,6 +1216,8 @@ refresh_reading_list(SearchRecommendations* self)
 
                 std::string host = orion::design::host_of(entry.address);
                 std::string title = entry.title.empty() ? orion::design::short_site_name(host) : entry.title;
+                std::string tip = std::format("{}\n{}", title, orion::design::display_url(entry.address));
+                gtk_widget_set_tooltip_text(btn, tip.c_str());
 
                 GtkWidget* title_lbl = gtk_label_new(title.c_str());
                 gtk_widget_set_halign(title_lbl, GTK_ALIGN_START);
@@ -1210,7 +1276,7 @@ refresh_reading_list(SearchRecommendations* self)
                 ++shown;
             }
 
-            gtk_widget_set_visible(GTK_WIDGET(s->reading_list_empty_label), FALSE);
+            gtk_widget_set_visible(GTK_WIDGET(s->reading_list_empty_label), shown == 0);
             gtk_widget_set_visible(GTK_WIDGET(s->reading_list_flowbox), shown > 0);
         }
     );
@@ -1335,12 +1401,30 @@ refresh_privacy_report(SearchRecommendations* self)
             ? _("Content Blockers: On")
             : _("Content Blockers: Off")
     );
+    if (self->cpp_data.state.content_blockers_enabled) {
+        gtk_widget_remove_css_class(GTK_WIDGET(self->privacy_blocker_badge), "dim-label");
+    } else {
+        gtk_widget_add_css_class(GTK_WIDGET(self->privacy_blocker_badge), "dim-label");
+    }
+
     gtk_label_set_label(
         self->privacy_itp_badge,
         self->cpp_data.state.tracking_prevention_enabled
             ? _("Tracker Shield: On")
             : _("Tracker Shield: Off")
     );
+    if (self->cpp_data.state.tracking_prevention_enabled) {
+        gtk_widget_remove_css_class(GTK_WIDGET(self->privacy_itp_badge), "dim-label");
+    } else {
+        gtk_widget_add_css_class(GTK_WIDGET(self->privacy_itp_badge), "dim-label");
+        gtk_label_set_label(self->privacy_headline_label, _("Tracking Prevention Paused"));
+        gtk_label_set_label(
+            self->privacy_subtitle_label,
+            _("Enable Tracking Prevention in Settings to block cross-site trackers.")
+        );
+        clear_box(self->privacy_chips_box);
+        gtk_widget_set_visible(GTK_WIDGET(self->privacy_chips_box), FALSE);
+    }
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
@@ -1781,6 +1865,8 @@ search_recommendations_dispose(GObject* gobject)
         g_clear_object(&self->bg_css_provider);
     }
 
+    dismiss_context_popover(self);
+
     if (self->show_preferences_popover) {
         gtk_widget_unparent(GTK_WIDGET(self->show_preferences_popover));
         self->show_preferences_popover = nullptr;
@@ -1809,6 +1895,7 @@ search_recommendations_init(SearchRecommendations* self)
 {
     std::construct_at(&self->cpp_data);
     self->show_preferences_popover = nullptr;
+    self->active_context_popover = nullptr;
     self->bg_css_provider = nullptr;
     self->clock_timer_id = 0;
     self->compact_popover_mode = FALSE;

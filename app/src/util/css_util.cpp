@@ -392,18 +392,18 @@ build_monochrome_css(const MonoPalette& p)
   border: 1px solid {5};
 }}
 
-#main-window:not(.orion-compositor-glass) popover > contents {{
+#main-window:not(.orion-compositor-glass) popover:not(.cirrus-popover) > contents {{
   background-color: {2};
   color: {7};
   border: 1px solid {5};
 }}
 
-#main-window.orion-compositor-glass popover > contents,
-#main-window.orion-compositor-glass popover.menu > contents,
-#main-window.orion-compositor-glass popover.background > contents,
-#main-window.orion-compositor-glass popover.orion-downloads-popover > contents,
-#main-window.orion-compositor-glass popover.orion-omnibox-popover > contents,
-#main-window.orion-compositor-glass popover.orion-autofill-popover > contents {{
+#main-window.orion-compositor-glass popover:not(.cirrus-popover) > contents,
+#main-window.orion-compositor-glass popover.menu:not(.cirrus-popover) > contents,
+#main-window.orion-compositor-glass popover.background:not(.cirrus-popover) > contents,
+#main-window.orion-compositor-glass popover.orion-downloads-popover:not(.cirrus-popover) > contents,
+#main-window.orion-compositor-glass popover.orion-omnibox-popover:not(.cirrus-popover) > contents,
+#main-window.orion-compositor-glass popover.orion-autofill-popover:not(.cirrus-popover) > contents {{
   background-color: color-mix(in srgb, {2} 16%, transparent);
   background-image: none;
   color: {7};

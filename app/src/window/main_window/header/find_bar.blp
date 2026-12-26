@@ -37,25 +37,29 @@ template $FindBar: Adw.Bin {
     orientation: horizontal;
     halign: fill;
     hexpand: true;
-    margin-start: 10;
-    margin-end: 10;
+    margin-start: 12;
+    margin-end: 12;
     margin-top: 6;
     margin-bottom: 6;
-    spacing: 6;
+    spacing: 8;
 
     Box {
       hexpand: true;
     }
 
     MenuButton find_bar_option_button {
-      icon-name: "more-small-symbolic";
+      icon-name: "ph-dots-three-symbolic";
       tooltip-text: _("Find Options");
       menu-model: find_bar_option_menu;
+      valign: center;
+      focus-on-click: false;
+      styles ["flat", "circular"]
     }
 
     SearchEntry find_bar_entry {
       placeholder-text: _("Find in Page");
-      width-chars: 24;
+      width-chars: 26;
+      valign: center;
       search-changed => $on_find_bar_entry_search_changed();
       activate => $on_find_bar_entry_activate();
       stop-search => $on_find_bar_entry_stop_search();
@@ -67,26 +71,17 @@ template $FindBar: Adw.Bin {
 
     Label find_bar_count_label {
       label: "";
-      styles ["dim-label"]
-      margin-start: 4;
-      margin-end: 4;
+      visible: false;
+      valign: center;
+      styles ["dim-label", "cirrus-find-count"]
+      margin-start: 2;
+      margin-end: 2;
     }
 
-    Button find_bar_previous_button {
-      icon-name: "go-up-symbolic";
-      tooltip-text: _("Previous Match");
-      clicked => $on_find_bar_previous_button_clicked();
-    }
-
-    Button find_bar_next_button {
-      icon-name: "go-down-symbolic";
-      tooltip-text: _("Next Match");
-      clicked => $on_find_bar_next_button_clicked();
-    }
-
-    Button find_bar_done_button {
-      label: _("Done");
-      clicked => $on_find_bar_done_button_clicked();
+    Box find_bar_controls_box {
+      orientation: horizontal;
+      valign: center;
+      spacing: 6;
     }
   }
 }

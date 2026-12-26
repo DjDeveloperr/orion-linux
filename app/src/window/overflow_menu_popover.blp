@@ -2,62 +2,74 @@ using Gtk 4.0;
 
 // Not used anymore, the content of this popover is used directly inside CustomizeToolbarDialog
 template $OverflowMenuPopover: Popover {
+  has-arrow: false;
+  autohide: true;
   name: "overflow-menu-popover";
+  styles ["cirrus-popover"]
 
-  Box {
+  Box glass_host {
     orientation: vertical;
 
-    Label {
-      label: _("Overflow Menu");
-      styles ["title-6"]
-      wrap: true;
-      xalign: 0;
-      max-width-chars: 30;
-    }
+    Box content_box {
+      orientation: vertical;
+      margin-top: 14;
+      margin-bottom: 14;
+      margin-start: 14;
+      margin-end: 14;
 
-    Label {
-      margin-top: 8;
-      label: _("Drag and drop items here to keep them within reach but out of your toolbar…");
-      wrap: true;
-      xalign: 0;
-      max-width-chars: 30;
-    }
+      Label {
+        label: _("Overflow Menu");
+        styles ["cirrus-sheet-title"]
+        wrap: true;
+        xalign: 0;
+        max-width-chars: 30;
+      }
 
-    ListBox {
-      height-request: 300;
-      margin-top: 8;
-      styles ["frame"]
-      selection-mode: none;
+      Label {
+        margin-top: 8;
+        label: _("Drag and drop items here to keep them within reach but out of your toolbar…");
+        styles ["cirrus-row-subtitle"]
+        wrap: true;
+        xalign: 0;
+        max-width-chars: 30;
+      }
 
-      // TODO: fill this dynamically
-      ListBoxRow {
-        margin-top: 4;
-        margin-start: 4;
-        margin-end: 4;
+      ListBox {
+        height-request: 300;
+        margin-top: 8;
+        styles ["frame"]
+        selection-mode: none;
 
-        Box {
-          spacing: 8;
-          Image {
-            icon-name: "format-text-direction-ltr-symbolic";
-          }
-          Label {
-            label: _("Summarize Page");
+        // TODO: fill this dynamically
+        ListBoxRow {
+          margin-top: 4;
+          margin-start: 4;
+          margin-end: 4;
+
+          Box {
+            spacing: 8;
+            Image {
+              icon-name: "format-text-direction-ltr-symbolic";
+            }
+            Label {
+              label: _("Summarize Page");
+            }
           }
         }
-      }
-      ListBoxRow {
-        margin-top: 4;
-        margin-start: 4;
-        margin-end: 4;
+        ListBoxRow {
+          margin-top: 4;
+          margin-start: 4;
+          margin-end: 4;
 
-        Box {
-          spacing: 8;
-          Label {
-            label: _("❖"); // Super key (roughly the equivalent of Mac Command key)
-            styles ["title-2"]
-          }
-          Label {
-            label: _("Programmable Button");
+          Box {
+            spacing: 8;
+            Label {
+              label: _("❖"); // Super key (roughly the equivalent of Mac Command key)
+              styles ["title-2"]
+            }
+            Label {
+              label: _("Programmable Button");
+            }
           }
         }
       }

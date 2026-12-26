@@ -2,130 +2,96 @@ using Gtk 4.0;
 using Adw 1;
 
 template $EditBookmarkDialog: Adw.Dialog {
-  content-width: 250;
-  content-height: 200;
+  content-width: 480;
   title: _("Edit Bookmark");
   name: "edit-bookmark-dialog";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    
+  Box sheet_body {
+    orientation: vertical;
+    spacing: 16;
+    halign: fill;
+    hexpand: true;
+    margin-top: 16;
+    margin-start: 18;
+    margin-end: 18;
+    margin-bottom: 18;
+
     Box {
       orientation: vertical;
-      
-      Box {          
-        margin-top: 30;
-        margin-start: 20;
-        margin-end: 20;
-        margin-bottom: 5;
-        halign: start;
-        Label {
-          styles [
-            "bold-text"
-          ]
-          label: _("Title");
-        }
-      }
-      Box {
-        margin-start: 20;
-        margin-bottom: 5;
-        margin-end: 20;
-        halign: start;
-        Entry title_entry {
-          hexpand: true; 
-          halign: fill; 
-          width-chars: 60;  
-          activates-default: false;
-          placeholder-text: _("Title");
-        }
-      }
-      Box {          
-        margin-top: 10;
-        margin-start: 20;
-        margin-end: 20;
-        margin-bottom: 5;
-        halign: start;
-        Label {
-          styles [
-            "bold-text"
-          ]
-          label: _("Address (use %s to expand with extra user input at invocation)");
-        }
-      }
-      Box {
-        margin-start: 20;
-        margin-bottom: 15;
-        margin-end: 20;
-        halign: start;
-        Entry address_entry {
-          hexpand: true; 
-          halign: fill; 
-          width-chars: 60;  
-          activates-default: false;
-          placeholder-text: "Address (use %s to expand with extra user input at invocation)";
-        }
-      }
-      Box {          
-        margin-top: 10;
-        margin-start: 20;
-        margin-end: 20;
-        margin-bottom: 5;
-        halign: start;
-        Label {
-          styles [
-              "bold-text"
-          ]
-          label: _("Invocation character or keyword");
-        }
-      }
-      Box {
-        margin-start: 20;
-        margin-bottom: 5;
-        margin-end: 20;
-        halign: start;
+      spacing: 6;
+      hexpand: true;
 
-        Entry invocation_keyword_entry {
-          hexpand: true; 
-          halign: fill; 
-          width-chars: 60;  
-          activates-default: false;
-          placeholder-text: _("Invocation character or keyword");
+      Label {
+        label: _("Bookmark Details");
+        halign: start;
+        margin-start: 6;
+        styles ["cirrus-section-title", "cirrus-section-header"]
+      }
+
+      Box details_card_host {
+        orientation: vertical;
+        hexpand: true;
+
+        Box details_card_content {
+          orientation: vertical;
+          spacing: 8;
+          hexpand: true;
+
+          Label {
+            label: _("Title");
+            halign: start;
+            xalign: 0;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry title_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+            placeholder-text: _("Title");
+          }
+
+          Label {
+            label: _("Address (use %s to expand with extra user input at invocation)");
+            halign: start;
+            xalign: 0;
+            wrap: true;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry address_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+            placeholder-text: _("Address (use %s to expand with extra user input at invocation)");
+          }
+
+          Label {
+            label: _("Invocation character or keyword");
+            halign: start;
+            xalign: 0;
+            margin-top: 6;
+            styles ["cirrus-row-subtitle"]
+          }
+
+          Entry invocation_keyword_entry {
+            hexpand: true;
+            halign: fill;
+            activates-default: false;
+            placeholder-text: _("Invocation character or keyword");
+          }
         }
       }
-      Box {        
-        halign:fill;
-        margin-top: 20;
-        margin-start: 20;
-        margin-end: 20;
-        margin-bottom: 20;
-        spacing: 5;
-        Button remove_button {
-          label: _("Remove Bookmark");
-          halign:start;
-          clicked => $on_remove_clicked();
-        }
-        Button cancel_button {
-          label: _("Cancel");
-          hexpand: true; 
-          halign: end; 
-          valign: end;
-          clicked => $on_cancel_clicked();      
-        }                  
-        Button save_button {
-          label: _("Save");
-          //hexpand: true; 
-          halign: end; 
-          styles ["suggested-action"]
-          clicked => $on_save_clicked();
-        }
-      }
-     }
+    }
+
+    Box footer_box {
+      orientation: horizontal;
+      spacing: 10;
+      halign: fill;
+      hexpand: true;
+      margin-top: 4;
     }
   }
-
-SizeGroup {
-  widgets [
-    //remove_button, //NOTE: while guidelines recommend putting all buttons into a sizegroup, remove_button is way too large
-    cancel_button,
-    save_button,
-  ]
 }

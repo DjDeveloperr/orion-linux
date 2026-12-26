@@ -18,6 +18,7 @@
 
 #include "orion_address_entry.h"
 
+#include "cirruskit/cirrus_controls.h"
 #include "util/dialog_util.h"
 #include "util/search_engines.h"
 #include "util/url_or_search_detector.h"
@@ -1135,6 +1136,7 @@ struct _OrionAddressEntry
     GtkPopover* search_completion_popover;
     GtkPopover* search_popover;
     GtkPopover* omnibox_popover;
+    CirrusGlassCard* omnibox_glass_card;
     AdwClamp* omnibox_clamp;
     GtkListBox* omnibox_list;
 
@@ -1187,8 +1189,8 @@ sync_popover_width(OrionAddressEntry* self)
             target_outer_width = std::min(target_outer_width, win_width - 48);
         }
     }
-    // Subtract popover horizontal border + contents padding (2 * (1px + 6px) = 14px).
-    int list_width = std::max(target_outer_width - 14, 320);
+    // Subtract CirrusGlassCard horizontal padding (2 * 6px = 12px).
+    int list_width = std::max(target_outer_width - 12, 320);
     gtk_widget_set_size_request(GTK_WIDGET(self->omnibox_list), list_width, -1);
     if (self->omnibox_clamp) {
         adw_clamp_set_maximum_size(self->omnibox_clamp, list_width);
@@ -1659,6 +1661,9 @@ rebuild_and_present_omnibox(OrionAddressEntry* self)
     if (gtk_widget_get_native(GTK_WIDGET(self))) {
         if (!gtk_widget_get_visible(GTK_WIDGET(self->omnibox_popover))) {
             gtk_popover_popup(self->omnibox_popover);
+            if (self->omnibox_glass_card) {
+                cirrus_glass_card_animate_entrance(self->omnibox_glass_card);
+            }
         } else {
             gtk_popover_present(self->omnibox_popover);
         }
@@ -2687,6 +2692,7 @@ orion_address_entry_dispose(GObject* object)
     g_clear_pointer(&self->search_completion_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->search_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->omnibox_popover, orion::gtk::widget_unparent_wrapper);
+    self->omnibox_glass_card = nullptr;
     self->omnibox_clamp = nullptr;
     self->omnibox_list = nullptr;
 
@@ -2866,14 +2872,14 @@ orion_address_entry_init(OrionAddressEntry* self)
     gtk_popover_set_autohide(self->search_completion_popover, FALSE);
     gtk_popover_set_autohide(self->search_popover, FALSE);
 
-    // Chrome-style pitch-black omnibox suggestion popover
+    // Tahoe Liquid Glass omnibox suggestion popover
     self->omnibox_popover = GTK_POPOVER(gtk_popover_new());
     gtk_popover_set_has_arrow(self->omnibox_popover, FALSE);
     gtk_popover_set_position(self->omnibox_popover, GTK_POS_BOTTOM);
     gtk_popover_set_offset(self->omnibox_popover, 0, 4);
     gtk_popover_set_autohide(self->omnibox_popover, FALSE);
     gtk_widget_set_focusable(GTK_WIDGET(self->omnibox_popover), FALSE);
-    gtk_widget_add_css_class(GTK_WIDGET(self->omnibox_popover), "orion-omnibox-popover");
+    gtk_widget_add_css_class(GTK_WIDGET(self->omnibox_popover), "cirrus-popover");
 
     self->omnibox_list = GTK_LIST_BOX(gtk_list_box_new());
     gtk_list_box_set_selection_mode(self->omnibox_list, GTK_SELECTION_SINGLE);
@@ -2889,9 +2895,16 @@ orion_address_entry_init(OrionAddressEntry* self)
     adw_clamp_set_maximum_size(self->omnibox_clamp, 480);
     adw_clamp_set_tightening_threshold(self->omnibox_clamp, 480);
     adw_clamp_set_child(self->omnibox_clamp, GTK_WIDGET(self->omnibox_list));
+    gtk_widget_set_focusable(GTK_WIDGET(self->omnibox_clamp), FALSE);
     gtk_widget_set_overflow(GTK_WIDGET(self->omnibox_clamp), GTK_OVERFLOW_HIDDEN);
 
-    gtk_popover_set_child(self->omnibox_popover, GTK_WIDGET(self->omnibox_clamp));
+    GtkWidget* glass_card = cirrus_glass_card_new(CK_CARD_POPOVER, 16.0f);
+    gtk_widget_set_focusable(glass_card, FALSE);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(glass_card), 6, 6, 6, 6);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(glass_card), GTK_WIDGET(self->omnibox_clamp));
+    self->omnibox_glass_card = CIRRUS_GLASS_CARD(glass_card);
+
+    gtk_popover_set_child(self->omnibox_popover, glass_card);
     gtk_widget_set_parent(GTK_WIDGET(self->omnibox_popover), GTK_WIDGET(self));
 
     // Focus controller

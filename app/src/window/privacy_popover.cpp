@@ -28,11 +28,14 @@ struct _PrivacyPopover
 {
     GtkPopover parent;
 
+    GtkBox* glass_host;
+    GtkBox* root_box;
     GtkImage* website_icon;
     GtkLabel* website_label;
     GtkLabel* tracker_count_badge;
     GtkBox* segmented_slot;
     GtkBox* content_box;
+    CirrusGlassCard* glass_card;
     CirrusSegmented* content_segmented;
 
     std::vector<std::string> tracker_domains;
@@ -534,6 +537,19 @@ privacy_popover_refresh(PrivacyPopover* self, MainWindow* main_window)
 }
 
 static void
+privacy_popover_map(GtkWidget* widget)
+{
+    if (gtk_popover_get_has_arrow(GTK_POPOVER(widget))) {
+        gtk_popover_set_has_arrow(GTK_POPOVER(widget), FALSE);
+    }
+    GTK_WIDGET_CLASS(privacy_popover_parent_class)->map(widget);
+    PrivacyPopover* self = PRIVACY_POPOVER(widget);
+    if (self->glass_card) {
+        cirrus_glass_card_animate_entrance(self->glass_card);
+    }
+}
+
+static void
 privacy_popover_init(PrivacyPopover* self)
 {
     std::construct_at(&self->tracker_domains);
@@ -541,6 +557,16 @@ privacy_popover_init(PrivacyPopover* self)
     g_weak_ref_init(&self->current_tab_content, nullptr);
 
     gtk_widget_init_template(GTK_WIDGET(self));
+
+    // Wrap template root_box inside a pure-GPU CirrusGlassCard (CK_CARD_POPOVER)
+    g_object_ref(self->root_box);
+    gtk_box_remove(self->glass_host, GTK_WIDGET(self->root_box));
+    GtkWidget* glass_card = cirrus_glass_card_new(CK_CARD_POPOVER, 16.0f);
+    gtk_widget_set_hexpand(glass_card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(glass_card), GTK_WIDGET(self->root_box));
+    gtk_box_append(self->glass_host, glass_card);
+    g_object_unref(self->root_box);
+    self->glass_card = CIRRUS_GLASS_CARD(glass_card);
 
     GtkWidget* seg = cirrus_segmented_new();
     gtk_widget_set_hexpand(seg, TRUE);
@@ -583,9 +609,12 @@ privacy_popover_class_init(PrivacyPopoverClass* klass)
     object_class->finalize = privacy_popover_finalize;
 
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+    widget_class->map = privacy_popover_map;
     gtk_widget_class_set_template_from_resource(
         widget_class, GRESOURCE_PREFIX "/src/window/privacy_popover.ui");
 
+    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, glass_host);
+    gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, root_box);
     gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, website_icon);
     gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, website_label);
     gtk_widget_class_bind_template_child(widget_class, PrivacyPopover, tracker_count_badge);

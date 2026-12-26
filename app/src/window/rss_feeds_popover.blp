@@ -1,29 +1,35 @@
 using Gtk 4.0;
 
 template $RssFeedsPopover: Popover {
-  width-request: 400;
-  autohide:true;
+  has-arrow: false;
+  autohide: true;
+  styles ["cirrus-popover"]
 
-  ScrolledWindow {
-    name:"rss-popover";
-    margin-top:15;
-    margin-bottom:5; //TODO: slight hack for sizing purposes, idk how bad this is
-    margin-start:15;
-    margin-end:15;
-    max-content-height:500;
-    propagate-natural-height:true;
-    propagate-natural-width:true;
-    ColumnView {
-      show-row-separators:false;
-      //TODO: implement this whole thing in code - template for row item is in item.blp
-    }
+  Box glass_host {
+    orientation: vertical;
+    width-request: 400;
 
-    // Placeholder until feed discovery is implemented (the mock-up rows linked to an old forum)
-    Label {
-      label: _("No feeds found on this page");
-      margin-top: 12;
-      margin-bottom: 12;
-      styles ["dim-label"]
+    ScrolledWindow content_scroll {
+      name: "rss-popover";
+      margin-top: 15;
+      margin-bottom: 10;
+      margin-start: 15;
+      margin-end: 15;
+      max-content-height: 500;
+      propagate-natural-height: true;
+      propagate-natural-width: true;
+      ColumnView {
+        show-row-separators: false;
+        //TODO: implement this whole thing in code - template for row item is in item.blp
+      }
+
+      // Placeholder until feed discovery is implemented (the mock-up rows linked to an old forum)
+      Label {
+        label: _("No feeds found on this page");
+        margin-top: 12;
+        margin-bottom: 12;
+        styles ["cirrus-row-subtitle"]
+      }
     }
   }
 }

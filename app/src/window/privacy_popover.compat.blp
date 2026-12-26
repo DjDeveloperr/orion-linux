@@ -1,89 +1,95 @@
 using Gtk 4.0;
 
 template $PrivacyPopover: Popover {
-  width-request: 400;
+  has-arrow: false;
   autohide: true;
   name: "privacy-popover";
+  styles ["cirrus-popover"]
 
-  Box root_box {
-    margin-top: 14;
-    margin-start: 16;
-    margin-end: 16;
-    margin-bottom: 14;
+  Box glass_host {
     orientation: vertical;
-    spacing: 12;
+    width-request: 400;
 
-    Box header_row {
-      hexpand: true;
-      orientation: horizontal;
+    Box root_box {
+      margin-top: 14;
+      margin-start: 16;
+      margin-end: 16;
+      margin-bottom: 14;
+      orientation: vertical;
       spacing: 12;
 
-      Image website_icon {
-        icon-name: "ph-globe-simple-symbolic";
-        pixel-size: 28;
-        halign: start;
-        valign: center;
-      }
-
-      Box {
-        orientation: vertical;
-        spacing: 2;
+      Box header_row {
         hexpand: true;
-        halign: start;
-        valign: center;
+        orientation: horizontal;
+        spacing: 12;
 
-        Label website_label {
-          styles ["cirrus-sheet-title"]
+        Image website_icon {
+          icon-name: "ph-globe-simple-symbolic";
+          pixel-size: 28;
           halign: start;
-          ellipsize: end;
-          label: "";
+          valign: center;
         }
 
-        Label {
-          styles ["cirrus-row-subtitle"]
+        Box {
+          orientation: vertical;
+          spacing: 2;
+          hexpand: true;
           halign: start;
-          label: _("Privacy Report");
+          valign: center;
+
+          Label website_label {
+            styles ["cirrus-sheet-title"]
+            halign: start;
+            ellipsize: end;
+            label: "";
+          }
+
+          Label {
+            styles ["cirrus-row-subtitle"]
+            halign: start;
+            label: _("Privacy Report");
+          }
+        }
+
+        Label tracker_count_badge {
+          styles ["cirrus-mono-badge"]
+          halign: end;
+          valign: center;
+          label: "0";
+        }
+
+        Image {
+          halign: end;
+          valign: center;
+          pixel-size: 18;
+          icon-name: "shield-safe-symbolic";
         }
       }
 
-      Label tracker_count_badge {
-        styles ["cirrus-mono-badge"]
-        halign: end;
-        valign: center;
-        label: "0";
-      }
-
-      Image {
-        halign: end;
-        valign: center;
-        pixel-size: 18;
-        icon-name: "shield-safe-symbolic";
-      }
-    }
-
-    Box segmented_slot {
-      orientation: vertical;
-      hexpand: true;
-    }
-
-    Separator {
-      orientation: horizontal;
-      styles ["cirrus-row-divider"]
-    }
-
-    ScrolledWindow content_scroll {
-      hexpand: true;
-      vexpand: true;
-      hscrollbar-policy: never;
-      vscrollbar-policy: automatic;
-      propagate-natural-height: true;
-      min-content-height: 112;
-      max-content-height: 220;
-
-      Box content_box {
+      Box segmented_slot {
         orientation: vertical;
-        spacing: 2;
         hexpand: true;
+      }
+
+      Separator {
+        orientation: horizontal;
+        styles ["cirrus-row-divider"]
+      }
+
+      ScrolledWindow content_scroll {
+        hexpand: true;
+        vexpand: true;
+        hscrollbar-policy: never;
+        vscrollbar-policy: automatic;
+        propagate-natural-height: true;
+        min-content-height: 112;
+        max-content-height: 220;
+
+        Box content_box {
+          orientation: vertical;
+          spacing: 2;
+          hexpand: true;
+        }
       }
     }
   }

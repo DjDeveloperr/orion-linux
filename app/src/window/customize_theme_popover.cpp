@@ -1,5 +1,7 @@
-#include <gtk/gtk.h>
 #include <adwaita.h>
+#include <glib/gi18n.h>
+#include <gtk/gtk.h>
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -9,22 +11,39 @@
 #include <core/settings.h>
 
 #include "app.h"
+#include "cirruskit/cirrus_controls.h"
 #include "customize_theme_popover.h"
 #include "util/css_util.h"
 #include "util/ref_util.h"
 #include "window/main_window/orion_window_iface.h"
 
+namespace {
+constexpr guint kSegSystem = 0;
+constexpr guint kSegLight  = 1;
+constexpr guint kSegDark   = 2;
+} // namespace
+
 struct _CustomizeThemePopover
 {
     AdwDialog parent;
+
+    GtkWidget* chrome_card;
+    GtkBox* sheet_body;
+    GtkBox* mono_card_host;
+    GtkBox* mono_card_content;
+    GtkBox* standard_card_host;
+    GtkBox* standard_card_content;
+    GtkBox* standard_segmented_host;
+    GtkBox* tint_card_host;
+    GtkBox* footer_box;
+
+    CirrusSegmented* standard_theme_segmented;
+    GtkLabel* standard_hint_label;
 
     GtkToggleButton* mono_black_button;
     GtkToggleButton* mono_graphite_button;
     GtkToggleButton* mono_ash_button;
     GtkToggleButton* mono_light_button;
-    GtkToggleButton* system_theme_button;
-    GtkToggleButton* light_theme_button;
-    GtkToggleButton* dark_theme_button;
 
     GtkBox* tint_section;
     GtkLabel* tint_hint_label;
@@ -47,6 +66,8 @@ struct _CustomizeThemePopover
     GtkCheckButton* custom_color_button;
     GtkCheckButton* no_color_button;
 
+    orion::settings::Theme current_theme;
+    gboolean is_monochrome_active;
     gboolean syncing_ui;
 };
 
@@ -63,9 +84,22 @@ get_profile_id_for_widget(GtkWidget* widget)
 }
 
 static void
+wrap_in_section_card(GtkBox* host, GtkWidget* child)
+{
+    g_object_ref(child);
+    gtk_box_remove(host, child);
+    GtkWidget* card = cirrus_glass_card_new(CK_CARD_SECTION, 14.0f);
+    cirrus_glass_card_set_padding(CIRRUS_GLASS_CARD(card), 12, 14, 12, 14);
+    gtk_widget_set_hexpand(card, TRUE);
+    cirrus_glass_card_set_child(CIRRUS_GLASS_CARD(card), child);
+    gtk_box_append(host, card);
+    g_object_unref(child);
+}
+
+static void
 update_tint_sensitivity(CustomizeThemePopover* self, orion::settings::Theme theme)
 {
-    bool is_mono = orion::is_monochrome_theme(theme);
+    const bool is_mono = orion::is_monochrome_theme(theme);
     gtk_widget_set_sensitive(GTK_WIDGET(self->tint_section), !is_mono);
     gtk_label_set_label(
         self->tint_hint_label,
@@ -73,39 +107,129 @@ update_tint_sensitivity(CustomizeThemePopover* self, orion::settings::Theme them
             ? _("Monochrome themes stay pure neutral grayscale with zero color tint.")
             : _("Tint compact and vertical tabs title bar and sidebar (applies to Standard themes).")
     );
+    if (self->standard_hint_label) {
+        gtk_label_set_label(
+            self->standard_hint_label,
+            is_mono
+                ? _("A Monochrome theme is active. Click System, Light, or Dark to switch back to Standard themes.")
+                : _("Follows system appearance or forces Light / Dark with optional chrome tint.")
+        );
+    }
+}
+
+static void
+sync_theme_visual_state(CustomizeThemePopover* self, orion::settings::Theme theme, bool animate_segmented)
+{
+    self->syncing_ui = TRUE;
+    self->current_theme = theme;
+    const bool is_mono = orion::is_monochrome_theme(theme);
+    self->is_monochrome_active = is_mono ? TRUE : FALSE;
+
+    gtk_toggle_button_set_active(
+        self->mono_black_button, theme == orion::settings::Theme::monochrome_black);
+    gtk_toggle_button_set_active(
+        self->mono_graphite_button, theme == orion::settings::Theme::monochrome_graphite);
+    gtk_toggle_button_set_active(
+        self->mono_ash_button, theme == orion::settings::Theme::monochrome_ash);
+    gtk_toggle_button_set_active(
+        self->mono_light_button, theme == orion::settings::Theme::monochrome_light);
+
+    if (self->standard_theme_segmented) {
+        if (!is_mono) {
+            guint seg_idx = kSegSystem;
+            if (theme == orion::settings::Theme::light) {
+                seg_idx = kSegLight;
+            } else if (theme == orion::settings::Theme::dark) {
+                seg_idx = kSegDark;
+            }
+            if (animate_segmented) {
+                cirrus_segmented_set_selected(self->standard_theme_segmented, seg_idx);
+            } else {
+                cirrus_segmented_set_selected_immediate(self->standard_theme_segmented, seg_idx);
+            }
+            gtk_widget_set_opacity(GTK_WIDGET(self->standard_theme_segmented), 1.0);
+        } else {
+            gtk_widget_set_opacity(GTK_WIDGET(self->standard_theme_segmented), 0.50);
+        }
+    }
+
+    update_tint_sensitivity(self, theme);
+    self->syncing_ui = FALSE;
+}
+
+static void
+persist_theme_setting(CustomizeThemePopover* self, orion::settings::Theme theme)
+{
+    orion::ProfileId profile_id = get_profile_id_for_widget(GTK_WIDGET(self));
+    if (profile_id == orion::ProfileId(0)) return;
+
+    global_core_api->set_setting(
+        profile_id,
+        orion::settings::appearance::theme,
+        theme,
+        [](orion::SetSettingReply<orion::settings::Theme> reply) {
+            VERIFY_LOG(reply.err);
+        }
+    );
+}
+
+static orion::settings::Theme
+theme_for_segmented_index(guint selected)
+{
+    switch (selected) {
+        case kSegLight:
+            return orion::settings::Theme::light;
+        case kSegDark:
+            return orion::settings::Theme::dark;
+        case kSegSystem:
+        default:
+            return orion::settings::Theme::system;
+    }
+}
+
+static void
+apply_standard_theme_index(CustomizeThemePopover* self, guint selected)
+{
+    const orion::settings::Theme theme = theme_for_segmented_index(selected);
+    sync_theme_visual_state(self, theme, true);
+    persist_theme_setting(self, theme);
+}
+
+static void
+on_standard_theme_segmented_changed(CirrusSegmented*, guint selected, gpointer user_data)
+{
+    CustomizeThemePopover* self = CUSTOMIZE_THEME_POPOVER(user_data);
+    if (self->syncing_ui) return;
+    apply_standard_theme_index(self, selected);
+}
+
+static void
+on_standard_segmented_released(GtkGestureClick*, int, double x, double y, gpointer user_data)
+{
+    CustomizeThemePopover* self = CUSTOMIZE_THEME_POPOVER(user_data);
+    if (self->syncing_ui || !self->is_monochrome_active || !self->standard_theme_segmented) {
+        return;
+    }
+
+    GtkWidget* seg_w = GTK_WIDGET(self->standard_theme_segmented);
+    const double w = gtk_widget_get_width(seg_w);
+    const double h = gtk_widget_get_height(seg_w);
+    if (w <= 1.0 || y < 0.0 || y > h || x < 0.0 || x > w) {
+        return;
+    }
+
+    const guint n = cirrus_segmented_get_n_items(self->standard_theme_segmented);
+    if (n == 0) return;
+
+    const int raw_idx = static_cast<int>(std::floor((x / w) * static_cast<double>(n)));
+    const guint idx = static_cast<guint>(std::clamp(raw_idx, 0, static_cast<int>(n - 1)));
+    apply_standard_theme_index(self, idx);
 }
 
 static void
 select_theme_button(CustomizeThemePopover* self, orion::settings::Theme theme)
 {
-    self->syncing_ui = TRUE;
-    switch (theme) {
-        case orion::settings::Theme::monochrome_black:
-            gtk_toggle_button_set_active(self->mono_black_button, TRUE);
-            break;
-        case orion::settings::Theme::monochrome_graphite:
-            gtk_toggle_button_set_active(self->mono_graphite_button, TRUE);
-            break;
-        case orion::settings::Theme::monochrome_ash:
-            gtk_toggle_button_set_active(self->mono_ash_button, TRUE);
-            break;
-        case orion::settings::Theme::monochrome_light:
-            gtk_toggle_button_set_active(self->mono_light_button, TRUE);
-            break;
-        case orion::settings::Theme::light:
-            gtk_toggle_button_set_active(self->light_theme_button, TRUE);
-            break;
-        case orion::settings::Theme::dark:
-            gtk_toggle_button_set_active(self->dark_theme_button, TRUE);
-            break;
-        case orion::settings::Theme::system:
-        case orion::settings::Theme::not_set:
-        default:
-            gtk_toggle_button_set_active(self->system_theme_button, TRUE);
-            break;
-    }
-    update_tint_sensitivity(self, theme);
-    self->syncing_ui = FALSE;
+    sync_theme_visual_state(self, theme, false);
 }
 
 static void
@@ -150,44 +274,46 @@ select_tint_button(CustomizeThemePopover* self, const std::string& tint)
     self->syncing_ui = FALSE;
 }
 
+static orion::settings::Theme
+theme_for_mono_button(CustomizeThemePopover* self, GtkToggleButton* button)
+{
+    if (button == self->mono_black_button) {
+        return orion::settings::Theme::monochrome_black;
+    }
+    if (button == self->mono_graphite_button) {
+        return orion::settings::Theme::monochrome_graphite;
+    }
+    if (button == self->mono_ash_button) {
+        return orion::settings::Theme::monochrome_ash;
+    }
+    if (button == self->mono_light_button) {
+        return orion::settings::Theme::monochrome_light;
+    }
+    return orion::settings::Theme::system;
+}
+
 static void
 on_theme_preset_toggled(GtkToggleButton* button, gpointer user_data)
 {
     CustomizeThemePopover* self = CUSTOMIZE_THEME_POPOVER(user_data);
-    if (self->syncing_ui || !gtk_toggle_button_get_active(button)) {
+    if (self->syncing_ui) {
         return;
     }
 
-    orion::settings::Theme theme = orion::settings::Theme::system;
-    if (button == self->mono_black_button) {
-        theme = orion::settings::Theme::monochrome_black;
-    } else if (button == self->mono_graphite_button) {
-        theme = orion::settings::Theme::monochrome_graphite;
-    } else if (button == self->mono_ash_button) {
-        theme = orion::settings::Theme::monochrome_ash;
-    } else if (button == self->mono_light_button) {
-        theme = orion::settings::Theme::monochrome_light;
-    } else if (button == self->light_theme_button) {
-        theme = orion::settings::Theme::light;
-    } else if (button == self->dark_theme_button) {
-        theme = orion::settings::Theme::dark;
-    } else if (button == self->system_theme_button) {
-        theme = orion::settings::Theme::system;
+    const orion::settings::Theme button_theme = theme_for_mono_button(self, button);
+
+    // Prevent clicking the already-selected Monochrome card from leaving zero theme selected.
+    if (!gtk_toggle_button_get_active(button)) {
+        if (self->is_monochrome_active && self->current_theme == button_theme) {
+            self->syncing_ui = TRUE;
+            gtk_toggle_button_set_active(button, TRUE);
+            self->syncing_ui = FALSE;
+        }
+        return;
     }
 
-    update_tint_sensitivity(self, theme);
-
-    orion::ProfileId profile_id = get_profile_id_for_widget(GTK_WIDGET(self));
-    if (profile_id == orion::ProfileId(0)) return;
-
-    global_core_api->set_setting(
-        profile_id,
-        orion::settings::appearance::theme,
-        theme,
-        [](orion::SetSettingReply<orion::settings::Theme> reply) {
-            VERIFY_LOG(reply.err);
-        }
-    );
+    sync_theme_visual_state(self, button_theme, false);
+    persist_theme_setting(self, button_theme);
 }
 
 static std::string
@@ -289,10 +415,8 @@ on_custom_color_button_toggled(GtkCheckButton* button, gpointer user_data)
 }
 
 static void
-on_custom_color_button_activate(GtkCheckButton* button, gpointer user_data)
+on_custom_color_button_activate(GtkCheckButton*, gpointer)
 {
-    (void)button;
-    (void)user_data;
 }
 
 static void
@@ -332,14 +456,60 @@ customize_theme_popover_map(GtkWidget* widget)
 AdwDialog*
 customize_theme_popover_new()
 {
-    return ADW_DIALOG(g_object_new(CUSTOMIZE_THEME_POPOVER_TYPE, NULL));
+    auto* self = CUSTOMIZE_THEME_POPOVER(g_object_new(CUSTOMIZE_THEME_POPOVER_TYPE, NULL));
+    if (self->chrome_card) {
+        cirrus_glass_card_animate_entrance(CIRRUS_GLASS_CARD(self->chrome_card));
+    }
+    return ADW_DIALOG(self);
 }
 
 static void
 customize_theme_popover_init(CustomizeThemePopover* self)
 {
+    self->current_theme = orion::settings::Theme::system;
+    self->is_monochrome_active = FALSE;
     self->syncing_ui = FALSE;
+
     gtk_widget_init_template(GTK_WIDGET(self));
+    adw_dialog_set_follows_content_size(ADW_DIALOG(self), TRUE);
+    adw_dialog_set_can_close(ADW_DIALOG(self), TRUE);
+
+    // Kinetic CirrusSegmented control for Standard Themes (System / Light / Dark)
+    GtkWidget* seg = cirrus_segmented_new();
+    gtk_widget_set_hexpand(seg, TRUE);
+    cirrus_segmented_append(CIRRUS_SEGMENTED(seg), _("System"));
+    cirrus_segmented_append(CIRRUS_SEGMENTED(seg), _("Light"));
+    cirrus_segmented_append(CIRRUS_SEGMENTED(seg), _("Dark"));
+    cirrus_segmented_set_selected_immediate(CIRRUS_SEGMENTED(seg), kSegSystem);
+    g_signal_connect(seg, "selected-changed", G_CALLBACK(on_standard_theme_segmented_changed), self);
+
+    // Allow clicking the already-selected Standard segment to exit Monochrome mode cleanly.
+    GtkGesture* seg_click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(seg_click), 1);
+    g_signal_connect(seg_click, "released", G_CALLBACK(on_standard_segmented_released), self);
+    gtk_widget_add_controller(seg, GTK_EVENT_CONTROLLER(seg_click));
+
+    self->standard_theme_segmented = CIRRUS_SEGMENTED(seg);
+    gtk_box_append(self->standard_segmented_host, seg);
+
+    // Wrap each theme section inside a crisp pure-GPU Tahoe section glass card
+    wrap_in_section_card(self->mono_card_host, GTK_WIDGET(self->mono_card_content));
+    wrap_in_section_card(self->standard_card_host, GTK_WIDGET(self->standard_card_content));
+    wrap_in_section_card(self->tint_card_host, GTK_WIDGET(self->tint_section));
+
+    // Primary Tahoe Done footer button
+    GtkWidget* done_btn = cirrus_button_new(_("Done"), CK_BUTTON_PRIMARY);
+    gtk_widget_set_size_request(done_btn, 88, -1);
+    g_signal_connect_swapped(done_btn, "clicked", G_CALLBACK(adw_dialog_close), self);
+    gtk_box_append(self->footer_box, done_btn);
+
+    // Reparent template sheet_body into pure-GPU Tahoe sheet chrome
+    GtkWidget* body = GTK_WIDGET(self->sheet_body);
+    g_object_ref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), nullptr);
+    self->chrome_card = cirrus_sheet_chrome_new(_("Customize Theme"), body, 460, ADW_DIALOG(self));
+    g_object_unref(body);
+    adw_dialog_set_child(ADW_DIALOG(self), self->chrome_card);
 }
 
 static void
@@ -350,13 +520,20 @@ customize_theme_popover_class_init(CustomizeThemePopoverClass* klass)
 
     gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/customize_theme_popover.ui");
 
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, sheet_body);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_card_host);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_card_content);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, standard_card_host);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, standard_card_content);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, standard_segmented_host);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, standard_hint_label);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, tint_card_host);
+    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, footer_box);
+
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_black_button);
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_graphite_button);
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_ash_button);
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, mono_light_button);
-    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, system_theme_button);
-    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, light_theme_button);
-    gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, dark_theme_button);
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, tint_section);
     gtk_widget_class_bind_template_child(widget_class, CustomizeThemePopover, tint_hint_label);
 

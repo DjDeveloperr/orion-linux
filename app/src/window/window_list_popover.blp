@@ -49,20 +49,23 @@ Box sync_page {
 
 template $WindowListPopover: Adw.Dialog {
   // Preferred size: AdwDialog shrinks it to fit a smaller window (a size request would be clipped)
-  content-width: 300;
+  content-width: 320;
   content-height: 500;
-  name:"window-list-popover";
+  name: "window-list-popover";
+  styles ["cirrus-sheet-host"]
 
-  Adw.ToolbarView {
-    [top]
-    Adw.HeaderBar {}
+  Box glass_host {
+    orientation: vertical;
+    vexpand: true;
 
-    Box {
-      margin-start: 8;
-      margin-end: 8;
-      margin-bottom: 8;
-
+    Box content_box {
+      margin-start: 10;
+      margin-end: 10;
+      margin-top: 8;
+      margin-bottom: 10;
+      spacing: 6;
       orientation: vertical;
+      vexpand: true;
 
       Adw.ViewSwitcher {
         policy: wide;
@@ -75,6 +78,7 @@ template $WindowListPopover: Adw.Dialog {
       Adw.ViewStack view_stack {
         vhomogeneous: true;
         enable-transitions: false;
+        vexpand: true;
         height-request: 300;
         Adw.ViewStackPage {
           icon-name: "window-symbolic";
