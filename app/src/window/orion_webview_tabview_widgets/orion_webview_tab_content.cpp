@@ -615,10 +615,20 @@ orion_webview_tab_content_save_state(OrionWebviewTabContent* content)
     }
 }
 
+static GIcon*
+get_default_web_favicon()
+{
+    static GIcon* default_icon = g_themed_icon_new("ph-globe-simple-symbolic");
+    return default_icon;
+}
+
 //takes a new ref of icon
 static void
 orion_webview_tab_content_set_tab_favicon(OrionWebviewTabContent* self, GIcon* icon)
 {
+    if (!icon && !self->is_on_custom_widget) {
+        icon = get_default_web_favicon();
+    }
     if(self->icon == icon) return;
     
     if(self->icon)
@@ -4260,13 +4270,23 @@ orion_webview_tab_content_get_icon(OrionWebviewTabContent* content)
 
     if (content->is_suspended) {
         //TODO: FIXME: check memory handling with orion::gtk::convert_icon_to_texture
-        GdkTexture* original_texture = orion::gtk::convert_icon_to_texture(content->icon, 64);
+        GdkTexture* original_texture = content->icon
+            ? orion::gtk::convert_icon_to_texture(content->icon, 64)
+            : NULL;
         if(original_texture)
         {
             defer([original_texture]{ g_object_unref(original_texture); });
             GdkTexture* modified_favicon = orion::gtk::create_transparent_grayscale_favicon(
                 original_texture, orion::gtk::SUSPENDED_FAVICON_ALPHA);
             return G_ICON(modified_favicon);
+        }
+        else if (content->icon)
+        {
+            return g_object_ref(content->icon);
+        }
+        else if (!content->is_on_custom_widget)
+        {
+            return g_object_ref(get_default_web_favicon());
         }
         else
         {
@@ -4278,6 +4298,10 @@ orion_webview_tab_content_get_icon(OrionWebviewTabContent* content)
         if(content->icon)
         {
             return g_object_ref(content->icon);
+        }
+        else if (!content->is_on_custom_widget)
+        {
+            return g_object_ref(get_default_web_favicon());
         }
         else
         {

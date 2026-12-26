@@ -242,36 +242,33 @@ dimming {
   font-family: 'Liberation Serif';
 }
 
-/* Dnd highlights */
+/* Dnd highlights — crisp 2px insertion indicator bars */
 .dnd-highlight-top {
-  background: linear-gradient(180deg, 
-        color(from var(--accent-color) srgb r g b / calc(alpha/1.5)) calc(15%), 
-        rgba(0,0,0,0) calc(15%));
+  box-shadow: inset 0 2px 0 0 var(--orion-accent, rgba(255, 255, 255, 0.86));
 }
 
 .dnd-highlight-bottom {
-  background: linear-gradient(180deg, 
-        rgba(0,0,0,0) calc(85%),
-        color(from var(--accent-color) srgb r g b / calc(alpha/1.5)) calc(85%));
+  box-shadow: inset 0 -2px 0 0 var(--orion-accent, rgba(255, 255, 255, 0.86));
 }
 
 /* Always the same width regardless of the element's width */
 .dnd-highlight-left-static {
-  background: linear-gradient(90deg, 
-        color(from var(--accent-color) srgb r g b / calc(alpha/1.5)) 4px,
-        rgba(0,0,0,0) 4px);
+  box-shadow: inset 2px 0 0 0 var(--orion-accent, rgba(255, 255, 255, 0.86));
 }
 
 /* Always the same width regardless of the element's width */
 .dnd-highlight-right-static {
-  background: linear-gradient(90deg, 
-        rgba(0,0,0,0) calc(100% - 4px),
-        color(from var(--accent-color) srgb r g b / calc(alpha/1.5)) calc(100% - 4px));
+  box-shadow: inset -2px 0 0 0 var(--orion-accent, rgba(255, 255, 255, 0.86));
 }
 
 .dnd-highlight-whole {
-  /*background-color: color(from var(--accent-color) srgb r g b / calc(alpha/3));*/
-  outline: 1px var(--accent-color);
+  border-radius: 7px;
+  outline: 1.5px solid var(--orion-accent, rgba(255, 255, 255, 0.72));
+  outline-offset: -1.5px;
+}
+
+.orion-tab-dragging {
+  opacity: 0.38;
 }
 
 .tab-preview contents {
@@ -2687,8 +2684,8 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-sidebar-layout #header-bar-box,
 #main-window.orion-sidebar-layout #header-bar-box.mini-toolbar-header-bar-box {
-  padding: 5px 10px 5px 8px;
-  min-height: 42px;
+  padding: 7px 12px;
+  min-height: 46px;
 }
 
 /* Flush edge-to-edge browser viewport (zero bottom/right/left padding, zero rounded frame clipping) */
@@ -2717,29 +2714,87 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   box-shadow: none;
 }
 
-/* Quiet borderless navigation & toolbar buttons (Helium / Safari style) */
-#main-window.orion-sidebar-layout #header-bar-box .orion-nav-cluster {
-  padding: 0;
-  border-radius: 0;
-  background-color: transparent;
+/* ==========================================================================
+   macOS Tahoe Safari Floating Liquid Glass Capsules (Nav, URL, Right Actions)
+   ========================================================================== */
+
+/* Left Nav Glass Capsule [ < | > ] & Right Action Glass Capsule [ ↓ ★ + ❐ ] */
+#main-window.orion-sidebar-layout #header-bar-box .orion-nav-cluster,
+#main-window.orion-sidebar-layout #header-bar-box box.orion-toolbar-actions {
+  min-height: 32px;
+  padding: 0 3px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.64);
   background-image: none;
   border: none;
-  box-shadow: none;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box .orion-nav-cluster,
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box box.orion-toolbar-actions {
+  background-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.17),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* Keep static_box container unboxed so menu_button forms its own crisp circular pill beside end_box */
+#main-window.orion-sidebar-layout #header-bar-box box.orion-toolbar-actions:last-child {
+  margin-left: 6px;
+}
+
+/* Collapsed sidebar toggle pill on the far left */
+#main-window.orion-sidebar-layout #header-bar-box #show-sidebar {
+  min-width: 32px;
+  min-height: 32px;
+  margin-right: 6px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.64);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box #show-sidebar {
+  background-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.17),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+#main-window.orion-sidebar-layout #header-bar-box #show-sidebar:hover {
+  background-color: rgba(255, 255, 255, 0.82);
+}
+
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box #show-sidebar:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Buttons nested inside floating glass capsules & sidebar topbar */
 #main-window.orion-sidebar-layout #header-bar-box .toolbar-button,
 #main-window.orion-sidebar-layout #header-bar-box .toolbar-button > button,
 #main-window.orion-sidebar-layout .orion-chrome-icon-button {
   min-width: 28px;
   min-height: 28px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 9999px;
   background: none;
   border: none;
   box-shadow: none;
   color: var(--orion-icon-default, var(--orion-text-secondary));
   -gtk-icon-size: 15px;
   transition: background-color 90ms ease-out, color 90ms ease-out;
+}
+
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box .toolbar-button,
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box .toolbar-button > button {
+  color: rgba(244, 244, 246, 0.82);
 }
 
 #main-window.orion-sidebar-layout .orion-sidebar-topbar .orion-chrome-icon-button,
@@ -2753,6 +2808,12 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   background-color: var(--orion-row-hover);
   box-shadow: none;
   color: var(--orion-text-primary);
+}
+
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box .toolbar-button:hover,
+#main-window.orion-dark.orion-sidebar-layout #header-bar-box .toolbar-button > button:hover {
+  background-color: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
 }
 
 #main-window.orion-sidebar-layout #header-bar-box .toolbar-button:active,
@@ -2769,66 +2830,124 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-sidebar-layout #header-bar-box .toolbar-button > button:disabled image,
 #main-window.orion-sidebar-layout .orion-chrome-icon-button:disabled {
   color: var(--orion-icon-disabled);
-  opacity: 1;
+  opacity: 0.55;
 }
 
 #main-window.orion-sidebar-layout #header-bar-box .address-entry-container {
-  margin-left: 12px;
-  margin-right: 12px;
+  margin-left: 14px;
+  margin-right: 14px;
 }
 
-/* Clean matte Smart Address Pill sitting quietly inside the Liquid Glass titlebar */
+/* Center Safari Tahoe Liquid Glass Smart URL Capsule */
 #main-window #header-bar-box #address-entry,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry {
-  min-height: 30px;
-  padding: 0 12px 0 32px;
-  border-radius: 9px;
+  min-height: 32px;
+  padding: 0 36px;
+  border-radius: 9999px;
   font-size: 13px;
-  background-color: rgba(0, 0, 0, 0.05);
+  font-weight: 500;
+  background-color: rgba(255, 255, 255, 0.64);
   background-image: none;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: none;
+  border: none;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 2px 10px rgba(0, 0, 0, 0.06);
   color: var(--orion-text-primary);
-  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+  transition: background-color 100ms ease-out, box-shadow 100ms ease-out;
 }
 
 #main-window.orion-dark #header-bar-box #address-entry,
 #main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry {
-  background-color: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: none;
+  background-color: rgba(255, 255, 255, 0.085);
+  border: none;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.17),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.11),
+    0 2px 12px rgba(0, 0, 0, 0.28);
+  color: rgba(248, 248, 250, 0.94);
 }
 
 #main-window #header-bar-box #address-entry.has-audio-icon,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry.has-audio-icon {
-  padding-right: 36px;
+  padding-right: 62px;
 }
 
 #main-window #header-bar-box #address-entry:hover,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry:hover {
-  background-color: rgba(0, 0, 0, 0.07);
-  border-color: rgba(0, 0, 0, 0.12);
-  box-shadow: none;
+  background-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.11),
+    0 2px 12px rgba(0, 0, 0, 0.08);
 }
 
 #main-window.orion-dark #header-bar-box #address-entry:hover,
 #main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry:hover {
-  background-color: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.115);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.15),
+    0 2px 14px rgba(0, 0, 0, 0.32);
 }
 
 #main-window #header-bar-box #address-entry:focus-within,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
-  background-color: rgba(255, 255, 255, 0.65);
-  border-color: rgba(0, 0, 0, 0.22);
-  box-shadow: none;
+  font-weight: 400;
+  background-color: rgba(255, 255, 255, 0.90);
+  box-shadow:
+    inset 0 0 0 1.25px rgba(0, 0, 0, 0.24),
+    0 4px 16px rgba(0, 0, 0, 0.10);
 }
 
 #main-window.orion-dark #header-bar-box #address-entry:focus-within,
 #main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
-  background-color: rgba(255, 255, 255, 0.10);
-  border-color: rgba(255, 255, 255, 0.24);
+  font-weight: 400;
+  background-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1.25px rgba(255, 255, 255, 0.32),
+    0 4px 18px rgba(0, 0, 0, 0.40);
+}
+
+/* Inline icons tucked cleanly inside the Safari URL capsule (left security/reader, right reload) */
+#main-window #header-bar-box .orion-url-start-overlay {
+  margin-left: 4px;
+}
+
+#main-window #header-bar-box .orion-url-end-overlay {
+  margin-right: 4px;
+}
+
+#main-window #header-bar-box .orion-url-inline-button,
+#main-window #header-bar-box .orion-url-start-overlay button {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  background: none;
+  border: none;
   box-shadow: none;
+  -gtk-icon-size: 14px;
+  color: var(--orion-text-secondary);
+  transition: background-color 85ms ease-out, color 85ms ease-out;
+}
+
+#main-window.orion-dark #header-bar-box .orion-url-inline-button,
+#main-window.orion-dark #header-bar-box .orion-url-start-overlay button {
+  color: rgba(244, 244, 246, 0.72);
+}
+
+#main-window #header-bar-box .orion-url-inline-button:hover,
+#main-window #header-bar-box .orion-url-start-overlay button:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+  color: var(--orion-text-primary);
+}
+
+#main-window.orion-dark #header-bar-box .orion-url-inline-button:hover,
+#main-window.orion-dark #header-bar-box .orion-url-start-overlay button:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
 
 #main-window .orion-address-host #address-entry:focus-within {
@@ -2845,16 +2964,16 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-dark #header-bar-box #address-entry text placeholder,
 #main-window.orion-dark .orion-address-host #address-entry text placeholder {
-  color: #6c6c74;
+  color: rgba(255, 255, 255, 0.42);
 }
 
 #main-window.orion-dark #header-bar-box #address-entry text selection,
 #main-window.orion-dark .orion-address-host #address-entry text selection {
-  background-color: rgba(255, 255, 255, 0.16);
+  background-color: rgba(255, 255, 255, 0.20);
   color: #ffffff;
 }
 
-/* 2. Arc-Grade Vertical Tabs Sidebar (Continuous Borderless Flow) */
+/* 2. Tahoe Liquid Glass Vertical Tabs Sidebar (Continuous Borderless Flow) */
 #main-window.orion-sidebar-layout #sidebar {
   padding: 0 0 8px 0;
 }
@@ -2864,9 +2983,17 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window.orion-sidebar-layout .orion-sidebar-topbar {
-  min-height: 40px;
-  padding: 4px 8px;
+  min-height: 46px;
+  padding: 7px 10px;
   margin-bottom: 2px;
+}
+
+#main-window.orion-dark.orion-sidebar-layout.orion-sidebar-shown overlay-split-view > .sidebar-pane {
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#main-window:not(.orion-dark).orion-sidebar-layout.orion-sidebar-shown overlay-split-view > .sidebar-pane {
+  border-right: 1px solid rgba(0, 0, 0, 0.07);
 }
 
 #main-window .orion-sidebar-resize-handle,
@@ -2888,17 +3015,17 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row,
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child,
 #main-window.orion-sidebar-layout .orion-sidebar-row {
-  min-height: 32px;
+  min-height: 34px;
   margin: 1px 0;
-  padding: 0 6px 0 8px;
-  border-radius: 7px;
+  padding: 0 7px 0 9px;
+  border-radius: 9px;
   border: none;
   outline: none;
   background: none;
   box-shadow: none;
   font-size: 13px;
   color: var(--orion-text-secondary);
-  transition: background-color 85ms ease-out, color 85ms ease-out;
+  transition: background-color 90ms ease-out, color 90ms ease-out, box-shadow 90ms ease-out;
 }
 
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:hover:not(:selected),
@@ -2910,17 +3037,21 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > row:selected,
 #main-window.orion-sidebar-layout #sidebar .navigation-sidebar > child:selected {
-  background-color: var(--orion-row-selected);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  background-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    0 1px 3px rgba(0, 0, 0, 0.07);
   color: var(--orion-text-primary);
   font-weight: 500;
 }
 
 #main-window.orion-dark.orion-sidebar-layout #sidebar .navigation-sidebar > row:selected,
 #main-window.orion-dark.orion-sidebar-layout #sidebar .navigation-sidebar > child:selected {
-  background-color: var(--orion-row-selected);
-  box-shadow: none;
-  color: var(--orion-text-primary);
+  background-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+  color: #ffffff;
   font-weight: 500;
 }
 
@@ -3552,39 +3683,37 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 /* =========================================================================
-   Trackpad Gestures — Monochrome Safari × Arc Edge Swipe Pill & Zoom HUD
+   Trackpad Gestures — Real GPU Liquid Glass Edge Swipe Pills, Pull-to-Refresh & Zoom HUD
+   (OrionLiquidGlassView composites real-time refractive frosted glass behind each pill)
    ========================================================================= */
 
 #main-window .orion-swipe-pill {
-  min-width: 40px;
-  min-height: 40px;
-  border-radius: 999px;
-  background-color: rgba(244, 244, 246, 0.94);
-  border: 1px solid rgba(0, 0, 0, 0.10);
-  color: rgba(24, 24, 27, 0.72);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
-  transition: background-color 110ms ease-out, color 110ms ease-out, border-color 110ms ease-out, box-shadow 110ms ease-out;
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 9999px;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  color: rgba(20, 20, 24, 0.80);
+  box-shadow: none;
+  transition: background-color 110ms ease-out, color 110ms ease-out;
 }
 
 #main-window .orion-swipe-pill.armed {
-  background-color: #18181b;
-  border-color: #18181b;
-  color: #fafafa;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+  background-color: rgba(0, 0, 0, 0.14);
+  color: #0b0b0e;
 }
 
 #main-window.orion-dark .orion-swipe-pill {
-  background-color: rgba(24, 24, 27, 0.92);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: rgba(244, 244, 245, 0.74);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  background-color: transparent;
+  border: none;
+  color: rgba(244, 244, 246, 0.82);
+  box-shadow: none;
 }
 
 #main-window.orion-dark .orion-swipe-pill.armed {
-  background-color: #f4f4f5;
-  border-color: #f4f4f5;
-  color: #111113;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68);
+  background-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 #main-window.orion-hc .orion-swipe-pill {
@@ -3602,28 +3731,29 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #main-window .orion-zoom-hud {
-  padding: 5px 11px;
-  border-radius: 999px;
-  background-color: rgba(244, 244, 246, 0.94);
-  border: 1px solid rgba(0, 0, 0, 0.10);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
 }
 
 #main-window .orion-zoom-hud-label {
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: #18181b;
+  color: #141418;
 }
 
 #main-window.orion-dark .orion-zoom-hud {
-  background-color: rgba(24, 24, 27, 0.92);
-  border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  background-color: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 #main-window.orion-dark .orion-zoom-hud-label {
-  color: #f4f4f5;
+  color: #f5f5f7;
 }
 
 #main-window.orion-hc .orion-zoom-hud {

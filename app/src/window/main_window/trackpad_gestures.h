@@ -158,6 +158,10 @@ private:
     int m_rubber_edge_sign = 0; // +1 = top edge (content pulled down), -1 = bottom edge (content pulled up)
     bool m_pull_refresh_active = false;
     bool m_pull_refresh_armed = false;
+    bool m_refresh_spin_out = false;
+    double m_refresh_angle_deg = 0.0;
+    double m_refresh_spin_vel_deg = 0.0;
+    GtkWidget* m_pull_refresh_icon = nullptr;
     double m_rubber_raw_y = 0.0;
     double m_rubber_y = 0.0;
     double m_rubber_vel_y = 0.0;

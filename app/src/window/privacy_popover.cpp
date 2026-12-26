@@ -160,7 +160,7 @@ transform_tab_icon(
     if (icon) {
         g_value_set_object(target_value, icon);
     } else {
-        g_value_take_object(target_value, g_themed_icon_new("globe-alt2-symbolic"));
+        g_value_take_object(target_value, g_themed_icon_new("ph-globe-simple-symbolic"));
     }
     return TRUE;
 }
@@ -171,7 +171,7 @@ bind_website_icon(PrivacyPopover* self, OrionWebviewTabContent* content)
     unbind_website_icon(self);
 
     if (!content) {
-        gtk_image_set_from_icon_name(self->website_icon, "globe-alt2-symbolic");
+        gtk_image_set_from_icon_name(self->website_icon, "ph-globe-simple-symbolic");
         return;
     }
 

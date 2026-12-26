@@ -1744,23 +1744,23 @@ header_bar_place_hosted_items(HeaderBar* self)
         gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), FALSE);
         gtk_widget_set_visible(GTK_WIDGET(self->end_box), TRUE);
 
-        // Deterministic Chrome end_box items: Bookmark star, Extensions, Downloads
-        gtk_widget_set_visible(GTK_WIDGET(self->add_page_to_box), TRUE);
-        gtk_widget_set_visible(GTK_WIDGET(self->extension_box), TRUE);
+        // Safari Tahoe floating right action capsule: Downloads, Bookmark, + New Tab, Tab Overview, Extensions
         gtk_widget_set_visible(GTK_WIDGET(self->downloads_box), !hosting);
+        gtk_widget_set_visible(GTK_WIDGET(self->add_page_to_box), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->new_tab_box), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->tab_overview_box), TRUE);
+        gtk_widget_set_visible(GTK_WIDGET(self->extension_box), TRUE);
 
         // static_box: hide settings_button in sidebar_layout (keep menu_button + window_controls_end)
         gtk_widget_set_visible(GTK_WIDGET(self->settings_button), FALSE);
 
-        // Hide legacy/clutter toolbar items in Chrome-style vertical tabs layout
+        // Hide legacy/clutter toolbar items in Tahoe Safari vertical tabs layout
         GtkWidget* hidden_in_sidebar_layout[] = {
             GTK_WIDGET(self->overflow_menu_box),
             GTK_WIDGET(self->privacy_box),
             GTK_WIDGET(self->page_tweaks_box),
             GTK_WIDGET(self->website_settings_box),
             GTK_WIDGET(self->share_box),
-            GTK_WIDGET(self->tab_overview_box),
-            GTK_WIDGET(self->new_tab_box),
             GTK_WIDGET(self->history_box),
             GTK_WIDGET(self->tab_groups_box),
         };
@@ -1824,12 +1824,14 @@ header_bar_apply_chrome_sidebar_slots(HeaderBar* self)
     header_bar_move_widget_to_box(GTK_WIDGET(self->address_entry_overlay), self->middle_box);
     gtk_widget_set_visible(GTK_WIDGET(self->address_entry_overlay), TRUE);
 
-    // end_box (hexpand: false): Bookmark star + Extensions + Downloads
+    // end_box (hexpand: false): Tahoe Safari right glass capsule [ ↓  ★  +  ❐  extensions ]
     gtk_widget_set_hexpand(GTK_WIDGET(self->end_box), FALSE);
     gtk_widget_set_visible(GTK_WIDGET(self->end_box), TRUE);
-    header_bar_move_widget_to_box(GTK_WIDGET(self->add_page_to_box), self->end_box);
-    header_bar_move_widget_to_box(GTK_WIDGET(self->extension_box), self->end_box);
     header_bar_move_widget_to_box(GTK_WIDGET(self->downloads_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->add_page_to_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->new_tab_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->tab_overview_box), self->end_box);
+    header_bar_move_widget_to_box(GTK_WIDGET(self->extension_box), self->end_box);
 
     header_bar_place_hosted_items(self);
 }

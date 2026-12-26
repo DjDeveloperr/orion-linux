@@ -93,19 +93,21 @@ get_webauthn_bridge_script()
   }
 
   class OrionPublicKeyCredential {
-    constructor(id, rawId, response, rawStrings) {
+    constructor(id, rawId, response, rawStrings, authenticatorAttachment, clientExtensionResults) {
+      const attachment = authenticatorAttachment === 'cross-platform' ? 'cross-platform' : 'platform';
       Object.defineProperties(this, {
         id: { value: id, enumerable: true, writable: false },
         rawId: { value: rawId, enumerable: true, writable: false },
         type: { value: 'public-key', enumerable: true, writable: false },
-        authenticatorAttachment: { value: 'platform', enumerable: true, writable: false },
+        authenticatorAttachment: { value: attachment, enumerable: true, writable: false },
         response: { value: response, enumerable: true, writable: false },
       });
       this._rawStrings = rawStrings;
+      this._clientExtensionResults = clientExtensionResults || {};
     }
 
     getClientExtensionResults() {
-      return {};
+      return Object.assign({}, this._clientExtensionResults);
     }
 
     toJSON() {
@@ -113,14 +115,14 @@ get_webauthn_bridge_script()
         id: this.id,
         rawId: this.id,
         type: 'public-key',
-        authenticatorAttachment: 'platform',
+        authenticatorAttachment: this.authenticatorAttachment,
         response: {
           clientDataJSON: this._rawStrings.clientDataJSON,
           authenticatorData: this._rawStrings.authenticatorData,
           signature: this._rawStrings.signature,
           userHandle: this._rawStrings.userHandle || null,
         },
-        clientExtensionResults: {},
+        clientExtensionResults: this.getClientExtensionResults(),
       };
     }
 
@@ -255,12 +257,21 @@ get_webauthn_bridge_script()
         }
       };
 
+      const userVerification = typeof pk.userVerification === 'string'
+        ? pk.userVerification
+        : 'preferred';
+      const appidExt = (pk.extensions && typeof pk.extensions.appid === 'string')
+        ? pk.extensions.appid
+        : '';
+
       Promise.resolve()
         .then(() => postMessage({
           action: 'get',
           rpId: rpId,
           challenge: challengeB64,
           allowCredentials: allowCredentials,
+          userVerification: userVerification,
+          appid: appidExt,
         }))
         .then((res) => {
           cleanup();
@@ -292,6 +303,7 @@ get_webauthn_bridge_script()
             signature,
             userHandle
           );
+          const extResults = res.usedAppId === true ? { appid: true } : {};
           const cred = new OrionPublicKeyCredential(
             res.credentialId,
             rawId,
@@ -301,7 +313,9 @@ get_webauthn_bridge_script()
               authenticatorData: res.authenticatorData,
               signature: res.signature,
               userHandle: res.userHandle || '',
-            }
+            },
+            res.authenticatorAttachment,
+            extResults
           );
           resolve(cred);
         })

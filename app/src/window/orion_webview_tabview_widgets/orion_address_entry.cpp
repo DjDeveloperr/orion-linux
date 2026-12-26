@@ -242,7 +242,8 @@ is_http_or_https_url(std::string_view url)
     return starts_with_ci(url, "https://") || starts_with_ci(url, "http://");
 }
 
-// Clean unfocused display URL: strip https:// and trailing / on root domains.
+// Clean unfocused display URL: Safari-style clean domain (e.g. "x.com", "github.com")
+// for http(s) pages; falls back to stripped URL for internal/custom schemes.
 static std::string
 clean_display_url(std::string_view uri)
 {
@@ -250,16 +251,28 @@ clean_display_url(std::string_view uri)
         return "";
     }
 
+    if (is_http_or_https_url(uri)) {
+        std::string_view s = uri;
+        if (starts_with_ci(s, "https://")) {
+            s.remove_prefix(8);
+        } else if (starts_with_ci(s, "http://")) {
+            s.remove_prefix(7);
+        }
+        if (starts_with_ci(s, "www.") && s.size() > 4) {
+            s.remove_prefix(4);
+        }
+        size_t delim = s.find_first_of("/?#");
+        std::string_view host = (delim == std::string_view::npos) ? s : s.substr(0, delim);
+        if (!host.empty()) {
+            return std::string(host);
+        }
+    }
+
     std::string_view s = uri;
     size_t host_start = 0;
-    if (starts_with_ci(s, "https://")) {
-        s.remove_prefix(8);
-        host_start = 0;
-    } else {
-        size_t scheme_pos = s.find("://");
-        if (scheme_pos != std::string_view::npos) {
-            host_start = scheme_pos + 3;
-        }
+    size_t scheme_pos = s.find("://");
+    if (scheme_pos != std::string_view::npos) {
+        host_start = scheme_pos + 3;
     }
 
     if (host_start < s.size()) {
@@ -2319,6 +2332,7 @@ static void
 on_focus_enter(GtkEventControllerFocus* /*controller*/, OrionAddressEntry* self)
 {
     self->focus_within = true;
+    gtk_editable_set_alignment(GTK_EDITABLE(self), 0.0f);
     queue_titlebar_glass_redraw(self);
 
     // Warm/refresh in-memory prefix cache asynchronously if stale
@@ -2342,6 +2356,7 @@ static void
 on_focus_leave(GtkEventControllerFocus* /*controller*/, OrionAddressEntry* self)
 {
     self->focus_within = false;
+    gtk_editable_set_alignment(GTK_EDITABLE(self), 0.5f);
     queue_titlebar_glass_redraw(self);
     if (self->state) {
         self->state->pointer_pressed_inside = false;
@@ -2825,6 +2840,7 @@ orion_address_entry_init(OrionAddressEntry* self)
 {
     gtk_widget_set_name(GTK_WIDGET(self), "address-entry");
     gtk_entry_set_placeholder_text(GTK_ENTRY(self), kOmniboxPlaceholder);
+    gtk_editable_set_alignment(GTK_EDITABLE(self), 0.5f);
     self->state = new OmniboxState();
 
     self->search_completion_popover = search_completion_popover_new();

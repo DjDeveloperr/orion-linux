@@ -576,7 +576,7 @@ icon_callback(GObject* source, GAsyncResult* result, gpointer user_data)
     {
         log_verbose("favicon_util: %s", err->message);
         g_error_free(err);
-        gtk_image_set_from_icon_name(image, "globe-alt2-symbolic");
+        gtk_image_set_from_icon_name(image, "ph-globe-simple-symbolic");
     }
 
     g_object_unref(image);
@@ -603,7 +603,7 @@ load_gtk_image_favicon_from_uri(OrionWindow* win, GtkImage* image, const gchar* 
     }
     else
     {
-        gtk_image_set_from_icon_name(image, "globe-alt2-symbolic");
+        gtk_image_set_from_icon_name(image, "ph-globe-simple-symbolic");
     }
 
 #else

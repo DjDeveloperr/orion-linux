@@ -4,6 +4,7 @@
 
 #include "scripts/webauthn_scripts.h"
 #include "platform/user_auth/user_auth.h"
+#include "platform/webauthn_fido2.h"
 #include "util/jsc_util.h"
 #include "util/ref_util.h"
 
@@ -19,7 +20,9 @@
 #include <webkit/webkit.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -27,6 +30,7 @@
 #include <set>
 #include <string>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -156,6 +160,55 @@ strip_b64_padding(std::string s)
         s.pop_back();
     }
     return s;
+}
+
+std::string
+base64url_encode_bytes(const std::vector<uint8_t>& raw)
+{
+    if (raw.empty()) {
+        return "";
+    }
+    gchar* encoded = g_base64_encode(raw.data(), raw.size());
+    if (!encoded) {
+        return "";
+    }
+    defer([encoded] { g_free(encoded); });
+
+    std::string out(encoded);
+    for (char& ch : out) {
+        if (ch == '+') {
+            ch = '-';
+        } else if (ch == '/') {
+            ch = '_';
+        }
+    }
+    return strip_b64_padding(std::move(out));
+}
+
+std::optional<std::vector<uint8_t>>
+base64url_decode_bytes(const std::string& input)
+{
+    if (input.empty()) {
+        return std::nullopt;
+    }
+    std::string b64 = input;
+    for (char& ch : b64) {
+        if (ch == '-') {
+            ch = '+';
+        } else if (ch == '_') {
+            ch = '/';
+        }
+    }
+    while (b64.size() % 4 != 0) {
+        b64.push_back('=');
+    }
+    gsize out_len = 0;
+    guchar* decoded = g_base64_decode(b64.c_str(), &out_len);
+    if (!decoded) {
+        return std::nullopt;
+    }
+    defer([decoded] { g_free(decoded); });
+    return std::vector<uint8_t>(decoded, decoded + out_len);
 }
 
 std::string
@@ -390,7 +443,10 @@ struct PendingGetRequest {
     std::string helper_path;
     WebAuthnValidatedOrigin validated;
     std::string challenge_b64url;
+    std::string user_verification = "preferred";
+    std::string appid_extension;
     std::set<std::string> allow_credentials;
+    std::vector<std::string> allow_credentials_ordered;
     std::vector<PasskeyMetadata> candidates;
     size_t selected_index = 0;
 
@@ -487,13 +543,666 @@ sign_selected_passkey(std::shared_ptr<PendingGetRequest> req)
             }
 
             const std::string response_json =
-                std::string("{\"ok\":true,\"credentialId\":\"") + json_escape(assertion.credential_id) +
+                std::string("{\"ok\":true,\"authenticatorAttachment\":\"platform\",\"usedAppId\":false,\"credentialId\":\"") +
+                json_escape(assertion.credential_id) +
                 "\",\"clientDataJSON\":\"" + json_escape(client_data_b64url) +
                 "\",\"authenticatorData\":\"" + json_escape(assertion.authenticator_data) +
                 "\",\"signature\":\"" + json_escape(assertion.signature) +
                 "\",\"userHandle\":\"" + json_escape(assertion.user_handle) + "\"}";
             req->finish_json(response_json);
         });
+}
+
+void
+finish_fido2_assertion_item(
+    std::shared_ptr<PendingGetRequest> req,
+    const std::string& client_data_b64url,
+    const orion::webauthn::Fido2AssertionItem& item)
+{
+    auto webview_ref = req->webview_weak.lock();
+    if (!webview_ref) {
+        req->finish_error("NotAllowedError", "Tab closed during security key sign-in.");
+        return;
+    }
+
+    const char* current_uri_cstr = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(webview_ref.get()));
+    const std::string current_uri = current_uri_cstr ? std::string(current_uri_cstr) : "";
+    auto rechecked = webauthn_validate_origin_and_rp_id(current_uri, req->validated.rp_id);
+    if (!rechecked || rechecked->origin != req->validated.origin) {
+        req->finish_error("SecurityError", "Origin changed before security key confirmation.");
+        return;
+    }
+
+    const std::string cred_id_b64   = base64url_encode_bytes(item.credential_id);
+    const std::string auth_data_b64 = base64url_encode_bytes(item.authenticator_data);
+    const std::string sig_b64       = base64url_encode_bytes(item.signature);
+    const std::string user_b64      = base64url_encode_bytes(item.user_handle);
+
+    const std::string response_json =
+        std::string("{\"ok\":true,\"authenticatorAttachment\":\"cross-platform\",\"usedAppId\":") +
+        (item.used_appid_extension ? "true" : "false") +
+        ",\"credentialId\":\"" + json_escape(cred_id_b64) +
+        "\",\"clientDataJSON\":\"" + json_escape(client_data_b64url) +
+        "\",\"authenticatorData\":\"" + json_escape(auth_data_b64) +
+        "\",\"signature\":\"" + json_escape(sig_b64) +
+        "\",\"userHandle\":\"" + json_escape(user_b64) + "\"}";
+    req->finish_json(response_json);
+}
+
+struct Fido2AccountPickerState {
+    std::shared_ptr<PendingGetRequest> req;
+    std::string client_data_b64url;
+    std::vector<orion::webauthn::Fido2AssertionItem> assertions;
+    std::vector<GtkCheckButton*> radios;
+    bool handled = false;
+};
+
+void
+present_fido2_account_picker(
+    std::shared_ptr<PendingGetRequest> req,
+    std::string client_data_b64url,
+    std::vector<orion::webauthn::Fido2AssertionItem> assertions)
+{
+    auto webview_ref = req->webview_weak.lock();
+    if (!webview_ref) {
+        req->finish_error("NotAllowedError", "Tab closed.");
+        return;
+    }
+
+    GtkWidget* webview_widget = GTK_WIDGET(webview_ref.get());
+    GtkWidget* parent = gtk_widget_get_ancestor(webview_widget, GTK_TYPE_WINDOW);
+    if (!parent) {
+        parent = webview_widget;
+    }
+
+    AdwDialog* dialog = adw_alert_dialog_new(_("Choose Account"), nullptr);
+    adw_alert_dialog_format_body(
+        ADW_ALERT_DIALOG(dialog),
+        _("Select an account on your security key to sign in to “%s”:"),
+        req->validated.rp_id.c_str());
+
+    GtkWidget* list_box = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(list_box), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(list_box, "boxed-list");
+
+    auto* state = new Fido2AccountPickerState{
+        std::move(req),
+        std::move(client_data_b64url),
+        std::move(assertions),
+        {},
+        false,
+    };
+
+    GtkCheckButton* group_leader = nullptr;
+    for (size_t i = 0; i < state->assertions.size(); ++i) {
+        const auto& item = state->assertions[i];
+        std::string title = !item.user_name.empty()
+            ? item.user_name
+            : (!item.user_display_name.empty() ? item.user_display_name : std::string(_("Passkey")));
+        std::string subtitle = (!item.user_display_name.empty() && item.user_display_name != title)
+            ? item.user_display_name
+            : state->req->validated.rp_id;
+
+        GtkWidget* row = adw_action_row_new();
+        adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
+
+        GtkWidget* radio = gtk_check_button_new();
+        if (group_leader) {
+            gtk_check_button_set_group(GTK_CHECK_BUTTON(radio), group_leader);
+        } else {
+            group_leader = GTK_CHECK_BUTTON(radio);
+            gtk_check_button_set_active(GTK_CHECK_BUTTON(radio), TRUE);
+        }
+        adw_action_row_add_prefix(ADW_ACTION_ROW(row), radio);
+        adw_action_row_set_activatable_widget(ADW_ACTION_ROW(row), radio);
+        state->radios.push_back(GTK_CHECK_BUTTON(radio));
+        gtk_list_box_append(GTK_LIST_BOX(list_box), row);
+    }
+
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), list_box);
+    adw_alert_dialog_add_responses(
+        ADW_ALERT_DIALOG(dialog),
+        "cancel", _("Cancel"),
+        "signin", _("Sign In"),
+        nullptr);
+    adw_alert_dialog_set_response_appearance(
+        ADW_ALERT_DIALOG(dialog), "signin", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "signin");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+
+    g_signal_connect_data(
+        dialog,
+        "response",
+        G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer user_data) {
+            auto* st = static_cast<Fido2AccountPickerState*>(user_data);
+            if (st->handled) {
+                return;
+            }
+            st->handled = true;
+            if (!response || std::string_view(response) != "signin") {
+                st->req->finish_error("NotAllowedError", "The security key request was cancelled.");
+                return;
+            }
+            size_t picked = 0;
+            for (size_t i = 0; i < st->radios.size(); ++i) {
+                if (gtk_check_button_get_active(st->radios[i])) {
+                    picked = i;
+                    break;
+                }
+            }
+            if (picked < st->assertions.size()) {
+                finish_fido2_assertion_item(st->req, st->client_data_b64url, st->assertions[picked]);
+            } else {
+                st->req->finish_error("NotAllowedError", "No account selected.");
+            }
+        }),
+        state,
+        [](gpointer user_data, GClosure*) {
+            delete static_cast<Fido2AccountPickerState*>(user_data);
+        },
+        G_CONNECT_DEFAULT);
+
+    adw_dialog_present(dialog, parent);
+}
+
+struct Fido2DialogState : std::enable_shared_from_this<Fido2DialogState> {
+    std::shared_ptr<PendingGetRequest> req;
+    std::atomic<bool> cancelled{false};
+    std::atomic<bool> in_flight{false};
+    bool dialog_closed = false;
+    bool finished = false;
+    bool has_device = false;
+    bool pin_mode = false;
+    orion::webauthn::Fido2DeviceInfo device;
+
+    AdwDialog* dialog = nullptr;
+    GtkWidget* chip_box = nullptr;
+    GtkWidget* chip_spinner = nullptr;
+    GtkWidget* chip_label = nullptr;
+    GtkWidget* pin_entry = nullptr;
+    GtkWidget* error_label = nullptr;
+    GtkWidget* continue_btn = nullptr;
+    GtkWidget* cancel_btn = nullptr;
+
+    void set_status(const std::string& text, bool active, bool spinning)
+    {
+        if (dialog_closed || !chip_label || !chip_box || !chip_spinner) {
+            return;
+        }
+        gtk_label_set_text(GTK_LABEL(chip_label), text.c_str());
+        if (active) {
+            gtk_widget_add_css_class(chip_box, "orion-auth-chip-active");
+        } else {
+            gtk_widget_remove_css_class(chip_box, "orion-auth-chip-active");
+        }
+        gtk_widget_set_visible(chip_spinner, spinning ? TRUE : FALSE);
+        if (spinning) {
+            gtk_spinner_start(GTK_SPINNER(chip_spinner));
+        } else {
+            gtk_spinner_stop(GTK_SPINNER(chip_spinner));
+        }
+    }
+
+    void set_error(const std::string& text)
+    {
+        if (dialog_closed || !error_label) {
+            return;
+        }
+        if (text.empty()) {
+            gtk_label_set_text(GTK_LABEL(error_label), "");
+            gtk_widget_set_visible(error_label, FALSE);
+        } else {
+            gtk_label_set_text(GTK_LABEL(error_label), text.c_str());
+            gtk_widget_set_visible(error_label, TRUE);
+        }
+    }
+
+    void show_pin_prompt(bool focus_entry)
+    {
+        if (dialog_closed || !pin_entry || !continue_btn) {
+            return;
+        }
+        pin_mode = true;
+        gtk_widget_set_visible(pin_entry, TRUE);
+        gtk_widget_set_sensitive(pin_entry, TRUE);
+        gtk_widget_set_visible(continue_btn, TRUE);
+        gtk_widget_set_sensitive(continue_btn, TRUE);
+        gtk_button_set_label(GTK_BUTTON(continue_btn), _("Continue"));
+        if (focus_entry) {
+            gtk_widget_grab_focus(pin_entry);
+        }
+    }
+
+    void close_dialog()
+    {
+        if (!dialog_closed && dialog) {
+            dialog_closed = true;
+            adw_dialog_force_close(dialog);
+        }
+    }
+};
+
+void
+run_fido2_on_main(std::shared_ptr<Fido2DialogState> state, std::function<void(const std::shared_ptr<Fido2DialogState>&)> fn)
+{
+    struct IdlePack {
+        std::shared_ptr<Fido2DialogState> state;
+        std::function<void(const std::shared_ptr<Fido2DialogState>&)> fn;
+    };
+    auto* pack = new IdlePack{std::move(state), std::move(fn)};
+    g_idle_add_full(
+        G_PRIORITY_DEFAULT_IDLE,
+        [](gpointer data) -> gboolean {
+            auto* p = static_cast<IdlePack*>(data);
+            p->fn(p->state);
+            return G_SOURCE_REMOVE;
+        },
+        pack,
+        [](gpointer data) {
+            delete static_cast<IdlePack*>(data);
+        });
+}
+
+void start_fido2_assertion(const std::shared_ptr<Fido2DialogState>& state, const std::string& pin);
+
+void
+start_fido2_discovery(const std::shared_ptr<Fido2DialogState>& state)
+{
+    if (state->cancelled.load() || state->dialog_closed || state->finished) {
+        return;
+    }
+
+    state->set_error("");
+    state->set_status(_("Insert your security key…"), false, true);
+
+    std::thread([state]() {
+        std::vector<orion::webauthn::Fido2DeviceInfo> found;
+        while (!state->cancelled.load()) {
+            found = orion::webauthn::discover_fido2_devices();
+            if (!found.empty()) {
+                break;
+            }
+            for (int i = 0; i < 7 && !state->cancelled.load(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+        if (state->cancelled.load() || found.empty()) {
+            return;
+        }
+        auto chosen = found.front();
+        run_fido2_on_main(state, [chosen = std::move(chosen)](const std::shared_ptr<Fido2DialogState>& st) {
+            if (st->dialog_closed || st->finished || st->cancelled.load()) {
+                return;
+            }
+            st->device = chosen;
+            st->has_device = true;
+
+            const bool need_pin_upfront =
+                st->device.supports_cbor &&
+                st->device.client_pin_set &&
+                (st->req->user_verification == "required" ||
+                 st->req->allow_credentials_ordered.empty() ||
+                 st->device.always_uv);
+
+            if (need_pin_upfront) {
+                st->set_status(
+                    st->device.product_name + " — " + std::string(_("PIN required")),
+                    false,
+                    false);
+                st->show_pin_prompt(true);
+            } else {
+                start_fido2_assertion(st, "");
+            }
+        });
+    }).detach();
+}
+
+void
+start_fido2_assertion(const std::shared_ptr<Fido2DialogState>& state, const std::string& pin)
+{
+    if (state->dialog_closed || state->finished || state->cancelled.load() || state->in_flight.load()) {
+        return;
+    }
+    if (!state->has_device) {
+        start_fido2_discovery(state);
+        return;
+    }
+
+    state->in_flight.store(true);
+    state->set_error("");
+    if (state->pin_entry) {
+        gtk_widget_set_sensitive(state->pin_entry, FALSE);
+    }
+    if (state->continue_btn) {
+        gtk_widget_set_sensitive(state->continue_btn, FALSE);
+    }
+    state->set_status(
+        std::string(_("Touch ")) + state->device.product_name + std::string(_(" to sign in…")),
+        true,
+        true);
+
+    const std::string client_data_json =
+        webauthn_build_client_data_json(state->req->challenge_b64url, state->req->validated.origin);
+    const std::string client_data_b64url = webauthn_base64url_encode(client_data_json);
+
+    orion::webauthn::Fido2AssertionRequest fido_req;
+    fido_req.rp_id = state->req->validated.rp_id;
+    fido_req.appid_extension = state->req->appid_extension;
+    fido_req.client_data_json_bytes.assign(client_data_json.begin(), client_data_json.end());
+    fido_req.user_verification = state->req->user_verification;
+    fido_req.pin = pin;
+    for (const auto& cred_b64 : state->req->allow_credentials_ordered) {
+        auto decoded = base64url_decode_bytes(cred_b64);
+        if (decoded && !decoded->empty()) {
+            fido_req.allow_credentials.push_back(std::move(*decoded));
+        }
+    }
+
+    const std::string hidraw_path = state->device.hidraw_path;
+    std::thread([state, hidraw_path, fido_req = std::move(fido_req), client_data_b64url]() mutable {
+        auto result = orion::webauthn::perform_fido2_get_assertion(
+            hidraw_path,
+            fido_req,
+            state->cancelled,
+            [state](const std::string& status_msg) {
+                run_fido2_on_main(state, [status_msg](const std::shared_ptr<Fido2DialogState>& st) {
+                    if (!st->dialog_closed && !st->finished) {
+                        st->set_status(status_msg, true, true);
+                    }
+                });
+            });
+
+        run_fido2_on_main(
+            state,
+            [result = std::move(result), client_data_b64url](const std::shared_ptr<Fido2DialogState>& st) mutable {
+                st->in_flight.store(false);
+                if (st->dialog_closed || st->finished) {
+                    return;
+                }
+
+                using orion::webauthn::Fido2Status;
+                switch (result.status) {
+                    case Fido2Status::Ok: {
+                        st->finished = true;
+                        st->close_dialog();
+                        if (result.assertions.size() == 1) {
+                            finish_fido2_assertion_item(st->req, client_data_b64url, result.assertions.front());
+                        } else if (result.assertions.size() > 1) {
+                            present_fido2_account_picker(
+                                st->req,
+                                client_data_b64url,
+                                std::move(result.assertions));
+                        } else {
+                            st->req->finish_error("NotAllowedError", "Security key returned no assertion.");
+                        }
+                        break;
+                    }
+                    case Fido2Status::Cancelled: {
+                        st->finished = true;
+                        st->close_dialog();
+                        st->req->finish_error("NotAllowedError", "The security key request was cancelled.");
+                        break;
+                    }
+                    case Fido2Status::PinRequired: {
+                        st->set_status(
+                            st->device.product_name + " — " + std::string(_("PIN required")),
+                            false,
+                            false);
+                        st->show_pin_prompt(true);
+                        break;
+                    }
+                    case Fido2Status::PinInvalid: {
+                        std::string err = _("Incorrect security key PIN.");
+                        if (result.pin_retries_left > 0) {
+                            err += " (" + std::to_string(result.pin_retries_left) + " " +
+                                   std::string(result.pin_retries_left == 1 ? _("attempt remaining") : _("attempts remaining")) +
+                                   ")";
+                        }
+                        st->set_status(st->device.product_name, false, false);
+                        st->set_error(err);
+                        if (st->pin_entry) {
+                            gtk_editable_set_text(GTK_EDITABLE(st->pin_entry), "");
+                        }
+                        st->show_pin_prompt(true);
+                        break;
+                    }
+                    case Fido2Status::PinAuthBlocked:
+                    case Fido2Status::PinBlocked: {
+                        st->set_status(st->device.product_name, false, false);
+                        st->set_error(result.error_message.empty()
+                            ? std::string(_("Security key PIN is locked."))
+                            : result.error_message);
+                        if (st->pin_entry) {
+                            gtk_widget_set_sensitive(st->pin_entry, TRUE);
+                        }
+                        if (st->continue_btn) {
+                            gtk_widget_set_visible(st->continue_btn, TRUE);
+                            gtk_widget_set_sensitive(st->continue_btn, TRUE);
+                            gtk_button_set_label(GTK_BUTTON(st->continue_btn), _("Try Again"));
+                        }
+                        break;
+                    }
+                    case Fido2Status::NoCredentials: {
+                        st->set_status(st->device.product_name, false, false);
+                        st->set_error(_("No matching passkey or security key credential found on this key."));
+                        if (st->pin_entry && st->pin_mode) {
+                            gtk_widget_set_sensitive(st->pin_entry, TRUE);
+                        }
+                        if (st->continue_btn) {
+                            gtk_widget_set_visible(st->continue_btn, TRUE);
+                            gtk_widget_set_sensitive(st->continue_btn, TRUE);
+                            gtk_button_set_label(GTK_BUTTON(st->continue_btn), _("Try Again"));
+                        }
+                        break;
+                    }
+                    case Fido2Status::NoDevice:
+                    case Fido2Status::Error: {
+                        st->has_device = false;
+                        st->set_status(_("Security key error"), false, false);
+                        st->set_error(result.error_message.empty()
+                            ? std::string(_("Failed to communicate with security key."))
+                            : result.error_message);
+                        if (st->continue_btn) {
+                            gtk_widget_set_visible(st->continue_btn, TRUE);
+                            gtk_widget_set_sensitive(st->continue_btn, TRUE);
+                            gtk_button_set_label(GTK_BUTTON(st->continue_btn), _("Try Again"));
+                        }
+                        break;
+                    }
+                }
+            });
+    }).detach();
+}
+
+void
+present_fido2_hardware_key_dialog(std::shared_ptr<PendingGetRequest> req)
+{
+    auto webview_ref = req->webview_weak.lock();
+    if (!webview_ref) {
+        req->finish_error("NotAllowedError", "Tab closed.");
+        return;
+    }
+
+    GtkWidget* webview_widget = GTK_WIDGET(webview_ref.get());
+    GtkWidget* parent = gtk_widget_get_ancestor(webview_widget, GTK_TYPE_WINDOW);
+    if (!parent) {
+        parent = webview_widget;
+    }
+
+    auto state = std::make_shared<Fido2DialogState>();
+    state->req = std::move(req);
+
+    AdwDialog* dialog = adw_dialog_new();
+    adw_dialog_set_title(dialog, _("Sign in with Security Key"));
+    adw_dialog_set_content_width(dialog, 372);
+    adw_dialog_set_can_close(dialog, TRUE);
+    gtk_widget_add_css_class(GTK_WIDGET(dialog), "orion-auth-dialog");
+    state->dialog = dialog;
+
+    GtkWidget* root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_margin_top(root, 22);
+    gtk_widget_set_margin_bottom(root, 18);
+    gtk_widget_set_margin_start(root, 22);
+    gtk_widget_set_margin_end(root, 22);
+
+    GtkWidget* icon = gtk_image_new_from_icon_name("security-high-symbolic");
+    gtk_image_set_pixel_size(GTK_IMAGE(icon), 32);
+    gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(icon, "orion-auth-icon");
+    gtk_box_append(GTK_BOX(root), icon);
+
+    GtkWidget* title_lbl = gtk_label_new(_("Sign in with Security Key"));
+    gtk_widget_set_halign(title_lbl, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class(title_lbl, "orion-auth-title");
+    gtk_box_append(GTK_BOX(root), title_lbl);
+
+    GtkWidget* sub_lbl = gtk_label_new(state->req->validated.rp_id.c_str());
+    gtk_widget_set_halign(sub_lbl, GTK_ALIGN_CENTER);
+    gtk_label_set_ellipsize(GTK_LABEL(sub_lbl), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_widget_add_css_class(sub_lbl, "orion-auth-subtitle");
+    gtk_box_append(GTK_BOX(root), sub_lbl);
+
+    GtkWidget* chip_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(chip_box, GTK_ALIGN_FILL);
+    gtk_widget_add_css_class(chip_box, "orion-auth-chip");
+
+    GtkWidget* chip_spinner = gtk_spinner_new();
+    gtk_widget_set_size_request(chip_spinner, 14, 14);
+    gtk_box_append(GTK_BOX(chip_box), chip_spinner);
+
+    GtkWidget* chip_label = gtk_label_new(_("Checking for security key…"));
+    gtk_label_set_wrap(GTK_LABEL(chip_label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(chip_label), 0.0f);
+    gtk_widget_set_hexpand(chip_label, TRUE);
+    gtk_box_append(GTK_BOX(chip_box), chip_label);
+    gtk_box_append(GTK_BOX(root), chip_box);
+
+    state->chip_box = chip_box;
+    state->chip_spinner = chip_spinner;
+    state->chip_label = chip_label;
+
+    GtkWidget* pin_entry = gtk_password_entry_new();
+    gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(pin_entry), TRUE);
+    gtk_widget_add_css_class(pin_entry, "orion-auth-entry");
+    g_object_set(pin_entry, "placeholder-text", _("Enter security key PIN"), nullptr);
+    gtk_widget_set_visible(pin_entry, FALSE);
+    gtk_box_append(GTK_BOX(root), pin_entry);
+    state->pin_entry = pin_entry;
+
+    GtkWidget* error_label = gtk_label_new("");
+    gtk_label_set_wrap(GTK_LABEL(error_label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(error_label), 0.0f);
+    gtk_widget_add_css_class(error_label, "orion-auth-error");
+    gtk_widget_set_visible(error_label, FALSE);
+    gtk_box_append(GTK_BOX(root), error_label);
+    state->error_label = error_label;
+
+    GtkWidget* btn_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(btn_box, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(btn_box, 4);
+
+    GtkWidget* cancel_btn = gtk_button_new_with_label(_("Cancel"));
+    gtk_box_append(GTK_BOX(btn_box), cancel_btn);
+    state->cancel_btn = cancel_btn;
+
+    GtkWidget* continue_btn = gtk_button_new_with_label(_("Continue"));
+    gtk_widget_add_css_class(continue_btn, "suggested-action");
+    gtk_widget_set_visible(continue_btn, FALSE);
+    gtk_box_append(GTK_BOX(btn_box), continue_btn);
+    state->continue_btn = continue_btn;
+
+    gtk_box_append(GTK_BOX(root), btn_box);
+    adw_dialog_set_child(dialog, root);
+
+    auto* submit_holder1 = new std::shared_ptr<Fido2DialogState>(state);
+    g_signal_connect_data(
+        continue_btn,
+        "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto& st = *static_cast<std::shared_ptr<Fido2DialogState>*>(data);
+            if (st->dialog_closed || st->finished || st->in_flight.load()) {
+                return;
+            }
+            if (!st->has_device) {
+                start_fido2_discovery(st);
+                return;
+            }
+            std::string pin;
+            if (st->pin_entry && gtk_widget_get_visible(st->pin_entry)) {
+                const char* txt = gtk_editable_get_text(GTK_EDITABLE(st->pin_entry));
+                pin = txt ? std::string(txt) : std::string();
+                if (pin.empty() && st->pin_mode) {
+                    st->set_error(_("Please enter your security key PIN."));
+                    gtk_widget_grab_focus(st->pin_entry);
+                    return;
+                }
+            }
+            start_fido2_assertion(st, pin);
+        }),
+        submit_holder1,
+        [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<Fido2DialogState>*>(data); },
+        G_CONNECT_DEFAULT);
+
+    auto* submit_holder2 = new std::shared_ptr<Fido2DialogState>(state);
+    g_signal_connect_data(
+        pin_entry,
+        "activate",
+        G_CALLBACK(+[](GtkPasswordEntry*, gpointer data) {
+            auto& st = *static_cast<std::shared_ptr<Fido2DialogState>*>(data);
+            if (st->continue_btn && gtk_widget_get_sensitive(st->continue_btn)) {
+                g_signal_emit_by_name(st->continue_btn, "clicked");
+            }
+        }),
+        submit_holder2,
+        [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<Fido2DialogState>*>(data); },
+        G_CONNECT_DEFAULT);
+
+    auto* cancel_holder = new std::shared_ptr<Fido2DialogState>(state);
+    g_signal_connect_data(
+        cancel_btn,
+        "clicked",
+        G_CALLBACK(+[](GtkButton*, gpointer data) {
+            auto& st = *static_cast<std::shared_ptr<Fido2DialogState>*>(data);
+            st->cancelled.store(true);
+            st->close_dialog();
+            if (!st->finished) {
+                st->finished = true;
+                st->req->finish_error("NotAllowedError", "The security key request was cancelled.");
+            }
+        }),
+        cancel_holder,
+        [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<Fido2DialogState>*>(data); },
+        G_CONNECT_DEFAULT);
+
+    auto* closed_holder = new std::shared_ptr<Fido2DialogState>(state);
+    g_signal_connect_data(
+        dialog,
+        "closed",
+        G_CALLBACK(+[](AdwDialog*, gpointer data) {
+            auto& st = *static_cast<std::shared_ptr<Fido2DialogState>*>(data);
+            st->dialog_closed = true;
+            st->dialog = nullptr;
+            st->chip_box = nullptr;
+            st->chip_spinner = nullptr;
+            st->chip_label = nullptr;
+            st->pin_entry = nullptr;
+            st->error_label = nullptr;
+            st->continue_btn = nullptr;
+            st->cancel_btn = nullptr;
+            st->cancelled.store(true);
+            if (!st->finished) {
+                st->finished = true;
+                st->req->finish_error("NotAllowedError", "The security key request was cancelled.");
+            }
+        }),
+        closed_holder,
+        [](gpointer data, GClosure*) { delete static_cast<std::shared_ptr<Fido2DialogState>*>(data); },
+        G_CONNECT_DEFAULT);
+
+    adw_dialog_present(dialog, parent);
+    start_fido2_discovery(state);
 }
 
 struct PasskeyDialogState {
@@ -603,11 +1312,21 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
     }
 
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), list_box);
-    adw_alert_dialog_add_responses(
-        ADW_ALERT_DIALOG(dialog),
-        "cancel", _("Cancel"),
-        "signin", _("Continue"),
-        nullptr);
+    const bool has_hw_key = !orion::webauthn::discover_fido2_devices().empty();
+    if (has_hw_key) {
+        adw_alert_dialog_add_responses(
+            ADW_ALERT_DIALOG(dialog),
+            "cancel", _("Cancel"),
+            "security_key", _("Security Key"),
+            "signin", _("Continue"),
+            nullptr);
+    } else {
+        adw_alert_dialog_add_responses(
+            ADW_ALERT_DIALOG(dialog),
+            "cancel", _("Cancel"),
+            "signin", _("Continue"),
+            nullptr);
+    }
     adw_alert_dialog_set_response_appearance(
         ADW_ALERT_DIALOG(dialog), "signin", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "signin");
@@ -622,6 +1341,10 @@ present_passkey_confirmation_dialog(std::shared_ptr<PendingGetRequest> req)
                 return;
             }
             st->handled = true;
+            if (response && std::string_view(response) == "security_key") {
+                present_fido2_hardware_key_dialog(st->req);
+                return;
+            }
             if (!response || std::string_view(response) != "signin") {
                 st->req->finish_error(
                     "NotAllowedError",
@@ -682,12 +1405,6 @@ on_webauthn_message_received(
         return TRUE;
     }
 
-    const std::string helper = webauthn_find_helper_path();
-    if (helper.empty() || !is_regular_file(webauthn_passkeys_store_path())) {
-        reply_with_error(reply, "NotAllowedError", "iCloud Passkeys store is not available.");
-        return TRUE;
-    }
-
     const char* page_uri_cstr = webkit_web_view_get_uri(WEBKIT_WEB_VIEW(self));
     const std::string page_uri = page_uri_cstr ? std::string(page_uri_cstr) : "";
     const std::string requested_rp_id = get_jsc_string_prop(value, "rpId");
@@ -707,10 +1424,19 @@ on_webauthn_message_received(
         return TRUE;
     }
 
+    const std::string helper = webauthn_find_helper_path();
+    const bool has_icloud_store = !helper.empty() && is_regular_file(webauthn_passkeys_store_path());
+
     auto req = std::make_shared<PendingGetRequest>(self, reply);
     req->helper_path = helper;
     req->validated = std::move(*validated);
     req->challenge_b64url = challenge;
+
+    const std::string uv = get_jsc_string_prop(value, "userVerification");
+    if (uv == "required" || uv == "preferred" || uv == "discouraged") {
+        req->user_verification = uv;
+    }
+    req->appid_extension = get_jsc_string_prop(value, "appid");
 
     if (jsc_value_object_has_property(value, "allowCredentials")) {
         JSCValue* allow_val = jsc_value_object_get_property(value, "allowCredentials");
@@ -731,13 +1457,20 @@ on_webauthn_message_received(
                         if (jsc_value_is_string(elem)) {
                             std::string id = strip_b64_padding(orion::jsc::value_to_string(elem));
                             if (webauthn_is_valid_base64url(id, 512)) {
-                                req->allow_credentials.insert(std::move(id));
+                                if (req->allow_credentials.insert(id).second) {
+                                    req->allow_credentials_ordered.push_back(std::move(id));
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (!has_icloud_store) {
+        present_fido2_hardware_key_dialog(req);
+        return TRUE;
     }
 
     std::vector<std::string> list_args = {
@@ -750,33 +1483,25 @@ on_webauthn_message_received(
     run_helper_async(
         list_args,
         [req](bool ok, int exit_status, std::string stdout_text) {
-            if (!ok) {
-                orion::log_warning("WebAuthn helper list failed (exit=%d)", exit_status);
-                req->finish_error("NotAllowedError", "Unable to query iCloud Passkeys.");
-                return;
-            }
-
             std::vector<PasskeyMetadata> listed;
-            if (!parse_passkey_list_json(stdout_text, &listed)) {
-                orion::log_warning("WebAuthn helper returned invalid list JSON");
-                req->finish_error("NotAllowedError", "Unable to parse iCloud Passkeys list.");
-                return;
-            }
-
-            req->candidates.clear();
-            for (auto& item : listed) {
-                if (ascii_lower_trim_strip_dot(item.rp_id) != req->validated.rp_id) {
-                    continue;
+            if (ok && parse_passkey_list_json(stdout_text, &listed)) {
+                req->candidates.clear();
+                for (auto& item : listed) {
+                    if (ascii_lower_trim_strip_dot(item.rp_id) != req->validated.rp_id) {
+                        continue;
+                    }
+                    if (!req->allow_credentials.empty() &&
+                        req->allow_credentials.find(item.credential_id) == req->allow_credentials.end()) {
+                        continue;
+                    }
+                    req->candidates.push_back(std::move(item));
                 }
-                if (!req->allow_credentials.empty() &&
-                    req->allow_credentials.find(item.credential_id) == req->allow_credentials.end()) {
-                    continue;
-                }
-                req->candidates.push_back(std::move(item));
+            } else if (!ok) {
+                orion::log_warning("WebAuthn helper list failed (exit=%d); falling back to hardware security key", exit_status);
             }
 
             if (req->candidates.empty()) {
-                req->finish_error("NotAllowedError", "No matching passkeys found.");
+                present_fido2_hardware_key_dialog(req);
                 return;
             }
 
@@ -966,8 +1691,11 @@ webauthn_find_helper_path()
 bool
 webauthn_is_available()
 {
-    return !webauthn_find_helper_path().empty() &&
-           is_regular_file(webauthn_passkeys_store_path());
+    if (!webauthn_find_helper_path().empty() &&
+        is_regular_file(webauthn_passkeys_store_path())) {
+        return true;
+    }
+    return !orion::webauthn::discover_fido2_devices().empty();
 }
 
 void

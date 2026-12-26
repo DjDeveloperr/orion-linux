@@ -20,6 +20,7 @@
 
 #include <common/src/defer.h>
 #include <core/settings.h>
+#include <algorithm>
 
 static gboolean
 is_page_pinned_filter_func(gpointer item, gpointer user_data)
@@ -230,10 +231,36 @@ on_sidebar_tab_audio_button_clicked(GtkButton* self, gpointer user_data)
     orion_webview_tab_container_set_is_muted(container, !orion_webview_tab_container_get_is_muted(container));
 }
 
+static void
+clear_tab_dnd_highlights(GtkWidget* widget)
+{
+    if (!widget) return;
+    gtk_widget_remove_css_class(widget, "dnd-highlight-top");
+    gtk_widget_remove_css_class(widget, "dnd-highlight-bottom");
+    gtk_widget_remove_css_class(widget, "dnd-highlight-left-static");
+    gtk_widget_remove_css_class(widget, "dnd-highlight-right-static");
+    gtk_widget_remove_css_class(widget, "dnd-highlight-whole");
+}
+
+static bool
+get_window_show_nested_tabs(GtkWidget* widget)
+{
+    if (!widget) return false;
+    GtkRoot* root = gtk_widget_get_root(widget);
+    if (!root || !G_IS_ACTION_MAP(root)) return false;
+    GAction* action = g_action_map_lookup_action(G_ACTION_MAP(root), "show-nested-tabs");
+    if (!action) return false;
+    GVariant* state = g_action_get_state(action);
+    if (!state) return false;
+    defer([state]{ g_variant_unref(state); });
+    return g_variant_get_boolean(state);
+}
+
 GdkContentProvider*
 on_pinned_tab_drag_source_prepare(GtkDragSource* self, gdouble x, gdouble y, gpointer user_data)
 {
     AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
+    if (!page) return NULL;
     GdkContentProvider* prov = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, page);
     return prov;
 }
@@ -245,43 +272,88 @@ on_pinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpointe
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(widget)));
     OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
 
+    if (widget) {
+        GdkPaintable* paintable = gtk_widget_paintable_new(widget);
+        if (paintable) {
+            gtk_drag_source_set_icon(self, paintable, 16, 16);
+            g_object_unref(paintable);
+        }
+        gtk_widget_add_css_class(widget, "orion-tab-dragging");
+    }
+
+    AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
+    if (page) {
+        g_object_set_data(G_OBJECT(drag), "orion-dragged-tab-page", page);
+    }
+
     GWeakRef* weak_ref = g_new(GWeakRef, 1);
     g_weak_ref_init(weak_ref, orion_webview_tab_view_get_actual_view(view));
     
-    g_object_set_data(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source", weak_ref);
+    g_object_set_data_full(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source", weak_ref,
+        [](gpointer data) {
+            GWeakRef* wr = static_cast<GWeakRef*>(data);
+            g_weak_ref_clear(wr);
+            g_free(wr);
+        });
 }
 
 void
 on_pinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer user_data)
 {
-    GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source");
-    g_weak_ref_clear(weak_ref);
-    g_free(weak_ref);
+    GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+    if (widget) {
+        gtk_widget_remove_css_class(widget, "orion-tab-dragging");
+    }
 }
 
 gboolean
 on_pinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
-    if (GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data))) {
-        gtk_widget_remove_css_class(row_widget, "dnd-highlight-whole");
-    }
+    GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data));
+    clear_tab_dnd_highlights(row_widget);
 
     //relies on existing in the same address space as all other windows
     GdkDrag* drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(self));
+    if (!drag) return FALSE;
     GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-pinned-tab-page-dnd-source");
     if (!weak_ref) return FALSE;
 
     AdwTabView* original_view = ADW_TAB_VIEW(g_weak_ref_get(weak_ref));
     if(original_view)
     {
-        uint pos = gtk_list_item_get_position(GTK_LIST_ITEM(user_data));
+        defer([original_view]{ g_object_unref(original_view); });
+        AdwTabPage* target_page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
+        AdwTabPage* dropped_page = ADW_TAB_PAGE(g_value_get_object(val));
+        if (!target_page || !dropped_page || target_page == dropped_page) return TRUE;
+
         GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
         MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(widget));
         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
-        AdwTabPage* page = ADW_TAB_PAGE(g_value_get_object(val));
-        adw_tab_view_transfer_page(original_view, page, orion_webview_tab_view_get_actual_view(view), pos);
-        
-        g_object_unref(original_view);
+        AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
+
+        const int width = widget ? gtk_widget_get_width(widget) : 1;
+        const bool insert_before = x < (width * 0.5);
+        const int tgt_pos = adw_tab_view_get_page_position(this_view, target_page);
+        const int src_pos = (original_view == this_view)
+            ? adw_tab_view_get_page_position(original_view, dropped_page)
+            : -1;
+
+        int desired = insert_before ? tgt_pos : (tgt_pos + 1);
+        if (src_pos >= 0 && src_pos < desired) {
+            desired--;
+        }
+        const int n_pinned = adw_tab_view_get_n_pinned_pages(this_view);
+        const int max_idx = (original_view == this_view) ? std::max(0, n_pinned - 1) : n_pinned;
+        desired = std::clamp(desired, 0, max_idx);
+        if (src_pos >= 0 && desired == src_pos) {
+            return TRUE;
+        }
+
+        if (original_view == this_view) {
+            adw_tab_view_reorder_page(this_view, dropped_page, desired);
+        } else {
+            adw_tab_view_transfer_page(original_view, dropped_page, this_view, desired);
+        }
         return TRUE;
     }
     return FALSE;
@@ -291,6 +363,7 @@ GdkContentProvider*
 on_unpinned_tab_drag_source_prepare(GtkDragSource* self, gdouble x, gdouble y, gpointer user_data)
 {
     AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
+    if (!page) return NULL;
     GdkContentProvider* prov = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, page);
     return prov;
 }
@@ -298,32 +371,11 @@ on_unpinned_tab_drag_source_prepare(GtkDragSource* self, gdouble x, gdouble y, g
 static void
 on_unpinned_tab_drag_cancel(GdkDrag* drag, GdkDragCancelReason reason, gpointer user_data)
 {
-    //FIXME: commented out here is the ideal way we'd like to handle this with a note, for now just replaced by code
-    //that is unaware of user cancel and error cancel, just setting the value every time
-    //
-    // //NOTE: this code, while structured different, should behave similarly to Adwaita's TabBox tab_drag_cancel_cb,
-    // //but for some reason, this receives only GDK_DRAG_CANCEL_ERROR as the reason, which is unusable
-    // //as we have no reliable way to distinguish between the user cancelling the drag using esc and dropping outside of valid areas
-    // //comparing this to the behaviour of epiphany dynamically linked against mostly the same libraries,
-    // //epiphany's AdwTabBar (and by extension AdwTabBox) detects NO_TARGET when dropping over the gnome side/topbar
-    // if(reason == GDK_DRAG_CANCEL_NO_TARGET)
-    // {
-    //     gboolean* val = static_cast<gboolean*>(g_object_get_data(G_OBJECT(drag), "should-create-new-window"));
-    //     if(val)
-    //     {
-    //         *val = true;
-    //     }
-    //     else
-    //     {
-    //         orion::log_debug("on_unpinned_tab_drag_cancel(): drag does not have should-create-new-window set");
-    //     }
-    // }
-    
-    gboolean* val = static_cast<gboolean*>(g_object_get_data(G_OBJECT(drag), "should-create-new-window"));
-    if(val)
-    {
-        *val = true;
-    }
+    // Do not tear tabs into a new window on accidental/cancelled drags;
+    // keep tab reordering smooth and predictable inside the current window.
+    (void)drag;
+    (void)reason;
+    (void)user_data;
 }
 
 
@@ -333,6 +385,20 @@ on_unpinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpoin
     GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
     MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(GTK_WIDGET(widget)));
     OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
+
+    if (widget) {
+        GdkPaintable* paintable = gtk_widget_paintable_new(widget);
+        if (paintable) {
+            gtk_drag_source_set_icon(self, paintable, 16, 16);
+            g_object_unref(paintable);
+        }
+        gtk_widget_add_css_class(widget, "orion-tab-dragging");
+    }
+
+    AdwTabPage* page = ADW_TAB_PAGE(gtk_list_item_get_item(GTK_LIST_ITEM(user_data)));
+    if (page) {
+        g_object_set_data(G_OBJECT(drag), "orion-dragged-tab-page", page);
+    }
 
     GWeakRef* weak_ref = g_new(GWeakRef, 1);
     g_weak_ref_init(weak_ref, orion_webview_tab_view_get_actual_view(view));
@@ -345,7 +411,6 @@ on_unpinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpoin
                 g_free(weak_ref);
             });
 
-    //this signal only runs when dropping onto a valid target
     g_signal_connect(drag, "cancel", G_CALLBACK(on_unpinned_tab_drag_cancel), user_data);
     
     gboolean* val = new gboolean(FALSE);
@@ -356,6 +421,11 @@ on_unpinned_tab_drag_source_drag_begin(GtkDragSource* self, GdkDrag* drag, gpoin
 void
 on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointer user_data)
 {
+    GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+    if (widget) {
+        gtk_widget_remove_css_class(widget, "orion-tab-dragging");
+    }
+
     gboolean* val = static_cast<gboolean*>(g_object_get_data(G_OBJECT(drag), "should-create-new-window"));
     if(val)
     {
@@ -425,12 +495,12 @@ on_unpinned_tab_drag_source_drag_end(GtkDragSource* self, GdkDrag* drag, gpointe
 gboolean
 on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
-    if (GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data))) {
-        gtk_widget_remove_css_class(row_widget, "dnd-highlight-whole");
-    }
+    GtkWidget* row_widget = gtk_list_item_get_child(GTK_LIST_ITEM(user_data));
+    clear_tab_dnd_highlights(row_widget);
 
     //relies on existing in the same address space as all other windows
     GdkDrag* drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(self));
+    if (!drag) return FALSE;
     GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-tab-page-dnd-source");
     if (!weak_ref) return FALSE;
 
@@ -443,76 +513,60 @@ on_unpinned_tab_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble
         GtkListItem* list_item = GTK_LIST_ITEM(user_data);
         AdwTabPage* target_page = ADW_TAB_PAGE(gtk_list_item_get_item(list_item));
         AdwTabPage* dropped_page = ADW_TAB_PAGE(g_value_get_object(val));
-        //if the target item is the same as what is being dropped, we ignore the drop
-        if(gtk_list_item_get_item(list_item) == dropped_page) return true;
-
-        // Sidebar* sidebar = APP_SIDEBAR(gtk_widget_get_ancestor(gtk_list_item_get_child(list_item), APP_SIDEBAR_TYPE));
-
-        // // we have to take into account the pinned tabs at the start of the list
-        // GtkSelectionModel* pinned_model = sidebar_get_pinned_tabs_selection(sidebar);
-        // guint n_pinned_tabs = g_list_model_get_n_items(G_LIST_MODEL(pinned_model));
+        if (!target_page || !dropped_page || target_page == dropped_page) return TRUE;
 
         GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
         MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(widget));
         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
+        AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
 
-        // this position should already take into account pinned tabs
-        int dropped_pos = adw_tab_view_get_page_position(
-            orion_webview_tab_view_get_actual_view(view), ADW_TAB_PAGE(gtk_list_item_get_item(list_item))
-        );
-
-
-        GAction* show_nested_setting = g_action_map_lookup_action(G_ACTION_MAP(win), "show-nested-tabs");
-        GVariant* state = g_action_get_state(show_nested_setting);
-        defer([state]{ g_variant_unref(state); });
-        //TODO: better logic for when I should be grouping with the tab I am dropping onto
-        //has to calculate whether to put into group, put after or put before,
-        //has to calculate the pos based on whether the drop is before the item being dropped or not
-
-        bool show_nested_tabs = g_variant_get_boolean(state);
+        bool show_nested_tabs = get_window_show_nested_tabs(widget);
         bool drop_into_group = false;
 
         GtkListView* listview = GTK_LIST_VIEW(gtk_widget_get_ancestor(widget, GTK_TYPE_LIST_VIEW));
-        if(!listview) return false;
+        if(!listview) return FALSE;
 
-        bool is_horizontal = gtk_orientable_get_orientation(GTK_ORIENTABLE(listview)) == GTK_ORIENTATION_HORIZONTAL;
-        int pos = is_horizontal?x:y;
-        int max_pos = is_horizontal?gtk_widget_get_width(widget):gtk_widget_get_height(widget);
+        const bool is_horizontal = gtk_orientable_get_orientation(GTK_ORIENTABLE(listview)) == GTK_ORIENTATION_HORIZONTAL;
+        const double pos = is_horizontal ? x : y;
+        const double max_pos = std::max(1.0, static_cast<double>(is_horizontal ? gtk_widget_get_width(widget) : gtk_widget_get_height(widget)));
 
-        if(!is_horizontal && show_nested_tabs && pos>max_pos/3 && pos<max_pos*2/3)
+        const int tgt_pos = adw_tab_view_get_page_position(this_view, target_page);
+        const int src_pos = (original_view == this_view)
+            ? adw_tab_view_get_page_position(original_view, dropped_page)
+            : -1;
+
+        int dropped_pos = tgt_pos;
+
+        if(!is_horizontal && show_nested_tabs && pos >= max_pos / 3.0 && pos <= max_pos * 2.0 / 3.0)
         {
-            //dropped pos stays
             OrionWebviewTabContainer* dropped_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(dropped_page));
             orion::TabId dropped_page_parent_id = orion_webview_tab_container_get_parent_id(dropped_container);
             OrionWebviewTabContainer* target_container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(target_page));
             orion::TabId target_page_id = orion_webview_tab_container_get_id(target_container);
-            if(dropped_page_parent_id == target_page_id) return true;
+            if(dropped_page_parent_id == target_page_id) return TRUE;
             drop_into_group = true;
         }
         else
         {
-            //if we are dropping from a different tab view or an item after the currently hovered one,
-            //we want the target pos to be one after the target position
-            if((original_view != orion_webview_tab_view_get_actual_view(view)) ||
-               (adw_tab_view_get_page_position(original_view, dropped_page)>dropped_pos))
-            {
-                dropped_pos++;
-            }
-            //when dropping onto the first third of an item vertically, the target is before this current item
-            //prior logic should mean that even when dropping onto the first item, dropped pos should be >0 at this point
-            if((!is_horizontal && show_nested_tabs && pos<max_pos/3) || pos<max_pos/2)
-            {
-                dropped_pos--;
-            }
-            
-        
-            if((original_view == orion_webview_tab_view_get_actual_view(view)) &&
-                (adw_tab_view_get_page_position(original_view, dropped_page)==dropped_pos))
-            {
-                return true;
-            }
-        }
+            const bool insert_before = (!is_horizontal && show_nested_tabs)
+                ? (pos < max_pos / 3.0)
+                : (pos < max_pos * 0.5);
 
+            int desired = insert_before ? tgt_pos : (tgt_pos + 1);
+            if (src_pos >= 0 && src_pos < desired) {
+                desired--;
+            }
+
+            const int n_pinned = adw_tab_view_get_n_pinned_pages(this_view);
+            const int n_pages = adw_tab_view_get_n_pages(this_view);
+            const int max_idx = (original_view == this_view) ? std::max(n_pinned, n_pages - 1) : n_pages;
+            desired = std::clamp(desired, n_pinned, max_idx);
+
+            if (src_pos >= 0 && desired == src_pos) {
+                return TRUE;
+            }
+            dropped_pos = desired;
+        }
 
         // n_pinned_tabs should already be accounted for in dropped_pos
         orion_webview_tab_view_transfer_page(
@@ -529,10 +583,42 @@ on_tab_drop_target_motion(GtkDropTarget* self, gdouble x, gdouble y, gpointer us
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
     GtkWidget* widget = gtk_list_item_get_child(listitem);
-    graphene_rect_t row_rectangle;
+    if (!widget) return GDK_ACTION_MOVE;
 
-    if (widget && gtk_widget_compute_bounds(widget, widget, &row_rectangle)) {
-        gtk_widget_add_css_class(widget, "dnd-highlight-whole");
+    clear_tab_dnd_highlights(widget);
+
+    // Do not highlight a tab when hovering over itself
+    if (GdkDrop* drop = gtk_drop_target_get_current_drop(self)) {
+        if (GdkDrag* drag = gdk_drop_get_drag(drop)) {
+            gpointer dragged_page = g_object_get_data(G_OBJECT(drag), "orion-dragged-tab-page");
+            if (dragged_page && dragged_page == gtk_list_item_get_item(listitem)) {
+                return GDK_ACTION_MOVE;
+            }
+        }
+    }
+
+    GtkWidget* gridview = gtk_widget_get_ancestor(widget, GTK_TYPE_GRID_VIEW);
+    GtkWidget* listview = gtk_widget_get_ancestor(widget, GTK_TYPE_LIST_VIEW);
+    const bool is_horizontal = (gridview != nullptr) ||
+        (listview != nullptr && gtk_orientable_get_orientation(GTK_ORIENTABLE(listview)) == GTK_ORIENTATION_HORIZONTAL);
+
+    if (is_horizontal) {
+        const double width = std::max(1.0, static_cast<double>(gtk_widget_get_width(widget)));
+        gtk_widget_add_css_class(widget, (x < width * 0.5) ? "dnd-highlight-left-static" : "dnd-highlight-right-static");
+    } else {
+        const double height = std::max(1.0, static_cast<double>(gtk_widget_get_height(widget)));
+        const bool show_nested = get_window_show_nested_tabs(widget);
+        if (show_nested) {
+            if (y < height / 3.0) {
+                gtk_widget_add_css_class(widget, "dnd-highlight-top");
+            } else if (y > height * 2.0 / 3.0) {
+                gtk_widget_add_css_class(widget, "dnd-highlight-bottom");
+            } else {
+                gtk_widget_add_css_class(widget, "dnd-highlight-whole");
+            }
+        } else {
+            gtk_widget_add_css_class(widget, (y < height * 0.5) ? "dnd-highlight-top" : "dnd-highlight-bottom");
+        }
     }
 
     return GDK_ACTION_MOVE;
@@ -543,46 +629,94 @@ on_tab_drop_target_leave(GtkDropTarget* self, gdouble x, gdouble y, gpointer use
 {
     GtkListItem* listitem = GTK_LIST_ITEM(user_data);
     GtkWidget* widget = gtk_list_item_get_child(listitem);
-
-    if (widget) {
-        gtk_widget_remove_css_class(widget, "dnd-highlight-whole");
-    }
+    clear_tab_dnd_highlights(widget);
 
     return GDK_ACTION_MOVE;
 }
 
+static int
+compute_nearest_tab_insert_index(GtkWidget* container, AdwTabView* this_view, gdouble x, gdouble y)
+{
+    const int n_pinned = adw_tab_view_get_n_pinned_pages(this_view);
+    const int n_pages = adw_tab_view_get_n_pages(this_view);
+    if (!container || n_pages <= n_pinned) {
+        return n_pages;
+    }
 
+    // Find the listview inside/at container to inspect actual row positions
+    GtkListView* listview = GTK_IS_LIST_VIEW(container)
+        ? GTK_LIST_VIEW(container)
+        : GTK_LIST_VIEW(gtk_widget_get_ancestor(container, GTK_TYPE_LIST_VIEW));
+    if (!listview) {
+        // Walk children to find a GtkListView (e.g., tabs_list_view inside the outer Box)
+        for (GtkWidget* ch = gtk_widget_get_first_child(container); ch != nullptr; ch = gtk_widget_get_next_sibling(ch)) {
+            if (GTK_IS_LIST_VIEW(ch)) {
+                listview = GTK_LIST_VIEW(ch);
+                break;
+            }
+        }
+    }
+    if (!listview) {
+        return n_pages;
+    }
+
+    const bool is_horizontal = gtk_orientable_get_orientation(GTK_ORIENTABLE(listview)) == GTK_ORIENTATION_HORIZONTAL;
+    int idx = 0;
+    for (GtkWidget* row = gtk_widget_get_first_child(GTK_WIDGET(listview)); row != nullptr; row = gtk_widget_get_next_sibling(row)) {
+        if (!gtk_widget_get_visible(row)) continue;
+        graphene_rect_t bounds;
+        if (gtk_widget_compute_bounds(row, container, &bounds)) {
+            const double center = is_horizontal
+                ? (bounds.origin.x + bounds.size.width * 0.5)
+                : (bounds.origin.y + bounds.size.height * 0.5);
+            const double coord = is_horizontal ? x : y;
+            if (coord < center) {
+                return std::clamp(n_pinned + idx, n_pinned, n_pages);
+            }
+        }
+        idx++;
+    }
+    return n_pages;
+}
 
 gboolean
 on_tabs_list_view_drop_target_drop(GtkDropTarget* self, const GValue* val, gdouble x, gdouble y, gpointer user_data)
 {
     //relies on existing in the same address space as all other windows
     GdkDrag* drag = gdk_drop_get_drag(gtk_drop_target_get_current_drop(self));
+    if (!drag) return FALSE;
     GWeakRef* weak_ref = (GWeakRef*)g_object_get_data(G_OBJECT(drag), "orion-sidebar-tab-page-dnd-source");
     if (!weak_ref) return FALSE;
 
     AdwTabView* original_view = ADW_TAB_VIEW(g_weak_ref_get(weak_ref));
     if(original_view)
     {
+        defer([original_view]{ g_object_unref(original_view); });
         GtkWidget* widget = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
         MainWindow* win = MAIN_WINDOW(gtk_widget_get_root(widget));
         OrionWebviewTabView* view = main_window_get_webview_tab_view(win);
-
         AdwTabView* this_view = orion_webview_tab_view_get_actual_view(view);
-        int pos = adw_tab_view_get_n_pages(this_view);
-        //index needs to be at the end of the tab list instead of one past when dropping in the same window due to reordering
-        if(this_view==original_view) pos--;
-
         AdwTabPage* page = ADW_TAB_PAGE(g_value_get_object(val));
+        if (!page) return FALSE;
 
-        GAction* show_nested_setting = g_action_map_lookup_action(G_ACTION_MAP(win), "show-nested-tabs");
-        GVariant* state = g_action_get_state(show_nested_setting);
-        defer([state]{ g_variant_unref(state); });
-        bool show_nested_tabs = g_variant_get_boolean(state);
+        const int n_pinned = adw_tab_view_get_n_pinned_pages(this_view);
+        const int n_pages = adw_tab_view_get_n_pages(this_view);
+        const int src_pos = (original_view == this_view)
+            ? adw_tab_view_get_page_position(original_view, page)
+            : -1;
 
+        int pos = compute_nearest_tab_insert_index(widget, this_view, x, y);
+        if (src_pos >= 0 && src_pos < pos) {
+            pos--;
+        }
+        const int max_idx = (original_view == this_view) ? std::max(n_pinned, n_pages - 1) : n_pages;
+        pos = std::clamp(pos, n_pinned, max_idx);
+        if (src_pos >= 0 && pos == src_pos) {
+            return TRUE;
+        }
+
+        bool show_nested_tabs = get_window_show_nested_tabs(widget);
         orion_webview_tab_view_transfer_page(view, page, pos, original_view, show_nested_tabs, false);
-        
-        g_object_unref(original_view);
         return TRUE;
     }
     return FALSE;

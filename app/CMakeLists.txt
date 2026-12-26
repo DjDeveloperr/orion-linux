@@ -257,6 +257,7 @@ add_executable(${APPLICATION_COMMAND}
   src/window/icloud_account_dialog.cpp
   src/platform/icp/icp_client.cpp
   src/platform/user_auth/user_auth.cpp
+  src/platform/webauthn_fido2.cpp
   src/window/scaled_container/popover_listview_container.cpp
   src/content_block/embedded_filter_lists.cpp
   src/content_block/filter_store.cpp

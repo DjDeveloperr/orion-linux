@@ -111,14 +111,6 @@ template $HeaderBar : Box {
                       released => $on_forward_button_secondary_released(forward_button);
                     }
                   }
-
-                  Button reload_page_button {
-                    name: "reload";
-                    tooltip-text: _("Reload Page");
-                    valign: center;
-                    styles ["toolbar-button"]
-                    icon-name: "ph-arrow-clockwise-symbolic";
-                  }
                 }
 
                 Label back_forward_label {
@@ -198,10 +190,10 @@ template $HeaderBar : Box {
               styles ["orion-page-title"]
             }
 
-            // Address widget and related buttons, clamped cleanly like Safari / Helium.
+            // Address widget and related buttons, clamped cleanly like macOS Tahoe Safari.
             Adw.Clamp {
-              maximum-size: 580;
-              tightening-threshold: 420;
+              maximum-size: 640;
+              tightening-threshold: 460;
               hexpand: true;
               halign: fill;
 
@@ -233,14 +225,15 @@ template $HeaderBar : Box {
                 text: "";
                 placeholder-text: _("Search or enter website name");
                 input-purpose:url;
-                xalign: 0;
+                xalign: 0.5;
               }
 
               [overlay]
               Box {
-                styles ["overlay"]
+                styles ["overlay", "orion-url-end-overlay"]
                 halign: end;
                 valign: center;
+                spacing: 2;
                 Button page_zoom_button {
                   label: "100%";
                   visible: false; // hidden be default
@@ -268,11 +261,18 @@ template $HeaderBar : Box {
                   styles ["bland-background"]
                   clicked => $on_tab_audio_button_clicked();
                 }
+                Button reload_page_button {
+                  name: "reload";
+                  tooltip-text: _("Reload Page");
+                  valign: center;
+                  styles ["orion-url-inline-button"]
+                  icon-name: "ph-arrow-clockwise-symbolic";
+                }
               }
 
               [overlay]
               Box {
-                styles ["overlay"]
+                styles ["overlay", "orion-url-start-overlay"]
                 halign: start;
                 valign: center;
 
