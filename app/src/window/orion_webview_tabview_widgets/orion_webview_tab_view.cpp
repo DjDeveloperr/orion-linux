@@ -828,8 +828,35 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
     }
     else
     {
+        const bool is_closing_selected = (adw_tab_view_get_selected_page(self) == page);
         orion::gtk::WeakRefWrapper self_weak(self);
         orion::gtk::WeakRefWrapper page_weak(page);
+
+        if (!is_closing_selected)
+        {
+            // Closing a background/unrelated tab must never change the active tab.
+            OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(adw_tab_page_get_child(page));
+            OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+            if (!content) {
+                adw_tab_view_close_page_finish(self, page, true);
+                return GDK_EVENT_STOP;
+            }
+            orion_webview_tab_content_close(content,
+                [self_weak, page_weak](orion::Error err) {
+                    VERIFY_LOG(err);
+
+                    auto self_strong = self_weak.lock();
+                    if (!self_strong) return;
+                    AdwTabView* self = ADW_TAB_VIEW(self_strong.get());
+
+                    auto page_strong = page_weak.lock();
+                    if (!page_strong) return;
+                    AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
+
+                    adw_tab_view_close_page_finish(self, page, true);
+                });
+            return GDK_EVENT_STOP;
+        }
 
         global_core_api->get_windows({window_id}, [profile_id,self_weak,page_weak](orion::GetWindowsReply reply){
             VERIFY_LOG(reply.err);
@@ -869,11 +896,11 @@ on_tab_view_close_page(AdwTabView* self, AdwTabPage* page, gpointer user_data)
                             if (!page_strong) return;
                             AdwTabPage* page = ADW_TAB_PAGE(page_strong.get());
 
-                            if (return_to_last_active_tab) {
+                            if (return_to_last_active_tab && adw_tab_view_get_selected_page(self) == page) {
                                 AdwTabPage* prev_page = orion_adw_tab_view_get_page_with_tab_id(
                                     self, window.prev_selected_tab_id
                                 );
-                                if (prev_page) {
+                                if (prev_page && prev_page != page) {
                                     adw_tab_view_set_selected_page(self, prev_page);
                                 }
                             } else {
