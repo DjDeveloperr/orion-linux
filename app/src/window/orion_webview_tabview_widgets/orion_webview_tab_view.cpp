@@ -617,6 +617,7 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
             // Reflect the edit_text_on_page state in the action map so that main menu Tools -> Edit Text on Page
             // is updated accordingly
             orion::gtk::set_boolean_action_state(G_ACTION_MAP(win), "edit-text-on-page", edit_text_on_page);
+            main_window_sync_trackpad_gestures(win);
         }
     }
 }

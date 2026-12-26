@@ -549,6 +549,8 @@ sign_selected_passkey(std::shared_ptr<PendingGetRequest> req)
                 "\",\"authenticatorData\":\"" + json_escape(assertion.authenticator_data) +
                 "\",\"signature\":\"" + json_escape(assertion.signature) +
                 "\",\"userHandle\":\"" + json_escape(assertion.user_handle) + "\"}";
+            orion::log_info("WebAuthn: signed iCloud passkey assertion for rpId=%s origin=%s",
+                            req->validated.rp_id.c_str(), req->validated.origin.c_str());
             req->finish_json(response_json);
         });
 }
@@ -1411,6 +1413,8 @@ on_webauthn_message_received(
 
     auto validated = webauthn_validate_origin_and_rp_id(page_uri, requested_rp_id);
     if (!validated) {
+        orion::log_warning("WebAuthn: origin/rpId validation failed (uri=%s, rpId=%s)",
+                           page_uri.c_str(), requested_rp_id.c_str());
         reply_with_error(
             reply,
             "SecurityError",
@@ -1419,7 +1423,8 @@ on_webauthn_message_received(
     }
 
     const std::string challenge = strip_b64_padding(get_jsc_string_prop(value, "challenge"));
-    if (!webauthn_is_valid_base64url(challenge)) {
+    if (!webauthn_is_valid_base64url(challenge, 65536)) {
+        orion::log_warning("WebAuthn: invalid challenge (len=%zu)", challenge.size());
         reply_with_error(reply, "TypeError", "Invalid WebAuthn challenge.");
         return TRUE;
     }
@@ -1456,7 +1461,7 @@ on_webauthn_message_received(
                         defer([elem] { g_object_unref(elem); });
                         if (jsc_value_is_string(elem)) {
                             std::string id = strip_b64_padding(orion::jsc::value_to_string(elem));
-                            if (webauthn_is_valid_base64url(id, 512)) {
+                            if (webauthn_is_valid_base64url(id, 2048)) {
                                 if (req->allow_credentials.insert(id).second) {
                                     req->allow_credentials_ordered.push_back(std::move(id));
                                 }
@@ -1467,6 +1472,12 @@ on_webauthn_message_received(
             }
         }
     }
+
+    orion::log_info("WebAuthn: get request origin=%s rpId=%s allowCount=%zu hasIcloud=%d",
+                    req->validated.origin.c_str(),
+                    req->validated.rp_id.c_str(),
+                    req->allow_credentials.size(),
+                    has_icloud_store ? 1 : 0);
 
     if (!has_icloud_store) {
         present_fido2_hardware_key_dialog(req);
@@ -1496,6 +1507,11 @@ on_webauthn_message_received(
                     }
                     req->candidates.push_back(std::move(item));
                 }
+                orion::log_info("WebAuthn: rpId=%s listed=%zu matched=%zu (allowCount=%zu)",
+                                req->validated.rp_id.c_str(),
+                                listed.size(),
+                                req->candidates.size(),
+                                req->allow_credentials.size());
             } else if (!ok) {
                 orion::log_warning("WebAuthn helper list failed (exit=%d); falling back to hardware security key", exit_status);
             }
@@ -1724,7 +1740,7 @@ register_webauthn_handler(OrionWebkitWebview* webview)
     const std::string bridge_js = get_webauthn_bridge_script();
     WebKitUserScript* script = webkit_user_script_new(
         bridge_js.c_str(),
-        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
         kAllowList,
         nullptr);

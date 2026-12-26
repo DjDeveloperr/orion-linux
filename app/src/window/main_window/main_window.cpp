@@ -1425,10 +1425,52 @@ main_window_on_sidebar_toggled(gpointer user_data, gboolean active)
 }
 
 static void
-sync_active_webview_top_inset(MainWindow* /*self*/, float /*explicit_height*/ = -1.0f)
+sync_active_webview_top_inset(MainWindow* self, float explicit_height = -1.0f)
 {
-    // Webpage viewport starts cleanly below the titlebar inside OrionLiquidGlassView
-    // (no DOM/CSS top-inset injection needed).
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && defined(WEBKIT_HAS_OBSCURED_CONTENT_INSETS)
+    if (!self || !MAIN_IS_WINDOW(self) || !self->main_toolbar_view) {
+        return;
+    }
+    const bool bar_shown = self->main_ui_revealer &&
+                           gtk_revealer_get_reveal_child(self->main_ui_revealer) &&
+                           !self->webkit_fullscreen;
+    float inset = 0.0f;
+    if (bar_shown) {
+        inset = (explicit_height >= 0.0f)
+            ? explicit_height
+            : orion_liquid_glass_view_get_visible_top_bar_height(self->main_toolbar_view);
+        if (inset < 1.0f) {
+            inset = 48.0f;
+        }
+    }
+
+    auto apply_inset = [inset](OrionWebviewTabContent* content) {
+        if (!content) return;
+        if (WebKitWebView* wv = orion_webview_tab_content_get_webview(content)) {
+            webkit_web_view_set_top_content_inset(wv, inset);
+        }
+        if (WebKitWebView* displayed = orion_webview_tab_content_get_displayed_webview(content)) {
+            webkit_web_view_set_top_content_inset(displayed, inset);
+        }
+    };
+
+    if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(self)) {
+        if (AdwTabView* adw_tv = orion_webview_tab_view_get_actual_view(tab_view)) {
+            const int n = adw_tab_view_get_n_pages(adw_tv);
+            for (int i = 0; i < n; ++i) {
+                AdwTabPage* page = adw_tab_view_get_nth_page(adw_tv, i);
+                GtkWidget* child = page ? adw_tab_page_get_child(page) : nullptr;
+                if (child && ORION_IS_WEBVIEW_TAB_CONTENT(child)) {
+                    apply_inset(ORION_WEBVIEW_TAB_CONTENT(child));
+                }
+            }
+        }
+    }
+    apply_inset(main_window_get_current_tab_content(self));
+#else
+    (void)self;
+    (void)explicit_height;
+#endif
 }
 
 static void
@@ -1443,13 +1485,18 @@ set_top_bar_visible(MainWindow* self, gboolean is_visible)
     orion::log_verbose("set_top_bar_visible: is_visible=%b", is_visible);
     gtk_revealer_set_reveal_child(self->main_ui_revealer, is_visible);
 
-    // Keep webpage viewport cleanly below the 48px seamless page-matched titlebar so
-    // sticky/fixed site headers never collide behind toolbar controls.
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && defined(WEBKIT_HAS_OBSCURED_CONTENT_INSETS)
+    // Native WebKit obscuredContentInsets: live webpage runs full-bleed behind the floating
+    // Liquid Glass toolbar pills while scrollY=0 layout starts cleanly below bar_h.
+    orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, TRUE);
+#else
+    // Fallback for stock WebKitGTK without obscuredContentInsets: viewport starts below titlebar.
     orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, FALSE);
+#endif
 
     if (is_visible) {
         float h = orion_liquid_glass_view_get_visible_top_bar_height(self->main_toolbar_view);
-        sync_active_webview_top_inset(self, h > 1.0f ? h : 52.0f);
+        sync_active_webview_top_inset(self, h > 1.0f ? h : 48.0f);
     } else {
         sync_active_webview_top_inset(self, 0.0f);
     }
@@ -5114,6 +5161,10 @@ main_window_constructed(GObject* object)
 	g_signal_connect(self, "notify::profile-id", G_CALLBACK(on_profile_id_notify), NULL);
 
 	gtk_widget_init_template(GTK_WIDGET(self));
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && defined(WEBKIT_HAS_OBSCURED_CONTENT_INSETS)
+    orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, TRUE);
+#endif
 
     g_signal_connect(
         self->main_toolbar_view,

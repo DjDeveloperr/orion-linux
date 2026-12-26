@@ -79,6 +79,28 @@ make_saturation_matrix(float amount)
     return m;
 }
 
+// Measures a widget's own border-box in ancestor coordinates without including
+// mapped child GtkPopovers (unlike gtk_widget_compute_bounds, which unions popup bounds).
+bool
+compute_widget_own_rect(GtkWidget* widget, GtkWidget* ancestor, graphene_rect_t* out_rect, float pad_x = 0.0f)
+{
+    if (!widget || !ancestor || !out_rect) {
+        return false;
+    }
+    const float w = static_cast<float>(gtk_widget_get_width(widget));
+    const float h = static_cast<float>(gtk_widget_get_height(widget));
+    if (w <= 0.0f || h <= 0.0f) {
+        return false;
+    }
+    const graphene_point_t zero = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+    graphene_point_t origin{};
+    if (!gtk_widget_compute_point(widget, ancestor, &zero, &origin)) {
+        return false;
+    }
+    *out_rect = GRAPHENE_RECT_INIT(origin.x - pad_x, origin.y, w + pad_x * 2.0f, h);
+    return true;
+}
+
 // Finds the effective visible height of the top bar (tracking GtkRevealer child animations cleanly)
 float
 compute_visible_top_bar_height(OrionLiquidGlassView* self)
@@ -103,8 +125,8 @@ compute_visible_top_bar_height(OrionLiquidGlassView* self)
         }
     }
 
-    graphene_rect_t bounds;
-    if (!gtk_widget_compute_bounds(probe, GTK_WIDGET(self), &bounds)) {
+    graphene_rect_t bounds{};
+    if (!compute_widget_own_rect(probe, GTK_WIDGET(self), &bounds)) {
         return 0.0f;
     }
     return std::max(0.0f, bounds.origin.y + bounds.size.height);
@@ -171,7 +193,7 @@ get_pill_tx(GtkWidget* widget)
     return std::clamp(static_cast<float>(milli) / 1000.0f, -300.0f, 300.0f);
 }
 
-// Clean matte macOS Tahoe Safari capsule renderer for toolbar controls (zero glossy plastic sheen).
+// Clean matte macOS Tahoe Safari capsule renderer for solid-bar fallback (zero glossy plastic sheen).
 void
 append_matte_toolbar_pill(
     GtkSnapshot* snapshot,
@@ -203,6 +225,88 @@ append_matte_toolbar_pill(
         const GdkRGBA border = dark
             ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.10f}
             : GdkRGBA{0.0f, 0.0f, 0.0f, 0.08f};
+        const GdkRGBA colors[4] = {border, border, border, border};
+        gtk_snapshot_append_border(snapshot, &rrect, widths, colors);
+    }
+}
+
+// True macOS Tahoe Safari floating Liquid Glass toolbar capsule: real GPU frosted backdrop blur
+// + subtle vibrancy saturation sampling live scrolling webpage pixels directly behind each pill.
+void
+append_toolbar_liquid_glass_pill(
+    GtkSnapshot* snapshot,
+    GskRenderNode* bg_node,
+    float viewport_w,
+    float viewport_h,
+    const graphene_rect_t* rect,
+    float radius,
+    bool dark)
+{
+    if (!snapshot || !rect || rect->size.width <= 2.0f || rect->size.height <= 2.0f) {
+        return;
+    }
+
+    const float clamped_radius = std::min(radius, std::min(rect->size.width, rect->size.height) * 0.5f);
+    GskRoundedRect rrect;
+    gsk_rounded_rect_init_from_rect(&rrect, rect, clamped_radius);
+
+    // 1. Soft ambient elevation shadow so floating glass pills lift cleanly over scrolled content
+    {
+        const GdkRGBA shadow_col = dark
+            ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.22f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.09f};
+        gtk_snapshot_append_outset_shadow(
+            snapshot,
+            &rrect,
+            &shadow_col,
+            0.0f,
+            1.5f,
+            0.0f,
+            8.0f);
+    }
+
+    // 2. Frosted matte glass interior sampling live webpage content underneath
+    gtk_snapshot_push_rounded_clip(snapshot, &rrect);
+    {
+        const float pad = 32.0f;
+        const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(
+            rect->origin.x - pad,
+            rect->origin.y - pad,
+            rect->size.width + pad * 2.0f,
+            rect->size.height + pad * 2.0f);
+        const GdkRGBA floor_bg = dark
+            ? GdkRGBA{0.07f, 0.07f, 0.08f, 1.0f}
+            : GdkRGBA{0.96f, 0.96f, 0.98f, 1.0f};
+
+        const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.24f : 1.18f);
+        const graphene_vec4_t zero_offset = *graphene_vec4_zero();
+        gtk_snapshot_push_color_matrix(snapshot, &sat, &zero_offset);
+        gtk_snapshot_push_blur(snapshot, 18.0);
+
+        gtk_snapshot_append_color(snapshot, &floor_bg, &pad_rect);
+        if (bg_node && viewport_w > 1.0f && viewport_h > 1.0f) {
+            gtk_snapshot_push_clip(snapshot, &pad_rect);
+            gtk_snapshot_append_node(snapshot, bg_node);
+            gtk_snapshot_pop(snapshot);
+        }
+
+        gtk_snapshot_pop(snapshot); // blur
+        gtk_snapshot_pop(snapshot); // color matrix
+
+        // Clean matte translucent smoked tint (no glossy top plastic glare)
+        const GdkRGBA tint = dark
+            ? GdkRGBA{0.11f, 0.11f, 0.13f, 0.56f}
+            : GdkRGBA{0.97f, 0.97f, 0.99f, 0.64f};
+        gtk_snapshot_append_color(snapshot, &tint, rect);
+    }
+    gtk_snapshot_pop(snapshot);
+
+    // 3. Crisp uniform 1px matte hairline rim
+    {
+        const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const GdkRGBA border = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.14f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f};
         const GdkRGBA colors[4] = {border, border, border, border};
         gtk_snapshot_append_border(snapshot, &rrect, widths, colors);
     }
@@ -317,8 +421,11 @@ is_toolbar_glass_pill(GtkWidget* w)
 {
     const char* name = gtk_widget_get_name(w);
     if (name) {
+        // Match address_and_search (the zero-padding GtkOverlay wrapping #address-entry)
+        // so the glass capsule aligns flush with #address-entry's full outer border-box
+        // rather than its padded inner GtkText content-box.
         if (std::strcmp(name, "show-sidebar") == 0 ||
-            std::strcmp(name, "address-entry") == 0) {
+            std::strcmp(name, "address_and_search") == 0) {
             return true;
         }
     }
@@ -334,24 +441,40 @@ render_toolbar_glass_pills_recursive(
     GtkWidget* node,
     GtkWidget* view_widget,
     GtkSnapshot* snapshot,
-    bool bar_dark)
+    GskRenderNode* bg_node,
+    float viewport_w,
+    float viewport_h,
+    bool bar_dark,
+    bool use_frosted_glass)
 {
     if (!node || !gtk_widget_get_visible(node) || !gtk_widget_get_mapped(node)) {
         return;
     }
     if (is_toolbar_glass_pill(node)) {
+        const float pad_x =
+            (gtk_widget_has_css_class(node, "orion-nav-cluster") ||
+             (gtk_widget_has_css_class(node, "orion-toolbar-actions") &&
+              !gtk_widget_has_css_class(node, "orion-menu-pill")))
+            ? 2.0f
+            : 0.0f;
         graphene_rect_t pill_rect{};
-        if (gtk_widget_compute_bounds(node, view_widget, &pill_rect) &&
+        if (compute_widget_own_rect(node, view_widget, &pill_rect, pad_x) &&
             pill_rect.size.width > 4.0f && pill_rect.size.height > 4.0f) {
             const float radius = std::min(pill_rect.size.width, pill_rect.size.height) * 0.5f;
-            append_matte_toolbar_pill(snapshot, &pill_rect, radius, bar_dark);
+            if (use_frosted_glass && bg_node) {
+                append_toolbar_liquid_glass_pill(
+                    snapshot, bg_node, viewport_w, viewport_h, &pill_rect, radius, bar_dark);
+            } else {
+                append_matte_toolbar_pill(snapshot, &pill_rect, radius, bar_dark);
+            }
         }
         return; // Don't double-paint nested children of a pill
     }
     for (GtkWidget* ch = gtk_widget_get_first_child(node);
          ch != nullptr;
          ch = gtk_widget_get_next_sibling(ch)) {
-        render_toolbar_glass_pills_recursive(ch, view_widget, snapshot, bar_dark);
+        render_toolbar_glass_pills_recursive(
+            ch, view_widget, snapshot, bg_node, viewport_w, viewport_h, bar_dark, use_frosted_glass);
     }
 }
 
@@ -715,14 +838,35 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
         }
     }
 
-    // 2. Seamless page-matched titlebar backdrop (ZERO divider line, ZERO mirrored blur clouds)
-    //    plus clean matte macOS Tahoe Safari toolbar capsules
+    // 2. Floating macOS Tahoe Safari Liquid Glass toolbar (true live scroll-under when
+    //    extend_content_to_top_edge is active, or seamless page-matched fallback otherwise)
     if (self->top_bar && gtk_widget_get_visible(self->top_bar) && bar_h > 0.5f) {
-        const graphene_rect_t bar_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, bar_h);
-        gtk_snapshot_append_color(snapshot, &active_bar_bg, &bar_rect);
+        if (self->extend_content_to_top_edge) {
+            // Very gentle progressive top-edge feather scrim over live scrolling webpage
+            // (soft enough that solid extended sticky/fixed headers stay seamless underneath)
+            const float scrim_h = bar_h + 6.0f;
+            const graphene_rect_t scrim_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, scrim_h);
+            const graphene_point_t grad_start = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+            const graphene_point_t grad_end = GRAPHENE_POINT_INIT(0.0f, scrim_h);
+            const GskColorStop stops[3] = {
+                {0.00f, {active_bar_bg.red, active_bar_bg.green, active_bar_bg.blue, 0.22f}},
+                {0.58f, {active_bar_bg.red, active_bar_bg.green, active_bar_bg.blue, 0.06f}},
+                {1.00f, {active_bar_bg.red, active_bar_bg.green, active_bar_bg.blue, 0.00f}},
+            };
+            gtk_snapshot_append_linear_gradient(snapshot, &scrim_rect, &grad_start, &grad_end, stops, 3);
 
-        if (!high_contrast) {
-            render_toolbar_glass_pills_recursive(self->top_bar, widget, snapshot, bar_dark);
+            if (!high_contrast) {
+                render_toolbar_glass_pills_recursive(
+                    self->top_bar, widget, snapshot, backdrop_node, w, h, bar_dark, /*use_frosted_glass=*/true);
+            }
+        } else {
+            const graphene_rect_t bar_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, bar_h);
+            gtk_snapshot_append_color(snapshot, &active_bar_bg, &bar_rect);
+
+            if (!high_contrast) {
+                render_toolbar_glass_pills_recursive(
+                    self->top_bar, widget, snapshot, backdrop_node, w, h, bar_dark, /*use_frosted_glass=*/false);
+            }
         }
     }
 
@@ -794,6 +938,19 @@ orion_liquid_glass_view_set_property(GObject* object, guint prop_id, const GValu
 }
 
 static void
+orion_liquid_glass_view_map(GtkWidget* widget)
+{
+    GTK_WIDGET_CLASS(orion_liquid_glass_view_parent_class)->map(widget);
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(widget);
+    if (self->top_bar) {
+        const bool bar_dark = self->has_bar_bg
+            ? rgba_is_dark(self->bar_bg_target)
+            : is_dark_theme_active(widget);
+        sync_top_bar_contrast_class(self, bar_dark);
+    }
+}
+
+static void
 orion_liquid_glass_view_class_init(OrionLiquidGlassViewClass* klass)
 {
     GObjectClass* object_class = G_OBJECT_CLASS(klass);
@@ -805,6 +962,7 @@ orion_liquid_glass_view_class_init(OrionLiquidGlassViewClass* klass)
 
     widget_class->measure = orion_liquid_glass_view_measure;
     widget_class->size_allocate = orion_liquid_glass_view_size_allocate;
+    widget_class->map = orion_liquid_glass_view_map;
     widget_class->snapshot = orion_liquid_glass_view_snapshot;
 
     properties[PROP_CONTENT] = g_param_spec_object(

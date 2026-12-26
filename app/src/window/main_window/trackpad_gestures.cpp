@@ -420,14 +420,27 @@ void TrackpadGestures::sync_active_webview()
     if (prev_obj == G_OBJECT(target_wv)) {
         if (prev_obj) {
             g_object_unref(prev_obj);
-        } else if (m_widgets.liquid_glass_view) {
-            orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
+        } else {
+            ++m_bar_color_generation;
+            if (m_bar_color_cancellable) {
+                g_cancellable_cancel(m_bar_color_cancellable);
+                g_clear_object(&m_bar_color_cancellable);
+            }
+            clear_bar_color_retry_timer();
+            if (m_widgets.liquid_glass_view) {
+                orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
+            }
         }
         return;
     }
     if (prev_obj) g_object_unref(prev_obj);
 
     disconnect_observed_webview();
+    ++m_bar_color_generation;
+    if (m_bar_color_cancellable) {
+        g_cancellable_cancel(m_bar_color_cancellable);
+        g_clear_object(&m_bar_color_cancellable);
+    }
     clear_bar_color_retry_timer();
     reset_rubberband_immediately();
     if (m_widgets.liquid_glass_view) {
@@ -511,6 +524,7 @@ void TrackpadGestures::probe_page_top_bar_color(bool schedule_followup)
     static const char* kTopBarColorScript =
         "(()=>{"
         "try{"
+        "if(!document.URL||document.URL==='about:blank')return -1;"
         "const vw=window.innerWidth||0;"
         "if(vw<20)return -1;"
         "const parse=(s)=>{"
@@ -609,7 +623,14 @@ void TrackpadGestures::on_bar_color_probe_finished(
 
     TrackpadGestures* self = ctx->self;
     if (self->m_disposed || ctx->generation != self->m_bar_color_generation) return;
-    if (!self->m_widgets.liquid_glass_view || packed < 0) return;
+    if (!self->m_widgets.liquid_glass_view || !self->m_widgets.window || packed < 0) return;
+
+    OrionWebviewTabContent* active_content = main_window_get_current_tab_content(self->m_widgets.window);
+    if (!active_content ||
+        orion_webview_tab_content_is_on_custom_widget(active_content) ||
+        orion_webview_tab_content_get_displayed_webview(active_content) != WEBKIT_WEB_VIEW(source_object)) {
+        return;
+    }
 
     GdkRGBA bg{
         static_cast<float>((packed >> 16) & 0xFF) / 255.0f,
@@ -695,7 +716,8 @@ gboolean TrackpadGestures::get_overlay_child_position(
     if (!widget ||
         (widget != m_widgets.swipe_back_pill &&
          widget != m_widgets.swipe_forward_pill &&
-         widget != m_widgets.pull_refresh_pill)) {
+         widget != m_widgets.pull_refresh_pill &&
+         widget != GTK_WIDGET(m_widgets.zoom_hud_revealer))) {
         return FALSE;
     }
 
@@ -711,10 +733,22 @@ gboolean TrackpadGestures::get_overlay_child_position(
     allocation->width = pill_w;
     allocation->height = pill_h;
 
+    if (widget == GTK_WIDGET(m_widgets.zoom_hud_revealer)) {
+        const int bar_h = (m_widgets.liquid_glass_view &&
+                           orion_liquid_glass_view_get_extend_content_to_top_edge(m_widgets.liquid_glass_view))
+            ? static_cast<int>(std::lround(
+                  orion_liquid_glass_view_get_visible_top_bar_height(m_widgets.liquid_glass_view)))
+            : 0;
+        allocation->x = std::max(0, overlay_w - pill_w - 14);
+        allocation->y = bar_h + 10;
+        return TRUE;
+    }
+
     if (widget == m_widgets.pull_refresh_pill) {
         // Pinned cleanly below the floating toolbar pills with fixed padding, never sliding
         // down with the webpage while pulling down.
-        const int bar_h = m_widgets.liquid_glass_view
+        const int bar_h = (m_widgets.liquid_glass_view &&
+                           orion_liquid_glass_view_get_extend_content_to_top_edge(m_widgets.liquid_glass_view))
             ? static_cast<int>(std::lround(
                   orion_liquid_glass_view_get_visible_top_bar_height(m_widgets.liquid_glass_view)))
             : 0;

@@ -22,7 +22,7 @@ std::optional<WebAuthnValidatedOrigin> webauthn_validate_origin_and_rp_id(
     const std::string& page_uri,
     const std::string& requested_rp_id);
 
-bool webauthn_is_valid_base64url(const std::string& value, size_t max_len = 1024);
+bool webauthn_is_valid_base64url(const std::string& value, size_t max_len = 65536);
 std::string webauthn_base64url_encode(const std::string& raw);
 std::string webauthn_build_client_data_json(
     const std::string& challenge_b64url,

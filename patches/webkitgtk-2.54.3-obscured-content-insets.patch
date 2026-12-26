@@ -1,0 +1,624 @@
+--- a/Source/WebCore/page/LocalFrameView.cpp
++++ b/Source/WebCore/page/LocalFrameView.cpp
+@@ -2547,7 +2547,7 @@
+             if (candidateType != IsHiddenOrTransparent) {
+                 if (ancestor->hasBackdropFilter())
+                     foundBackdropFilter = true;
+-                else if (auto color = primaryBackgroundColorForRenderer(side, ancestor); color.isVisible()) {
++                if (auto color = primaryBackgroundColorForRenderer(side, ancestor); color.isVisible()) {
+                     if (!primaryBackgroundColor.isVisible())
+                         primaryBackgroundColor = WTF::move(color);
+                     else if (primaryBackgroundColor != color)
+@@ -2648,11 +2648,17 @@
+     static constexpr auto minimumOpacityThresholdToClampToSolidColor = 0.75;
+ 
+     auto pageBackgroundColor = page->pageExtendedBackgroundColor();
++    if (!pageBackgroundColor.isValid())
++        pageBackgroundColor = page->underPageBackgroundColorOverride();
++    if (!pageBackgroundColor.isValid())
++        pageBackgroundColor = documentBackgroundColor();
++    if (!pageBackgroundColor.isValid())
++        pageBackgroundColor = baseBackgroundColor();
+     auto blendAgainstPageBackground = [pageBackgroundColor](const Color& color) {
+         if (color.isOpaque())
+             return color;
+ 
+-        return blendSourceOver(pageBackgroundColor, color);
++        return blendSourceOver(pageBackgroundColor, color).colorWithAlpha(1);
+     };
+ 
+     for (auto side : sides) {
+@@ -2665,10 +2671,12 @@
+ 
+         containers.setAt(side, *result.container);
+ 
++#if PLATFORM(COCOA)
+         if (result.foundBackdropFilter) {
+             edges.colors.setAt(side, PredominantColorType::Multiple);
+             continue;
+         }
++#endif
+ 
+         bool preferExistingColor = result.isDimmingLayer || result.isViewportSized || result.isSidebar;
+         if (preferExistingColor && page->fixedContainerEdges().hasFixedEdge(side)) {
+@@ -3804,6 +3812,9 @@
+             renderView->compositor().frameViewDidScroll();
+     }
+ 
++    if (m_frame->isMainFrame() && page && obscuredContentInsets().top() > 0 && oldPosition.y() != newPosition.y())
++        page->chrome().client().setNeedsFixedContainerEdgesUpdate();
++
+     LOG_WITH_STREAM(Scrolling, stream << "LocalFrameView " << this << " scrollPositionChanged from " << oldPosition << " to " << newPosition << " (scale " << frameScaleFactor() << " )");
+ 
+     updateLayoutViewport();
+--- a/Source/WebCore/page/Page.cpp
++++ b/Source/WebCore/page/Page.cpp
+@@ -3706,15 +3706,17 @@
+ 
+     scheduleRenderingUpdate({ });
+ 
+-#if HAVE(RUBBER_BANDING)
+     RefPtr localMainFrame = this->localMainFrame();
+     if (RefPtr frameView = localMainFrame ? localMainFrame->view() : nullptr) {
+         if (CheckedPtr renderView = frameView->renderView()) {
+-            if (renderView->usesCompositing())
++            if (renderView->usesCompositing()) {
++#if HAVE(RUBBER_BANDING)
+                 protect(renderView->compositor())->updateLayerForOverhangAreasBackgroundColor();
++#endif // HAVE(RUBBER_BANDING)
++                protect(renderView->compositor())->updateOverflowControlsHostLayerBackground();
++            }
+         }
+     }
+-#endif // HAVE(RUBBER_BANDING)
+ }
+ 
+ // These are magical constants that might be tweaked over time.
+@@ -5456,6 +5458,7 @@
+         auto maximumOffset = frameView->maximumScrollOffset();
+ 
+         bool canSampleTopEdge = settings().topContentInsetBackgroundCanChangeAfterScrolling()
++            || frameView->obscuredContentInsets().top() > 0
+             || (!frameView->wasEverScrolledExplicitlyByUserBelowTopEdge() && !m_userHasInteractedSinceLastPageLoadExcludingForcedUserGestures)
+             || document->parsing();
+ 
+@@ -5489,6 +5492,13 @@
+                 && (side != BoxSide::Bottom || !lastElement->hasTagName(HTMLNames::footerTag)))
+                 continue;
+ 
++            if (side == BoxSide::Top && frameView->obscuredContentInsets().top() > 0) {
++                auto fixedRect = frameView->rectForFixedPositionLayout();
++                auto elemRect = LayoutRect(renderer->absoluteBoundingBoxRect());
++                if (elemRect.isEmpty() || elemRect.y() > fixedRect.y() + 12_lu || elemRect.maxY() <= fixedRect.y())
++                    continue;
++            }
++
+             elements.setAt(side, WTF::move(lastElement));
+             edges.colors.setAt(side, fixedContainerEdges().colors.at(side));
+         }
+@@ -5496,6 +5506,9 @@
+ 
+     m_fixedContainerEdgesAndElements = std::make_pair(makeUniqueRef<FixedContainerEdges>(WTF::move(edges)), WTF::move(elements));
+ 
++    if (CheckedPtr renderView = frameView->renderView(); renderView && renderView->usesCompositing())
++        renderView->compositor().updateTopFixedColorExtensionLayer();
++
+ #if HAVE(RUBBER_BANDING)
+     auto topOverhangColor = fixedContainerEdges().predominantColor(BoxSide::Top);
+     if (RefPtr layer = frameView->setWantsLayerForTopOverhangColorExtension(topOverhangColor.isVisible())) {
+--- a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeFrameScrollingNodeCoordinated.cpp
++++ b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeFrameScrollingNodeCoordinated.cpp
+@@ -122,12 +122,9 @@
+ 
+     auto contentInsets = obscuredContentInsets();
+     if (m_insetClipLayer && m_rootContentsLayer) {
+-        FloatPoint insetClipPosition;
+-        {
+-            Locker locker { m_insetClipLayer->lock() };
+-            insetClipPosition = LocalFrameView::insetClipLayerRect(scrollPosition, totalContentsSize(), contentInsets, sizeForVisibleContent()).location();
+-        }
+-        m_insetClipLayer->setPositionForScrolling(insetClipPosition);
++        auto insetClipRect = LocalFrameView::insetClipLayerRect(scrollPosition, totalContentsSize(), contentInsets, sizeForVisibleContent());
++        m_insetClipLayer->setPositionForScrolling(insetClipRect.location());
++        m_insetClipLayer->setSizeForScrolling(insetClipRect.size());
+         auto rootContentsPosition = LocalFrameView::positionForRootContentLayer(scrollPosition, scrollOrigin(), contentInsets, headerHeight());
+         m_rootContentsLayer->setPositionForScrolling(rootContentsPosition);
+         if (m_contentShadowLayer)
+--- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
+@@ -31,6 +31,7 @@
+ #include "FontDescription.h"
+ #include "StyleFontSizeFunctions.h"
+ #include <wtf/Assertions.h>
++#include <wtf/NeverDestroyed.h>
+ #include <wtf/text/CString.h>
+ #include <wtf/text/CharacterProperties.h>
+ #include <wtf/unicode/CharacterNames.h>
+@@ -223,6 +224,13 @@
+         return SystemSettings::singleton().defaultSystemFont();
+ #endif
+ 
++    if (family == "ui-monospace"_s)
++        return "monospace"_s;
++    if (family == "ui-serif"_s)
++        return "serif"_s;
++    if (family == "ui-rounded"_s)
++        return "sans-serif"_s;
++
+     // If we're creating a fallback font (e.g. "-webkit-monospace"), convert the name into
+     // the fallback name (like "monospace") that fontconfig understands.
+     if (family.length() && !family.startsWith("-webkit-"_s))
+@@ -408,6 +416,26 @@
+         || family == "-apple-system-font";
+ }
+ 
++#if !OS(ANDROID) && !PLATFORM(WIN)
++static bool isGenericOrSystemFamily(const String& familyName, const AtomString& rawFamily)
++{
++    if (equalLettersIgnoringASCIICase(familyName, "serif"_s)
++        || equalLettersIgnoringASCIICase(familyName, "sans-serif"_s)
++        || equalLettersIgnoringASCIICase(familyName, "monospace"_s)
++        || equalLettersIgnoringASCIICase(familyName, "cursive"_s)
++        || equalLettersIgnoringASCIICase(familyName, "fantasy"_s)
++        || equalLettersIgnoringASCIICase(familyName, "math"_s))
++        return true;
++#if PLATFORM(GTK) || (PLATFORM(WPE) && ENABLE(WPE_PLATFORM))
++    if (isSystemUIFamilyFont(rawFamily))
++        return true;
++#else
++    UNUSED_PARAM(rawFamily);
++#endif
++    return false;
++}
++#endif
++
+ std::unique_ptr<FontPlatformData> FontCache::createFontPlatformData(const FontDescription& fontDescription, const AtomString& family, const FontCreationContext& fontCreationContext, OptionSet<FontLookupOptions> options)
+ {
+     if (isUnsupportedFamilyFont(family))
+@@ -418,6 +446,30 @@
+     if (!typeface)
+         return nullptr;
+ 
++#if !OS(ANDROID) && !PLATFORM(WIN)
++    // Reject untargeted strong Fontconfig fallback matches (e.g. distro rules that
++    // append a strong fallback family to every pattern) for uninstalled named families,
++    // so CSS font-family stacks continue walking to ui-monospace / monospace / sans-serif.
++    if (!familyName.isEmpty() && !isGenericOrSystemFamily(familyName, family)) {
++        static NeverDestroyed<String> unknownFamilyFallback {
++            [&]() -> String {
++                if (auto sentinel = fontManager().matchFamilyStyle("__webkit_nonexistent_family_sentinel__", SkFontStyle::Normal())) {
++                    SkString sentinelName;
++                    sentinel->getFamilyName(&sentinelName);
++                    return String::fromUTF8(sentinelName.data());
++                }
++                return emptyString();
++            }()
++        };
++        if (!unknownFamilyFallback->isEmpty() && !equalIgnoringASCIICase(familyName, unknownFamilyFallback.get())) {
++            SkString matchedName;
++            typeface->getFamilyName(&matchedName);
++            if (equalIgnoringASCIICase(String::fromUTF8(matchedName.data()), unknownFamilyFallback.get()))
++                return nullptr;
++        }
++    }
++#endif
++
+     auto size = fontDescription.adjustedSizeForFontFace(fontCreationContext.sizeAdjust());
+     auto features = computeFeatures(fontDescription, fontCreationContext);
+     auto [syntheticBold, syntheticOblique] = computeSynthesisProperties(*typeface, fontDescription, options);
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.cpp
+@@ -249,6 +249,12 @@
+     notifyCompositionRequired();
+ }
+ 
++void CoordinatedPlatformLayer::setSizeForScrolling(const FloatSize& size)
++{
++    Locker locker { m_lock };
++    m_pendingState.sizeForScrolling = size;
++}
++
+ const FloatSize& CoordinatedPlatformLayer::size() const
+ {
+     assertIsHeld(m_lock);
+@@ -983,7 +989,7 @@
+ void CoordinatedPlatformLayer::flushPendingState()
+ {
+     Locker locker { m_lock };
+-    if (!m_pendingState.position && !m_pendingState.boundsOrigin && !m_pendingState.positionForScrolling && !m_pendingState.boundsOriginForScrolling)
++    if (!m_pendingState.position && !m_pendingState.boundsOrigin && !m_pendingState.positionForScrolling && !m_pendingState.boundsOriginForScrolling && !m_pendingState.sizeForScrolling)
+         return;
+ 
+     std::optional<FloatPoint> position;
+@@ -1000,6 +1006,10 @@
+     } else if (m_pendingState.boundsOrigin)
+         boundsOrigin = *std::exchange(m_pendingState.boundsOrigin, std::nullopt);
+ 
++    std::optional<FloatSize> sizeForScrolling;
++    if (m_pendingState.sizeForScrolling)
++        sizeForScrolling = *std::exchange(m_pendingState.sizeForScrolling, std::nullopt);
++
+     bool requireComposition = false;
+     if (position && m_position != *position) {
+         m_position = *position;
+@@ -1013,6 +1023,12 @@
+         requireComposition = true;
+     }
+ 
++    if (sizeForScrolling && m_size != *sizeForScrolling) {
++        m_size = *sizeForScrolling;
++        m_pendingChanges.add(Change::SizeForScrolling);
++        requireComposition = true;
++    }
++
+     if (requireComposition)
+         notifyCompositionRequired();
+ }
+@@ -1024,7 +1040,7 @@
+         return;
+ 
+     Locker locker { m_lock };
+-    if (!m_pendingChanges.containsAny({ Change::Position, Change::BoundsOrigin }))
++    if (!m_pendingChanges.containsAny({ Change::Position, Change::BoundsOrigin, Change::SizeForScrolling }))
+         return;
+ 
+     auto applyPositionChanges = [this](auto& layer) {
+@@ -1038,6 +1054,11 @@
+             layer.setBoundsOrigin(m_boundsOrigin);
+             m_pendingChanges.remove(Change::BoundsOrigin);
+         }
++
++        if (m_pendingChanges.contains(Change::SizeForScrolling)) {
++            layer.setSize(m_size);
++            m_pendingChanges.remove(Change::SizeForScrolling);
++        }
+     };
+ 
+ #if USE(SKIA)
+--- a/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
++++ b/Source/WebCore/platform/graphics/texmap/coordinated/CoordinatedPlatformLayer.h
+@@ -126,6 +126,7 @@
+     void setAnchorPoint(FloatPoint3D&&) WTF_REQUIRES_LOCK(m_lock);
+     const FloatPoint3D& anchorPoint() const WTF_REQUIRES_LOCK(m_lock);
+     void setSize(FloatSize&&) WTF_REQUIRES_LOCK(m_lock);
++    void setSizeForScrolling(const FloatSize&);
+     const FloatSize& size() const WTF_REQUIRES_LOCK(m_lock);
+     FloatRect bounds() const WTF_REQUIRES_LOCK(m_lock);
+ 
+@@ -267,6 +268,7 @@
+         Preserves3D,
+         Replica,
+         Size,
++        SizeForScrolling,
+         Transform,
+     };
+ 
+@@ -356,6 +358,7 @@
+         std::optional<FloatPoint> positionForScrolling;
+         std::optional<FloatPoint> boundsOrigin;
+         std::optional<FloatPoint> boundsOriginForScrolling;
++        std::optional<FloatSize> sizeForScrolling;
+     } m_pendingState WTF_GUARDED_BY_LOCK(m_lock);
+ };
+ 
+--- a/Source/WebCore/rendering/RenderLayerCompositor.cpp
++++ b/Source/WebCore/rendering/RenderLayerCompositor.cpp
+@@ -573,6 +573,7 @@
+     GraphicsLayer::unparentAndClear(m_scrolledContentsLayer);
+ 
+     GraphicsLayer::unparentAndClear(m_overflowControlsHostLayer);
++    GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
+ 
+     GraphicsLayer::unparentAndClear(m_layerForHorizontalScrollbar);
+     GraphicsLayer::unparentAndClear(m_layerForVerticalScrollbar);
+@@ -2894,6 +2895,7 @@
+     auto layerRect = insetClipLayerRect();
+     layerForClipping->setSize(layerRect.size());
+     layerForClipping->setPosition(layerRect.location());
++    updateOverflowControlsHostLayerBackground();
+ 
+ #if ENABLE(SCROLLING_THREAD)
+     if (layerForClipping == m_clipLayer) {
+@@ -5005,6 +5007,92 @@
+         rootContentsLayer->setBackgroundColor(Color());
+ }
+ 
++void RenderLayerCompositor::updateOverflowControlsHostLayerBackground()
++{
++    if (!m_overflowControlsHostLayer || !isMainFrameCompositor())
++        return;
++
++    Ref frameView = m_renderView.frameView();
++    auto obscuredInsets = frameView->obscuredContentInsets();
++    const bool hasObscuredInsets = obscuredInsets.top() > 0 || obscuredInsets.right() > 0 || obscuredInsets.bottom() > 0 || obscuredInsets.left() > 0;
++    if (!hasObscuredInsets || m_viewBackgroundIsTransparent) {
++        m_overflowControlsHostLayer->setBackgroundColor(Color());
++        m_overflowControlsHostLayer->setContentsToSolidColor(Color());
++        m_overflowControlsHostLayer->setContentsRect({ });
++        m_overflowControlsHostLayer->setContentsOpaque(false);
++        m_overflowControlsHostLayer->setSize({ });
++        updateTopFixedColorExtensionLayer();
++        return;
++    }
++
++    Color backgroundColor = page().underPageBackgroundColorOverride();
++    if (!backgroundColor.isValid())
++        backgroundColor = m_viewBackgroundColor;
++    if (!backgroundColor.isValid())
++        backgroundColor = frameView->documentBackgroundColor();
++    if (!backgroundColor.isValid())
++        backgroundColor = frameView->baseBackgroundColor();
++
++    FloatSize visibleSize = frameView->sizeForVisibleContent();
++    m_overflowControlsHostLayer->setSize(visibleSize);
++    m_overflowControlsHostLayer->setContentsRect({ { }, visibleSize });
++    m_overflowControlsHostLayer->setBackgroundColor(backgroundColor);
++    m_overflowControlsHostLayer->setContentsToSolidColor(backgroundColor);
++    m_overflowControlsHostLayer->setContentsOpaque(backgroundColor.isOpaque());
++    updateTopFixedColorExtensionLayer();
++}
++
++void RenderLayerCompositor::updateTopFixedColorExtensionLayer()
++{
++    if (!m_overflowControlsHostLayer || !isMainFrameCompositor()) {
++        GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
++        return;
++    }
++
++    Ref frameView = m_renderView.frameView();
++    float topInset = frameView->obscuredContentInsets().top();
++    const auto& fixedEdges = page().fixedContainerEdges();
++    if (topInset <= 0 || !fixedEdges.hasFixedEdge(BoxSide::Top) || m_viewBackgroundIsTransparent) {
++        GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
++        return;
++    }
++
++    Color topFixedColor = fixedEdges.predominantColor(BoxSide::Top);
++    if (!topFixedColor.isValid() || !topFixedColor.isVisible())
++        topFixedColor = page().underPageBackgroundColorOverride();
++    if (!topFixedColor.isValid() || !topFixedColor.isVisible())
++        topFixedColor = m_viewBackgroundColor;
++    if (!topFixedColor.isValid() || !topFixedColor.isVisible())
++        topFixedColor = frameView->documentBackgroundColor();
++    if (!topFixedColor.isValid() || !topFixedColor.isVisible())
++        topFixedColor = frameView->baseBackgroundColor();
++    if (!topFixedColor.isValid() || !topFixedColor.isVisible()) {
++        GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
++        return;
++    }
++
++    topFixedColor = topFixedColor.colorWithAlpha(1);
++
++    if (!m_layerForTopFixedColorExtension) {
++        m_layerForTopFixedColorExtension = GraphicsLayer::create(graphicsLayerFactory(), *this);
++        m_layerForTopFixedColorExtension->setName(MAKE_STATIC_STRING_IMPL("top fixed color extension"));
++        m_layerForTopFixedColorExtension->setDrawsContent(false);
++        m_layerForTopFixedColorExtension->setAnchorPoint({ });
++        if (RefPtr clipLayer = layerForClipping())
++            RefPtr { m_overflowControlsHostLayer }->addChildAbove(*m_layerForTopFixedColorExtension, clipLayer.get());
++        else
++            RefPtr { m_overflowControlsHostLayer }->addChild(*m_layerForTopFixedColorExtension);
++    }
++
++    FloatSize extensionSize { static_cast<float>(frameView->sizeForVisibleContent().width()), topInset };
++    m_layerForTopFixedColorExtension->setPosition({ });
++    m_layerForTopFixedColorExtension->setSize(extensionSize);
++    m_layerForTopFixedColorExtension->setContentsRect({ { }, extensionSize });
++    m_layerForTopFixedColorExtension->setBackgroundColor(topFixedColor);
++    m_layerForTopFixedColorExtension->setContentsToSolidColor(topFixedColor);
++    m_layerForTopFixedColorExtension->setContentsOpaque(true);
++}
++
+ void RenderLayerCompositor::rootBackgroundColorOrTransparencyChanged()
+ {
+     if (!usesCompositing())
+@@ -5036,7 +5124,8 @@
+ #endif
+         updateRootContentsLayerBackgroundColor();
+     }
+-    
++
++    updateOverflowControlsHostLayerBackground();
+     rootLayerConfigurationChanged();
+ }
+ 
+@@ -5200,6 +5289,7 @@
+             // Create a layer to host the clipping layer and the overflow controls layers.
+             m_overflowControlsHostLayer = GraphicsLayer::create(graphicsLayerFactory(), *this);
+             m_overflowControlsHostLayer->setName(MAKE_STATIC_STRING_IMPL("overflow controls host"));
++            m_overflowControlsHostLayer->setAnchorPoint({ });
+ 
+             m_scrolledContentsLayer = GraphicsLayer::create(graphicsLayerFactory(), *this, GraphicsLayer::Type::ScrolledContents);
+             m_scrolledContentsLayer->setName(MAKE_STATIC_STRING_IMPL("frame scrolled contents"));
+@@ -5242,6 +5332,7 @@
+         }
+     } else {
+         if (m_overflowControlsHostLayer) {
++            GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
+             GraphicsLayer::unparentAndClear(m_overflowControlsHostLayer);
+             GraphicsLayer::unparentAndClear(m_clipLayer);
+             GraphicsLayer::unparentAndClear(m_scrollContainerLayer);
+@@ -5291,6 +5382,7 @@
+     }
+ 
+     if (m_overflowControlsHostLayer) {
++        GraphicsLayer::unparentAndClear(m_layerForTopFixedColorExtension);
+         GraphicsLayer::unparentAndClear(m_overflowControlsHostLayer);
+         GraphicsLayer::unparentAndClear(m_clipLayer);
+         GraphicsLayer::unparentAndClear(m_scrollContainerLayer);
+--- a/Source/WebCore/rendering/RenderLayerCompositor.h
++++ b/Source/WebCore/rendering/RenderLayerCompositor.h
+@@ -384,6 +384,8 @@
+ #endif // HAVE(RUBBER_BANDING)
+ 
+     void updateRootContentsLayerBackgroundColor();
++    void updateOverflowControlsHostLayerBackground();
++    void updateTopFixedColorExtensionLayer();
+ 
+     ViewportConstrainedSublayers viewportConstrainedSublayers(const RenderLayer&, const RenderLayer* compositingAncestor) const;
+ 
+@@ -671,6 +673,7 @@
+ 
+     // Enclosing layer for overflow controls and the clipping layer
+     RefPtr<GraphicsLayer> m_overflowControlsHostLayer;
++    RefPtr<GraphicsLayer> m_layerForTopFixedColorExtension;
+ 
+     // Layers for overflow controls
+     RefPtr<GraphicsLayer> m_layerForHorizontalScrollbar;
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -6154,3 +6154,50 @@
+     return webView->priv->pageIcons.get();
+ }
+ #endif
++
++void webkit_web_view_set_obscured_content_insets(WebKitWebView* webView, gdouble top, gdouble right, gdouble bottom, gdouble left)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    Ref page = getPage(webView);
++    page->setObscuredContentInsets({
++        static_cast<float>(std::max(0.0, top)),
++        static_cast<float>(std::max(0.0, right)),
++        static_cast<float>(std::max(0.0, bottom)),
++        static_cast<float>(std::max(0.0, left))
++    });
++}
++
++void webkit_web_view_get_obscured_content_insets(WebKitWebView* webView, gdouble* top, gdouble* right, gdouble* bottom, gdouble* left)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    Ref page = getPage(webView);
++    auto insets = page->obscuredContentInsets();
++    if (top)
++        *top = insets.top();
++    if (right)
++        *right = insets.right();
++    if (bottom)
++        *bottom = insets.bottom();
++    if (left)
++        *left = insets.left();
++}
++
++void webkit_web_view_set_top_content_inset(WebKitWebView* webView, gdouble topInset)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    Ref page = getPage(webView);
++    auto insets = page->obscuredContentInsets();
++    insets.setTop(static_cast<float>(std::max(0.0, topInset)));
++    page->setObscuredContentInsets(insets);
++}
++
++gdouble webkit_web_view_get_top_content_inset(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), 0.0);
++
++    Ref page = getPage(webView);
++    return page->obscuredContentInsets().top();
++}
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+@@ -832,8 +832,35 @@
+ WEBKIT_API void
+ webkit_web_view_get_background_color                 (WebKitWebView             *web_view,
+                                                       GdkRGBA                   *rgba);
++
++WEBKIT_API void
++webkit_web_view_set_under_page_background_color      (WebKitWebView             *web_view,
++                                                      const GdkRGBA             *rgba);
+ #endif
+ 
++#define WEBKIT_HAS_OBSCURED_CONTENT_INSETS 1
++
++WEBKIT_API void
++webkit_web_view_set_obscured_content_insets          (WebKitWebView             *web_view,
++                                                      gdouble                    top,
++                                                      gdouble                    right,
++                                                      gdouble                    bottom,
++                                                      gdouble                    left);
++
++WEBKIT_API void
++webkit_web_view_get_obscured_content_insets          (WebKitWebView             *web_view,
++                                                      gdouble                   *top,
++                                                      gdouble                   *right,
++                                                      gdouble                   *bottom,
++                                                      gdouble                   *left);
++
++WEBKIT_API void
++webkit_web_view_set_top_content_inset                (WebKitWebView             *web_view,
++                                                      gdouble                    top_inset);
++
++WEBKIT_API gdouble
++webkit_web_view_get_top_content_inset                (WebKitWebView             *web_view);
++
+ #if PLATFORM(WPE)
+ WEBKIT_API void
+ webkit_web_view_set_background_color                 (WebKitWebView               *web_view,
+--- a/Source/WebKit/UIProcess/API/gtk/WebKitWebViewGtk.cpp
++++ b/Source/WebKit/UIProcess/API/gtk/WebKitWebViewGtk.cpp
+@@ -472,6 +472,17 @@
+     *rgba = WebKit::colorToGdkRGBA(page.backgroundColor().value_or(WebCore::Color::white));
+ }
+ 
++void webkit_web_view_set_under_page_background_color(WebKitWebView* webView, const GdkRGBA* rgba)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    auto& page = *webkitWebViewBaseGetPage(reinterpret_cast<WebKitWebViewBase*>(webView));
++    if (rgba)
++        page.setUnderPageBackgroundColorOverride(WebKit::gdkRGBAToColor(*rgba));
++    else
++        page.setUnderPageBackgroundColorOverride(WebCore::Color());
++}
++
+ /**
+  * webkit_web_view_get_theme_color:
+  * @web_view: a #WebKitWebView
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
+@@ -182,6 +182,7 @@
+     page->updateRendering();
+     page->flushPendingEditorStateUpdate();
+     page->flushPendingThemeColorChange();
++    page->updateFixedContainerEdgesIfNeeded();
+ 
+     if (m_overlayCompositingLayer)
+         m_overlayCompositingLayer->flushCompositingState(visibleContentsRect());
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -8468,6 +8468,23 @@
+ }
+ #endif
+ 
++void WebPage::updateFixedContainerEdgesIfNeeded()
++{
++    if (!m_needsFixedContainerEdgesUpdate)
++        return;
++
++    m_needsFixedContainerEdgesUpdate = false;
++
++    RefPtr page = m_page.get();
++    if (!page)
++        return;
++
++    RefPtr mainFrame = page->localMainFrame();
++    RefPtr frameView = mainFrame ? mainFrame->view() : nullptr;
++    if (frameView && frameView->obscuredContentInsets().top() > 0)
++        page->updateFixedContainerEdges({ WebCore::BoxSide::Top });
++}
++
+ void WebPage::flushPendingPageExtendedBackgroundColorChange()
+ {
+     if (!m_pendingPageExtendedBackgroundColorChange)
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -2196,6 +2196,7 @@
+     bool shouldSendConsoleLogsToUIProcessForTesting() const { return m_shouldSendConsoleLogsToUIProcessForTesting; }
+ 
+     void setNeedsFixedContainerEdgesUpdate() { m_needsFixedContainerEdgesUpdate = true; }
++    void updateFixedContainerEdgesIfNeeded();
+ 
+     RefPtr<WebCore::MediaSessionManagerInterface> mediaSessionManager() const;
+     WebCore::MediaSessionManagerInterface* NODELETE mediaSessionManagerIfExists() const;

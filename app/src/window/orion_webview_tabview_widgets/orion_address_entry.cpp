@@ -1169,13 +1169,26 @@ static void
 sync_popover_width(OrionAddressEntry* self)
 {
     if (!self->omnibox_list) return;
-    int entry_width = gtk_widget_get_width(GTK_WIDGET(self));
-    if (entry_width <= 0) {
-        entry_width = 480;
+    // Measure the outer address_entry_overlay pill width (padding: 0), NOT #address-entry's
+    // padded content box (which is 76px narrower), and make the omnibox results box generously
+    // wider than the URL pill so long titles & URLs have room to breathe.
+    GtkWidget* pill = gtk_widget_get_parent(GTK_WIDGET(self));
+    int pill_width = pill ? gtk_widget_get_width(pill) : 0;
+    if (pill_width <= 0) {
+        pill_width = gtk_widget_get_width(GTK_WIDGET(self)) + 76;
     }
-    // Subtract popover horizontal border + contents padding (2 * (1px + 6px) = 14px)
-    // so the outer popover matches #address-entry width exactly (both min and max).
-    int list_width = std::max(entry_width - 14, 240);
+    if (pill_width <= 76) {
+        pill_width = 580;
+    }
+    int target_outer_width = std::max(pill_width + 120, 740);
+    if (GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self)); root && GTK_IS_WIDGET(root)) {
+        int win_width = gtk_widget_get_width(GTK_WIDGET(root));
+        if (win_width > 360) {
+            target_outer_width = std::min(target_outer_width, win_width - 48);
+        }
+    }
+    // Subtract popover horizontal border + contents padding (2 * (1px + 6px) = 14px).
+    int list_width = std::max(target_outer_width - 14, 320);
     gtk_widget_set_size_request(GTK_WIDGET(self->omnibox_list), list_width, -1);
     if (self->omnibox_clamp) {
         adw_clamp_set_maximum_size(self->omnibox_clamp, list_width);

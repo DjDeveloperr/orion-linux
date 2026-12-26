@@ -850,9 +850,9 @@ orion_webview_tab_content_show_widget(OrionWebviewTabContent* content, GtkWidget
     //will inherently cause a rerun of the layout engine
     gtk_widget_set_parent(widget, GTK_WIDGET(content));
 
-    if(!content->is_on_custom_widget)
+    if(content->content_webview)
     {
-        if(content->content_webview)
+        if(!content->is_on_custom_widget)
         {
             // Keep the live WebKitWebProcess & BFCache intact so going forward returns
             // instantaneously without force-reloading the page; only pause active media.
@@ -861,10 +861,10 @@ orion_webview_tab_content_show_widget(OrionWebviewTabContent* content, GtkWidget
                 "document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(_){}});",
                 -1, nullptr, nullptr, nullptr, nullptr, nullptr
             );
-            gtk_widget_set_visible(GTK_WIDGET(content->content_webview), false);
         }
-        orion_webview_tab_content_hide_reader_mode_webview(content);
+        gtk_widget_set_visible(GTK_WIDGET(content->content_webview), false);
     }
+    orion_webview_tab_content_hide_reader_mode_webview(content);
     
     content->is_on_custom_widget = true;
 

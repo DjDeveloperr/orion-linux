@@ -9,11 +9,21 @@ get_webauthn_bridge_script()
 (() => {
   'use strict';
 
-  if (window.top !== window) return;
   const loc = window.location;
   if (!loc) return;
   const isSecureLocalhost = loc.protocol === 'http:' && loc.hostname === 'localhost';
   if (loc.protocol !== 'https:' && !isSecureLocalhost) return;
+
+  // Allow top-level documents and same-origin iframes (cross-origin iframes need explicit policy).
+  let isCrossOriginFrame = false;
+  if (window.top !== window) {
+    try {
+      isCrossOriginFrame = (window.top.location.origin !== loc.origin);
+    } catch (_) {
+      isCrossOriginFrame = true;
+    }
+    if (isCrossOriginFrame) return;
+  }
 
   const handlers = window.webkit && window.webkit.messageHandlers;
   if (!handlers || !handlers.orionWebAuthn) return;
@@ -36,7 +46,9 @@ get_webauthn_bridge_script()
   }
 
   function toUint8Array(source) {
-    if (source instanceof ArrayBuffer) {
+    if (!source) return null;
+    if (source instanceof ArrayBuffer ||
+        Object.prototype.toString.call(source) === '[object ArrayBuffer]') {
       return new Uint8Array(source);
     }
     if (ArrayBuffer.isView(source)) {
@@ -71,6 +83,16 @@ get_webauthn_bridge_script()
     return bytes.buffer;
   }
 
+  class OrionCredential {
+    constructor(id, type) {
+      Object.defineProperties(this, {
+        id: { value: id, enumerable: true, writable: false },
+        type: { value: type, enumerable: true, writable: false },
+      });
+    }
+    get [Symbol.toStringTag]() { return 'Credential'; }
+  }
+
   class OrionAuthenticatorResponse {
     constructor(clientDataJSON) {
       Object.defineProperty(this, 'clientDataJSON', {
@@ -79,6 +101,7 @@ get_webauthn_bridge_script()
         writable: false,
       });
     }
+    get [Symbol.toStringTag]() { return 'AuthenticatorResponse'; }
   }
 
   class OrionAuthenticatorAssertionResponse extends OrionAuthenticatorResponse {
@@ -90,21 +113,27 @@ get_webauthn_bridge_script()
         userHandle: { value: userHandle, enumerable: true, writable: false },
       });
     }
+    get [Symbol.toStringTag]() { return 'AuthenticatorAssertionResponse'; }
   }
 
-  class OrionPublicKeyCredential {
+  class OrionAuthenticatorAttestationResponse extends OrionAuthenticatorResponse {
+    get [Symbol.toStringTag]() { return 'AuthenticatorAttestationResponse'; }
+  }
+
+  class OrionPublicKeyCredential extends OrionCredential {
     constructor(id, rawId, response, rawStrings, authenticatorAttachment, clientExtensionResults) {
+      super(id, 'public-key');
       const attachment = authenticatorAttachment === 'cross-platform' ? 'cross-platform' : 'platform';
       Object.defineProperties(this, {
-        id: { value: id, enumerable: true, writable: false },
         rawId: { value: rawId, enumerable: true, writable: false },
-        type: { value: 'public-key', enumerable: true, writable: false },
         authenticatorAttachment: { value: attachment, enumerable: true, writable: false },
         response: { value: response, enumerable: true, writable: false },
       });
       this._rawStrings = rawStrings;
       this._clientExtensionResults = clientExtensionResults || {};
     }
+
+    get [Symbol.toStringTag]() { return 'PublicKeyCredential'; }
 
     getClientExtensionResults() {
       return Object.assign({}, this._clientExtensionResults);
@@ -137,6 +166,21 @@ get_webauthn_bridge_script()
       return Promise.resolve(false);
     }
 
+    static getClientCapabilities() {
+      return OrionPublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
+        .then((avail) => ({
+          conditionalCreate: false,
+          conditionalGet: false,
+          hybridTransport: false,
+          passkeyPlatformAuthenticator: avail,
+          userVerifyingPlatformAuthenticator: avail,
+          relatedOrigins: false,
+          signalAllAcceptedCredentials: false,
+          signalCurrentUserDetails: false,
+          signalUnknownCredential: false,
+        }));
+    }
+
     static parseRequestOptionsFromJSON(optionsJSON) {
       if (!optionsJSON || typeof optionsJSON !== 'object') {
         throw new TypeError('Invalid PublicKeyCredentialRequestOptionsJSON');
@@ -163,27 +207,32 @@ get_webauthn_bridge_script()
     }
   }
 
-  try {
-    Object.defineProperty(window, 'AuthenticatorResponse', {
-      value: OrionAuthenticatorResponse,
-      configurable: true,
-      writable: true,
-    });
-    Object.defineProperty(window, 'AuthenticatorAssertionResponse', {
-      value: OrionAuthenticatorAssertionResponse,
-      configurable: true,
-      writable: true,
-    });
-    Object.defineProperty(window, 'PublicKeyCredential', {
-      value: OrionPublicKeyCredential,
-      configurable: true,
-      writable: true,
-    });
-  } catch (_) {
-    window.AuthenticatorResponse = OrionAuthenticatorResponse;
-    window.AuthenticatorAssertionResponse = OrionAuthenticatorAssertionResponse;
-    window.PublicKeyCredential = OrionPublicKeyCredential;
+  class OrionCredentialsContainer {
+    get [Symbol.toStringTag]() { return 'CredentialsContainer'; }
   }
+
+  const defineGlobal = (name, val) => {
+    try {
+      Object.defineProperty(window, name, {
+        value: val,
+        configurable: true,
+        writable: true,
+      });
+    } catch (_) {
+      window[name] = val;
+    }
+  };
+
+  if (typeof window.Credential !== 'function') {
+    defineGlobal('Credential', OrionCredential);
+  }
+  if (typeof window.CredentialsContainer !== 'function') {
+    defineGlobal('CredentialsContainer', OrionCredentialsContainer);
+  }
+  defineGlobal('AuthenticatorResponse', OrionAuthenticatorResponse);
+  defineGlobal('AuthenticatorAssertionResponse', OrionAuthenticatorAssertionResponse);
+  defineGlobal('AuthenticatorAttestationResponse', OrionAuthenticatorAttestationResponse);
+  defineGlobal('PublicKeyCredential', OrionPublicKeyCredential);
 
   const existingContainer = navigator.credentials || null;
   const origGet = existingContainer && typeof existingContainer.get === 'function'
@@ -215,6 +264,13 @@ get_webauthn_bridge_script()
     const signal = options.signal || null;
     if (signal && signal.aborted) {
       return Promise.reject(makeAbortError(signal));
+    }
+
+    // Do not pop up a modal prompt for background conditional-mediation autofill requests.
+    if (options.mediation === 'conditional') {
+      return Promise.reject(
+        new DOMException('Conditional mediation is not supported.', 'NotSupportedError')
+      );
     }
 
     const pk = options.publicKey;
@@ -341,12 +397,12 @@ get_webauthn_bridge_script()
     return Promise.reject(new DOMException('Unsupported credential creation request.', 'NotSupportedError'));
   }
 
-  const credentialsContainer = {
+  const credentialsContainer = Object.assign(new OrionCredentialsContainer(), {
     get: credentialsGet,
     create: credentialsCreate,
     store: origStore || (() => Promise.reject(new DOMException('Not supported.', 'NotSupportedError'))),
     preventSilentAccess: origPreventSilentAccess || (() => Promise.resolve()),
-  };
+  });
 
   try {
     if (existingContainer) {

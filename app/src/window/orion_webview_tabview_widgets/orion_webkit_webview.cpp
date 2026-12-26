@@ -2977,6 +2977,10 @@ on_top_bar_color_message_received(
     self->cpp_data.last_bar_bg = bg;
     self->cpp_data.has_last_bar_bg = true;
 
+#ifdef WEBKIT_HAS_OBSCURED_CONTENT_INSETS
+    webkit_web_view_set_under_page_background_color(WEBKIT_WEB_VIEW(self), &bg);
+#endif
+
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
     if (root && MAIN_IS_WINDOW(root)) {
         main_window_apply_webview_bar_background(MAIN_WINDOW(root), WEBKIT_WEB_VIEW(self), &bg);
@@ -3027,6 +3031,7 @@ register_top_bar_color_observer(OrionWebkitWebview* self)
         "};"
         "const sample=()=>{"
         "try{"
+        "if(!document.URL||document.URL==='about:blank')return;"
         "const vw=window.innerWidth||0;"
         "if(vw<20)return;"
         "const hcs=document.documentElement?getComputedStyle(document.documentElement):null;"
@@ -3368,9 +3373,27 @@ on_orion_webkit_webview_load_changed(WebKitWebView* webview, WebKitLoadEvent loa
         OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
         self->cpp_data.page_tweaks_epoch.clear();
         self->cpp_data.sticky_headers_disabled_on_page = false;
+#ifdef WEBKIT_HAS_OBSCURED_CONTENT_INSETS
+        webkit_web_view_set_under_page_background_color(webview, nullptr);
+#endif
+    } else if (load_event == WEBKIT_LOAD_COMMITTED) {
+        sync_webview_page_background_color(webview);
     } else if (load_event == WEBKIT_LOAD_FINISHED) {
         sync_webview_page_background_color(webview);
     }
+}
+
+static void
+on_orion_webkit_webview_root_notify(GtkWidget* widget, GParamSpec* /*pspec*/, gpointer /*user_data*/)
+{
+#ifdef WEBKIT_HAS_OBSCURED_CONTENT_INSETS
+    GtkRoot* root = gtk_widget_get_root(widget);
+    if (root && MAIN_IS_WINDOW(root)) {
+        main_window_sync_trackpad_gestures(MAIN_WINDOW(root));
+    }
+#else
+    (void)widget;
+#endif
 }
 
 static void
@@ -3380,6 +3403,7 @@ orion_webkit_webview_init(OrionWebkitWebview* self)
 
     g_signal_connect(WEBKIT_WEB_VIEW(self), "web-process-terminated", G_CALLBACK(orion_webkit_webview_web_process_terminated), NULL);
     g_signal_connect(WEBKIT_WEB_VIEW(self), "load-changed", G_CALLBACK(on_orion_webkit_webview_load_changed), NULL);
+    g_signal_connect(GTK_WIDGET(self), "notify::root", G_CALLBACK(on_orion_webkit_webview_root_notify), NULL);
 
     GSimpleActionGroup* group = g_simple_action_group_new();
 

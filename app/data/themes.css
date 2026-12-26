@@ -3737,7 +3737,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   background-color: rgba(248, 248, 250, 0.94);
   background-image: none;
   border: 1px solid rgba(0, 0, 0, 0.10);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  box-shadow: none;
   border-radius: 12px;
   margin: 0;
 }
@@ -3752,7 +3752,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   background-color: rgba(20, 20, 23, 0.92);
   background-image: none;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  box-shadow: none;
   border-radius: 12px;
   margin: 0;
 }
