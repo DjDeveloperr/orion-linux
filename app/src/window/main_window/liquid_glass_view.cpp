@@ -1,0 +1,1306 @@
+#include "liquid_glass_view.h"
+#include "libglass.h"
+
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+struct _OrionLiquidGlassView {
+    GtkWidget parent_instance;
+
+    GtkWidget* content;
+    GtkWidget* top_bar;
+
+    gboolean extend_content_to_top_edge;
+    double overscroll_x;
+    double overscroll_y;
+    GdkRGBA overscroll_bg;
+    gboolean has_overscroll_bg;
+
+    float last_reported_bar_h;
+};
+
+enum {
+    PROP_0,
+    PROP_CONTENT,
+    PROP_TOP_BAR,
+    PROP_EXTEND_CONTENT_TO_TOP_EDGE,
+    N_PROPS,
+};
+
+enum {
+    SIG_BAR_HEIGHT_CHANGED,
+    N_SIGNALS,
+};
+
+static GParamSpec* properties[N_PROPS] = {nullptr};
+static guint signals[N_SIGNALS] = {0};
+
+G_DEFINE_TYPE(OrionLiquidGlassView, orion_liquid_glass_view, GTK_TYPE_WIDGET)
+
+namespace {
+
+// Builds a saturation color matrix matching Spotlight's saturate_color(c, amount)
+// (Rec. 709 luma weights: 0.2126, 0.7152, 0.0722)
+graphene_matrix_t
+make_saturation_matrix(float amount)
+{
+    const float inv = 1.0f - amount;
+    const float r = 0.2126f * inv;
+    const float g = 0.7152f * inv;
+    const float b = 0.0722f * inv;
+
+    const float vals[16] = {
+        r + amount, r,          r,          0.0f,
+        g,          g + amount, g,          0.0f,
+        b,          b,          b + amount, 0.0f,
+        0.0f,       0.0f,       0.0f,       1.0f,
+    };
+    graphene_matrix_t m;
+    graphene_matrix_init_from_float(&m, vals);
+    return m;
+}
+
+// Finds the effective visible height of the top bar (tracking GtkRevealer child animations cleanly)
+float
+compute_visible_top_bar_height(OrionLiquidGlassView* self)
+{
+    if (!self->top_bar || !gtk_widget_should_layout(self->top_bar) || !gtk_widget_get_mapped(self->top_bar)) {
+        return 0.0f;
+    }
+
+    // If top_bar is a GtkOverlay wrapping a GtkRevealer (as in main_window.blp), inspect the
+    // revealer's actual allocated bounds so slide-in/slide-out animations shrink the glass seamlessly.
+    GtkWidget* probe = self->top_bar;
+    for (GtkWidget* child = gtk_widget_get_first_child(self->top_bar);
+         child != nullptr;
+         child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_REVEALER(child)) {
+            if (!gtk_revealer_get_child_revealed(GTK_REVEALER(child)) &&
+                !gtk_revealer_get_reveal_child(GTK_REVEALER(child))) {
+                return 0.0f;
+            }
+            probe = child;
+            break;
+        }
+    }
+
+    graphene_rect_t bounds;
+    if (!gtk_widget_compute_bounds(probe, GTK_WIDGET(self), &bounds)) {
+        return 0.0f;
+    }
+    return std::max(0.0f, bounds.origin.y + bounds.size.height);
+}
+
+bool
+is_dark_theme_active(GtkWidget* widget)
+{
+    AdwStyleManager* mgr = adw_style_manager_get_default();
+    if (mgr && adw_style_manager_get_dark(mgr)) {
+        return true;
+    }
+    GtkRoot* root = gtk_widget_get_root(widget);
+    if (root && GTK_IS_WIDGET(root) && gtk_widget_has_css_class(GTK_WIDGET(root), "orion-dark")) {
+        return true;
+    }
+    return false;
+}
+
+void
+maybe_emit_bar_height_changed(OrionLiquidGlassView* self, float bar_h)
+{
+    float rounded = std::round(bar_h);
+    if (std::abs(rounded - self->last_reported_bar_h) >= 1.0f) {
+        self->last_reported_bar_h = rounded;
+        g_signal_emit(self, signals[SIG_BAR_HEIGHT_CHANGED], 0, rounded);
+    }
+}
+
+} // namespace
+
+static void
+orion_liquid_glass_view_measure(
+    GtkWidget* widget,
+    GtkOrientation orientation,
+    int for_size,
+    int* minimum,
+    int* natural,
+    int* minimum_baseline,
+    int* natural_baseline)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(widget);
+    int content_min = 0, content_nat = 0;
+    int top_min = 0, top_nat = 0;
+
+    if (self->content && gtk_widget_should_layout(self->content)) {
+        gtk_widget_measure(self->content, orientation, for_size, &content_min, &content_nat, nullptr, nullptr);
+    }
+    if (self->top_bar && gtk_widget_should_layout(self->top_bar)) {
+        gtk_widget_measure(self->top_bar, orientation, for_size, &top_min, &top_nat, nullptr, nullptr);
+    }
+
+    if (orientation == GTK_ORIENTATION_HORIZONTAL) {
+        *minimum = std::max(content_min, top_min);
+        *natural = std::max(content_nat, top_nat);
+    } else {
+        *minimum = content_min + top_min;
+        *natural = content_nat + top_nat;
+    }
+
+    if (minimum_baseline) *minimum_baseline = -1;
+    if (natural_baseline) *natural_baseline = -1;
+}
+
+static void
+orion_liquid_glass_view_size_allocate(GtkWidget* widget, int width, int height, int baseline)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(widget);
+    int top_height = 0;
+
+    if (self->top_bar && gtk_widget_should_layout(self->top_bar)) {
+        int top_min = 0, top_nat = 0;
+        gtk_widget_measure(self->top_bar, GTK_ORIENTATION_VERTICAL, width, &top_min, &top_nat, nullptr, nullptr);
+        top_height = std::clamp(top_nat, top_min, std::max(height, top_min));
+
+        GtkAllocation top_alloc = {0, 0, width, top_height};
+        gtk_widget_size_allocate(self->top_bar, &top_alloc, -1);
+    }
+
+    if (self->content && gtk_widget_should_layout(self->content)) {
+        // True Safari-style viewport separation: webpage & native scrollbars always
+        // begin cleanly at y = top_height (never obscured under the titlebar, zero DOM
+        // or scrollbar hacks), while snapshot() drives the 0..top_height Liquid Glass
+        // live from the top strip of the webpage right below it.
+        const int content_y = std::clamp(top_height, 0, height);
+        GtkAllocation content_alloc = {
+            0,
+            content_y,
+            width,
+            std::max(0, height - content_y),
+        };
+        gtk_widget_size_allocate(self->content, &content_alloc, baseline);
+    }
+
+    const float visible_h = static_cast<float>(top_height);
+    maybe_emit_bar_height_changed(self, visible_h);
+}
+
+static void
+orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(widget);
+    const float w = static_cast<float>(gtk_widget_get_width(widget));
+    const float h = static_cast<float>(gtk_widget_get_height(widget));
+    if (w <= 0.0f || h <= 0.0f) {
+        return;
+    }
+
+    const bool dark = is_dark_theme_active(widget);
+    const bool has_overscroll = (std::abs(self->overscroll_x) > 0.05 || std::abs(self->overscroll_y) > 0.05);
+    const float bar_h = compute_visible_top_bar_height(self);
+
+    // Seamless page-matched backdrop behind rubberband overscroll & titlebar fallback
+    const GdkRGBA page_bg = self->has_overscroll_bg
+        ? self->overscroll_bg
+        : (dark ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f} : GdkRGBA{1.0f, 1.0f, 1.0f, 1.0f});
+
+    const graphene_rect_t content_rect = GRAPHENE_RECT_INIT(0.0f, bar_h, w, std::max(0.0f, h - bar_h));
+    if (has_overscroll) {
+        gtk_snapshot_append_color(snapshot, &page_bg, &content_rect);
+    }
+
+    // 1. Capture live webpage content cleanly at its natural layout rect (y = bar_h..h)
+    GskRenderNode* content_node = nullptr;
+    if (self->content && gtk_widget_get_visible(self->content)) {
+        GtkSnapshot* content_snap = gtk_snapshot_new();
+        gtk_widget_snapshot_child(widget, self->content, content_snap);
+        content_node = gtk_snapshot_free_to_node(content_snap);
+
+        if (content_node) {
+            if (has_overscroll) {
+                const graphene_point_t delta = GRAPHENE_POINT_INIT(
+                    static_cast<float>(self->overscroll_x),
+                    static_cast<float>(self->overscroll_y));
+                gtk_snapshot_push_clip(snapshot, &content_rect);
+                gtk_snapshot_save(snapshot);
+                gtk_snapshot_translate(snapshot, &delta);
+                gtk_snapshot_append_node(snapshot, content_node);
+                gtk_snapshot_restore(snapshot);
+                gtk_snapshot_pop(snapshot);
+            } else {
+                gtk_snapshot_append_node(snapshot, content_node);
+            }
+        }
+    }
+
+    // 2. Seamless macOS Tahoe Liquid Glass over the titlebar container ONLY
+    // Reflects & blurs the live top strip of self->content (y = bar_h..bar_h+72) seamlessly
+    // across y = bar_h with C0 color continuity, while keeping 100% of webpage headers,
+    // logos, fixed bars, and native scrollbars cleanly below y = bar_h.
+    if (bar_h > 0.5f) {
+        const graphene_rect_t bar_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, bar_h);
+
+        // 2a. Soft ambient elevation shadow cast below the titlebar onto the webpage
+        {
+            const graphene_rect_t shadow_rect = GRAPHENE_RECT_INIT(0.0f, bar_h, w, 6.0f);
+            const graphene_point_t p0 = GRAPHENE_POINT_INIT(0.0f, bar_h);
+            const graphene_point_t p1 = GRAPHENE_POINT_INIT(0.0f, bar_h + 6.0f);
+            const GskColorStop stops[2] = {
+                {0.0f, dark ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.22f} : GdkRGBA{0.0f, 0.0f, 0.0f, 0.07f}},
+                {1.0f, GdkRGBA{0.0f, 0.0f, 0.0f, 0.0f}},
+            };
+            gtk_snapshot_append_linear_gradient(snapshot, &shadow_rect, &p0, &p1, stops, 2);
+        }
+
+        // 2b. Heavy live GPU frosted blur driven directly by content_node below y = bar_h
+        const float content_h = std::max(0.0f, h - bar_h);
+        if (content_node && content_h > 1.0f) {
+            const float margin = 72.0f;
+            const float reflected_h = std::min(content_h, bar_h + margin);
+            const float below_h = std::min(content_h, margin);
+            const float mirror_w = std::min(w, margin);
+
+            // Build a vertically continuous strip covering [bar_h - reflected_h .. bar_h + below_h]
+            // by mirroring the top edge of content_node cleanly upward across y = bar_h.
+            GtkSnapshot* strip_snap = gtk_snapshot_new();
+            {
+                const graphene_rect_t ref_src = GRAPHENE_RECT_INIT(0.0f, bar_h, w, reflected_h);
+                const graphene_point_t ref_pt = GRAPHENE_POINT_INIT(0.0f, 2.0f * bar_h);
+                gtk_snapshot_save(strip_snap);
+                gtk_snapshot_translate(strip_snap, &ref_pt);
+                gtk_snapshot_scale(strip_snap, 1.0f, -1.0f);
+                gtk_snapshot_push_clip(strip_snap, &ref_src);
+                gtk_snapshot_append_node(strip_snap, content_node);
+                gtk_snapshot_pop(strip_snap);
+                gtk_snapshot_restore(strip_snap);
+
+                const graphene_rect_t below_src = GRAPHENE_RECT_INIT(0.0f, bar_h, w, below_h);
+                gtk_snapshot_push_clip(strip_snap, &below_src);
+                gtk_snapshot_append_node(strip_snap, content_node);
+                gtk_snapshot_pop(strip_snap);
+            }
+            GskRenderNode* strip_node = gtk_snapshot_free_to_node(strip_snap);
+
+            gtk_snapshot_push_clip(snapshot, &bar_rect);
+            {
+                const graphene_matrix_t sat_face = make_saturation_matrix(dark ? 1.32f : 1.24f);
+                const graphene_vec4_t zero_offset = *graphene_vec4_zero();
+                gtk_snapshot_push_color_matrix(snapshot, &sat_face, &zero_offset);
+                gtk_snapshot_push_blur(snapshot, 44.0);
+
+                // Safety floor for ultra-short windows where content_h < bar_h + margin
+                const graphene_rect_t pad_bg = GRAPHENE_RECT_INIT(
+                    -margin, -margin, w + margin * 2.0f, bar_h + margin * 2.0f);
+                gtk_snapshot_append_color(snapshot, &page_bg, &pad_bg);
+
+                if (strip_node) {
+                    if (mirror_w > 1.0f) {
+                        const graphene_rect_t left_src = GRAPHENE_RECT_INIT(
+                            0.0f, -margin, mirror_w, bar_h + margin * 2.0f);
+                        gtk_snapshot_save(snapshot);
+                        gtk_snapshot_scale(snapshot, -1.0f, 1.0f);
+                        gtk_snapshot_push_clip(snapshot, &left_src);
+                        gtk_snapshot_append_node(snapshot, strip_node);
+                        gtk_snapshot_pop(snapshot);
+                        gtk_snapshot_restore(snapshot);
+
+                        const graphene_rect_t right_src = GRAPHENE_RECT_INIT(
+                            w - mirror_w, -margin, mirror_w, bar_h + margin * 2.0f);
+                        const graphene_point_t right_pt = GRAPHENE_POINT_INIT(2.0f * w, 0.0f);
+                        gtk_snapshot_save(snapshot);
+                        gtk_snapshot_translate(snapshot, &right_pt);
+                        gtk_snapshot_scale(snapshot, -1.0f, 1.0f);
+                        gtk_snapshot_push_clip(snapshot, &right_src);
+                        gtk_snapshot_append_node(snapshot, strip_node);
+                        gtk_snapshot_pop(snapshot);
+                        gtk_snapshot_restore(snapshot);
+                    }
+                    gtk_snapshot_append_node(snapshot, strip_node);
+                }
+
+                gtk_snapshot_pop(snapshot); // blur
+                gtk_snapshot_pop(snapshot); // color matrix
+            }
+            gtk_snapshot_pop(snapshot); // bar_rect
+
+            if (strip_node) {
+                gsk_render_node_unref(strip_node);
+            }
+        } else {
+            gtk_snapshot_append_color(snapshot, &page_bg, &bar_rect);
+        }
+
+        // 2c. Pure optical smoked-crystal absorption in dark mode (RGB = 0,0,0 so pure
+        // #000000 OLED pages stay exact #000000 with zero gray-blue tint lift)
+        {
+            const graphene_point_t p0 = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+            const graphene_point_t p1 = GRAPHENE_POINT_INIT(0.0f, bar_h);
+            const GskColorStop dark_stops[3] = {
+                {0.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.66f}},
+                {0.55f, GdkRGBA{0.0f, 0.0f, 0.0f, 0.56f}},
+                {1.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.48f}},
+            };
+            const GskColorStop light_stops[3] = {
+                {0.0f,  GdkRGBA{0.99f, 0.99f, 1.00f, 0.72f}},
+                {0.55f, GdkRGBA{0.97f, 0.97f, 0.99f, 0.60f}},
+                {1.0f,  GdkRGBA{0.96f, 0.96f, 0.98f, 0.52f}},
+            };
+            gtk_snapshot_append_linear_gradient(
+                snapshot, &bar_rect, &p0, &p1, dark ? dark_stops : light_stops, 3);
+        }
+
+        // 2d. Delicate top catchlight & crisp 1px bottom hairline matching the sidebar border
+        {
+            const graphene_rect_t top_rim = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, 1.0f);
+            const GdkRGBA top_col = dark
+                ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.06f}
+                : GdkRGBA{1.0f, 1.0f, 1.0f, 0.72f};
+            gtk_snapshot_append_color(snapshot, &top_col, &top_rim);
+
+            const graphene_rect_t bot_rim = GRAPHENE_RECT_INIT(0.0f, std::max(0.0f, bar_h - 1.0f), w, 1.0f);
+            const GdkRGBA bot_col = dark
+                ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.09f}
+                : GdkRGBA{0.0f, 0.0f, 0.0f, 0.08f};
+            gtk_snapshot_append_color(snapshot, &bot_col, &bot_rim);
+        }
+    }
+
+    if (content_node) {
+        gsk_render_node_unref(content_node);
+    }
+
+    // 3. Snapshot floating titlebar controls cleanly on top of the Liquid Glass surface
+    if (self->top_bar && gtk_widget_get_visible(self->top_bar)) {
+        gtk_widget_snapshot_child(widget, self->top_bar, snapshot);
+    }
+}
+
+static void
+orion_liquid_glass_view_dispose(GObject* object)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(object);
+    g_clear_pointer(&self->content, gtk_widget_unparent);
+    g_clear_pointer(&self->top_bar, gtk_widget_unparent);
+    G_OBJECT_CLASS(orion_liquid_glass_view_parent_class)->dispose(object);
+}
+
+static void
+orion_liquid_glass_view_get_property(GObject* object, guint prop_id, GValue* value, GParamSpec* pspec)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(object);
+    switch (prop_id) {
+        case PROP_CONTENT:
+            g_value_set_object(value, self->content);
+            break;
+        case PROP_TOP_BAR:
+            g_value_set_object(value, self->top_bar);
+            break;
+        case PROP_EXTEND_CONTENT_TO_TOP_EDGE:
+            g_value_set_boolean(value, self->extend_content_to_top_edge);
+            break;
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
+            break;
+    }
+}
+
+static void
+orion_liquid_glass_view_set_property(GObject* object, guint prop_id, const GValue* value, GParamSpec* pspec)
+{
+    OrionLiquidGlassView* self = ORION_LIQUID_GLASS_VIEW(object);
+    switch (prop_id) {
+        case PROP_CONTENT:
+            orion_liquid_glass_view_set_content(self, GTK_WIDGET(g_value_get_object(value)));
+            break;
+        case PROP_TOP_BAR:
+            orion_liquid_glass_view_set_top_bar(self, GTK_WIDGET(g_value_get_object(value)));
+            break;
+        case PROP_EXTEND_CONTENT_TO_TOP_EDGE:
+            orion_liquid_glass_view_set_extend_content_to_top_edge(self, g_value_get_boolean(value));
+            break;
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
+            break;
+    }
+}
+
+static void
+orion_liquid_glass_view_class_init(OrionLiquidGlassViewClass* klass)
+{
+    GObjectClass* object_class = G_OBJECT_CLASS(klass);
+    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+
+    object_class->dispose = orion_liquid_glass_view_dispose;
+    object_class->get_property = orion_liquid_glass_view_get_property;
+    object_class->set_property = orion_liquid_glass_view_set_property;
+
+    widget_class->measure = orion_liquid_glass_view_measure;
+    widget_class->size_allocate = orion_liquid_glass_view_size_allocate;
+    widget_class->snapshot = orion_liquid_glass_view_snapshot;
+
+    properties[PROP_CONTENT] = g_param_spec_object(
+        "content", nullptr, nullptr, GTK_TYPE_WIDGET,
+        static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+    properties[PROP_TOP_BAR] = g_param_spec_object(
+        "top-bar", nullptr, nullptr, GTK_TYPE_WIDGET,
+        static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+    properties[PROP_EXTEND_CONTENT_TO_TOP_EDGE] = g_param_spec_boolean(
+        "extend-content-to-top-edge", nullptr, nullptr, TRUE,
+        static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+    g_object_class_install_properties(object_class, N_PROPS, properties);
+
+    signals[SIG_BAR_HEIGHT_CHANGED] = g_signal_new(
+        "bar-height-changed",
+        G_TYPE_FROM_CLASS(klass),
+        G_SIGNAL_RUN_LAST,
+        0,
+        nullptr, nullptr, nullptr,
+        G_TYPE_NONE, 1, G_TYPE_FLOAT);
+}
+
+static void
+orion_liquid_glass_view_init(OrionLiquidGlassView* self)
+{
+    self->extend_content_to_top_edge = TRUE;
+    self->overscroll_x = 0.0;
+    self->overscroll_y = 0.0;
+    self->overscroll_bg = GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f};
+    self->has_overscroll_bg = FALSE;
+    self->last_reported_bar_h = -1.0f;
+    gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
+}
+
+OrionLiquidGlassView*
+orion_liquid_glass_view_new(void)
+{
+    return ORION_LIQUID_GLASS_VIEW(g_object_new(ORION_TYPE_LIQUID_GLASS_VIEW, nullptr));
+}
+
+void
+orion_liquid_glass_view_set_content(OrionLiquidGlassView* self, GtkWidget* content)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    if (self->content == content) return;
+
+    g_clear_pointer(&self->content, gtk_widget_unparent);
+    self->content = content;
+    if (self->content) {
+        if (self->top_bar) {
+            gtk_widget_insert_before(self->content, GTK_WIDGET(self), self->top_bar);
+        } else {
+            gtk_widget_set_parent(self->content, GTK_WIDGET(self));
+        }
+    }
+    gtk_widget_queue_resize(GTK_WIDGET(self));
+    g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_CONTENT]);
+}
+
+GtkWidget*
+orion_liquid_glass_view_get_content(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), nullptr);
+    return self->content;
+}
+
+void
+orion_liquid_glass_view_set_top_bar(OrionLiquidGlassView* self, GtkWidget* top_bar)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    if (self->top_bar == top_bar) return;
+
+    g_clear_pointer(&self->top_bar, gtk_widget_unparent);
+    self->top_bar = top_bar;
+    if (self->top_bar) {
+        gtk_widget_set_parent(self->top_bar, GTK_WIDGET(self));
+    }
+    gtk_widget_queue_resize(GTK_WIDGET(self));
+    g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_TOP_BAR]);
+}
+
+GtkWidget*
+orion_liquid_glass_view_get_top_bar(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), nullptr);
+    return self->top_bar;
+}
+
+float
+orion_liquid_glass_view_get_visible_top_bar_height(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), 0.0f);
+    return self->extend_content_to_top_edge ? compute_visible_top_bar_height(self) : 0.0f;
+}
+
+void
+orion_liquid_glass_view_set_extend_content_to_top_edge(OrionLiquidGlassView* self, gboolean extend)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    extend = !!extend;
+    if (self->extend_content_to_top_edge == extend) return;
+    self->extend_content_to_top_edge = extend;
+    gtk_widget_queue_resize(GTK_WIDGET(self));
+    g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_EXTEND_CONTENT_TO_TOP_EDGE]);
+}
+
+gboolean
+orion_liquid_glass_view_get_extend_content_to_top_edge(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), TRUE);
+    return self->extend_content_to_top_edge;
+}
+
+void
+orion_liquid_glass_view_set_overscroll_offset(OrionLiquidGlassView* self, double offset_x, double offset_y)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    if (std::abs(self->overscroll_x - offset_x) < 0.01 &&
+        std::abs(self->overscroll_y - offset_y) < 0.01) {
+        return;
+    }
+    self->overscroll_x = offset_x;
+    self->overscroll_y = offset_y;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+double
+orion_liquid_glass_view_get_overscroll_offset_y(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), 0.0);
+    return self->overscroll_y;
+}
+
+void
+orion_liquid_glass_view_set_overscroll_background(OrionLiquidGlassView* self, const GdkRGBA* color)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    if (!color) {
+        if (self->has_overscroll_bg) {
+            self->has_overscroll_bg = FALSE;
+            gtk_widget_queue_draw(GTK_WIDGET(self));
+        }
+        return;
+    }
+    if (self->has_overscroll_bg &&
+        std::abs(self->overscroll_bg.red - color->red) < 0.002f &&
+        std::abs(self->overscroll_bg.green - color->green) < 0.002f &&
+        std::abs(self->overscroll_bg.blue - color->blue) < 0.002f &&
+        std::abs(self->overscroll_bg.alpha - color->alpha) < 0.002f) {
+        return;
+    }
+    self->overscroll_bg = *color;
+    self->has_overscroll_bg = TRUE;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+void
+orion_liquid_glass_append_card(
+    GtkSnapshot* snapshot,
+    GskRenderNode* bg_node,
+    float viewport_w,
+    float viewport_h,
+    const graphene_rect_t* rect,
+    float radius,
+    float opacity,
+    gboolean dark)
+{
+    if (!snapshot || !rect || rect->size.width <= 2.0f || rect->size.height <= 2.0f || opacity <= 0.005f) {
+        return;
+    }
+
+    const bool push_op = (opacity < 0.999f);
+    if (push_op) {
+        gtk_snapshot_push_opacity(snapshot, std::clamp(opacity, 0.0f, 1.0f));
+    }
+
+    const float clamped_radius = std::min(radius, std::min(rect->size.width, rect->size.height) * 0.5f);
+    GskRoundedRect rrect;
+    gsk_rounded_rect_init_from_rect(&rrect, rect, clamped_radius);
+
+    // 1. Soft floating ambient drop shadow
+    {
+        const GdkRGBA shadow_col = dark
+            ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.62f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.20f};
+        gtk_snapshot_append_outset_shadow(
+            snapshot,
+            &rrect,
+            &shadow_col,
+            0.0f,
+            dark ? 16.0f : 12.0f,
+            0.0f,
+            dark ? 44.0f : 32.0f);
+    }
+
+    // 2. Rounded Tahoe Liquid Glass interior
+    gtk_snapshot_push_rounded_clip(snapshot, &rrect);
+    {
+        // 2a. Real-time GPU frosted backdrop blur sampling bg_node
+        const float pad = 72.0f;
+        const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(
+            rect->origin.x - pad,
+            rect->origin.y - pad,
+            rect->size.width + pad * 2.0f,
+            rect->size.height + pad * 2.0f);
+        const GdkRGBA floor_bg = dark
+            ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
+            : GdkRGBA{0.96f, 0.96f, 0.98f, 1.0f};
+
+        const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.32f : 1.24f);
+        const graphene_vec4_t zero_offset = *graphene_vec4_zero();
+        gtk_snapshot_push_color_matrix(snapshot, &sat, &zero_offset);
+        gtk_snapshot_push_blur(snapshot, 44.0);
+
+        // Solid floor guarantees zero transparent edge artifacts around the blur kernel
+        gtk_snapshot_append_color(snapshot, &floor_bg, &pad_rect);
+        if (bg_node && viewport_w > 1.0f && viewport_h > 1.0f) {
+            gtk_snapshot_push_clip(snapshot, &pad_rect);
+            gtk_snapshot_append_node(snapshot, bg_node);
+            gtk_snapshot_pop(snapshot);
+        }
+
+        gtk_snapshot_pop(snapshot); // blur
+        gtk_snapshot_pop(snapshot); // color matrix
+
+        // 2b. Pure optical smoked-crystal absorption gradient (RGB=0,0,0 in dark mode)
+        {
+            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
+            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + rect->size.height);
+            const GskColorStop dark_stops[3] = {
+                {0.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.54f}},
+                {0.50f, GdkRGBA{0.0f, 0.0f, 0.0f, 0.48f}},
+                {1.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.58f}},
+            };
+            const GskColorStop light_stops[3] = {
+                {0.0f,  GdkRGBA{0.99f, 0.99f, 1.00f, 0.76f}},
+                {0.50f, GdkRGBA{0.97f, 0.98f, 1.00f, 0.68f}},
+                {1.0f,  GdkRGBA{0.95f, 0.96f, 0.99f, 0.74f}},
+            };
+            gtk_snapshot_append_linear_gradient(
+                snapshot, rect, &p0, &p1, dark ? dark_stops : light_stops, 3);
+        }
+
+        // 2c. Refractive top specular catchlight sheen
+        {
+            const float sheen_h = std::min(36.0f, rect->size.height);
+            const graphene_rect_t sheen_rect = GRAPHENE_RECT_INIT(
+                rect->origin.x, rect->origin.y, rect->size.width, sheen_h);
+            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
+            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + sheen_h);
+            const GskColorStop stops[2] = {
+                {0.0f, dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.09f} : GdkRGBA{1.0f, 1.0f, 1.0f, 0.46f}},
+                {1.0f, GdkRGBA{1.0f, 1.0f, 1.0f, 0.0f}},
+            };
+            gtk_snapshot_append_linear_gradient(snapshot, &sheen_rect, &p0, &p1, stops, 2);
+        }
+
+        // 2d. Subtle bottom specular bounce
+        if (rect->size.height > 24.0f) {
+            const float bounce_h = 16.0f;
+            const float y0 = rect->origin.y + rect->size.height - bounce_h;
+            const graphene_rect_t bounce_rect = GRAPHENE_RECT_INIT(
+                rect->origin.x, y0, rect->size.width, bounce_h);
+            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, y0);
+            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, y0 + bounce_h);
+            const GskColorStop stops[2] = {
+                {0.0f, GdkRGBA{1.0f, 1.0f, 1.0f, 0.0f}},
+                {1.0f, dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.035f} : GdkRGBA{1.0f, 1.0f, 1.0f, 0.22f}},
+            };
+            gtk_snapshot_append_linear_gradient(snapshot, &bounce_rect, &p0, &p1, stops, 2);
+        }
+    }
+    gtk_snapshot_pop(snapshot);
+
+    // 3. Crisp 360° 1px Liquid Glass hairline rim
+    {
+        const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const GdkRGBA dark_colors[4] = {
+            GdkRGBA{1.0f, 1.0f, 1.0f, 0.22f}, // top
+            GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}, // right
+            GdkRGBA{1.0f, 1.0f, 1.0f, 0.09f}, // bottom
+            GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}, // left
+        };
+        const GdkRGBA light_colors[4] = {
+            GdkRGBA{1.0f, 1.0f, 1.0f, 0.90f}, // top
+            GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f}, // right
+            GdkRGBA{0.0f, 0.0f, 0.0f, 0.13f}, // bottom
+            GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f}, // left
+        };
+        gtk_snapshot_append_border(snapshot, &rrect, widths, dark ? dark_colors : light_colors);
+    }
+
+    if (push_op) {
+        gtk_snapshot_pop(snapshot);
+    }
+}
+
+// ============================================================================
+// OrionWallpaperGlass — Real-Time Compositor Liquid Glass Sidebar powered by
+// unified libglass (/dev/shm/libglass-<euid>, LIBGLASS_MATERIAL_SIDEBAR), with
+// graceful static wallpaper fallback on non-Hyprland compositors
+// ============================================================================
+
+namespace {
+
+LibGlassClient*
+get_libglass_client()
+{
+    static LibGlassClient s_client{-1, nullptr};
+    static bool s_attempted = false;
+    if (!s_attempted) {
+        s_attempted = true;
+        libglass_open(&s_client);
+    }
+    return s_client.shm ? &s_client : nullptr;
+}
+
+bool
+is_compositor_glass_alive()
+{
+    return libglass_plugin_alive(get_libglass_client());
+}
+
+uint32_t
+next_sidebar_surface_id()
+{
+    static uint32_t s_next_id = 1u;
+    return s_next_id++;
+}
+
+} // namespace
+
+struct _OrionWallpaperGlass {
+    GtkWidget parent_instance;
+
+    GtkWidget* child;
+    GdkTexture* wallpaper;
+    GFileMonitor* state_monitor;
+    GFileMonitor* config_monitor;
+    guint reload_timeout_id;
+    guint plugin_poll_id;
+    uint32_t surface_id;
+    int shm_slot;
+    gboolean compositor_glass_active;
+};
+
+enum {
+    WG_PROP_0,
+    WG_PROP_CHILD,
+    WG_N_PROPS,
+};
+
+static GParamSpec* wg_properties[WG_N_PROPS] = {nullptr};
+
+G_DEFINE_TYPE(OrionWallpaperGlass, orion_wallpaper_glass, GTK_TYPE_WIDGET)
+
+namespace {
+
+std::string
+resolve_wallpaper_path()
+{
+    const char* home = g_get_home_dir();
+    if (!home) return {};
+
+    const std::string candidates[] = {
+        std::string(home) + "/.local/state/omarchy/current/background",
+        std::string(home) + "/.config/omarchy/current/background",
+    };
+
+    for (const auto& candidate : candidates) {
+        if (g_file_test(candidate.c_str(), G_FILE_TEST_EXISTS)) {
+            char* resolved = realpath(candidate.c_str(), nullptr);
+            if (resolved) {
+                std::string out(resolved);
+                free(resolved);
+                if (g_file_test(out.c_str(), G_FILE_TEST_IS_REGULAR)) {
+                    return out;
+                }
+            }
+            if (g_file_test(candidate.c_str(), G_FILE_TEST_IS_REGULAR)) {
+                return candidate;
+            }
+        }
+    }
+    return {};
+}
+
+void
+reload_wallpaper_texture(OrionWallpaperGlass* self)
+{
+    std::string path = resolve_wallpaper_path();
+    if (path.empty()) {
+        g_clear_object(&self->wallpaper);
+        gtk_widget_queue_draw(GTK_WIDGET(self));
+        return;
+    }
+
+    GError* err = nullptr;
+    GdkTexture* tex = gdk_texture_new_from_filename(path.c_str(), &err);
+    if (err) {
+        g_clear_error(&err);
+        return;
+    }
+
+    g_clear_object(&self->wallpaper);
+    self->wallpaper = tex;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+gboolean
+on_wallpaper_reload_debounced(gpointer user_data)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(user_data);
+    self->reload_timeout_id = 0;
+    reload_wallpaper_texture(self);
+    return G_SOURCE_REMOVE;
+}
+
+void
+on_wallpaper_dir_changed(
+    GFileMonitor* /*monitor*/,
+    GFile* file,
+    GFile* /*other_file*/,
+    GFileMonitorEvent event_type,
+    gpointer user_data)
+{
+    if (event_type != G_FILE_MONITOR_EVENT_CHANGED &&
+        event_type != G_FILE_MONITOR_EVENT_CREATED &&
+        event_type != G_FILE_MONITOR_EVENT_MOVED_IN &&
+        event_type != G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED) {
+        return;
+    }
+    if (file) {
+        char* base = g_file_get_basename(file);
+        bool relevant = (base && g_strcmp0(base, "background") == 0);
+        g_free(base);
+        if (!relevant) return;
+    }
+
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(user_data);
+    if (self->reload_timeout_id) {
+        g_source_remove(self->reload_timeout_id);
+    }
+    self->reload_timeout_id = g_timeout_add(120, on_wallpaper_reload_debounced, self);
+}
+
+void
+setup_wallpaper_monitors(OrionWallpaperGlass* self)
+{
+    const char* home = g_get_home_dir();
+    if (!home) return;
+
+    auto watch_dir = [&](const std::string& dir_path) -> GFileMonitor* {
+        if (!g_file_test(dir_path.c_str(), G_FILE_TEST_IS_DIR)) return nullptr;
+        GFile* dir = g_file_new_for_path(dir_path.c_str());
+        GFileMonitor* mon = g_file_monitor_directory(dir, G_FILE_MONITOR_NONE, nullptr, nullptr);
+        g_object_unref(dir);
+        if (mon) {
+            g_signal_connect(mon, "changed", G_CALLBACK(on_wallpaper_dir_changed), self);
+        }
+        return mon;
+    };
+
+    self->state_monitor = watch_dir(std::string(home) + "/.local/state/omarchy/current");
+    self->config_monitor = watch_dir(std::string(home) + "/.config/omarchy/current");
+}
+
+void
+sync_compositor_glass_state(OrionWallpaperGlass* self, bool force_hidden = false)
+{
+    GtkWidget* widget = GTK_WIDGET(self);
+    const bool alive = is_compositor_glass_alive();
+
+    GtkRoot* root = gtk_widget_get_root(widget);
+    if (root) {
+        GtkWidget* root_widget = GTK_WIDGET(root);
+        if (alive) {
+            if (!gtk_widget_has_css_class(root_widget, "orion-compositor-glass")) {
+                gtk_widget_add_css_class(root_widget, "orion-compositor-glass");
+            }
+        } else {
+            if (gtk_widget_has_css_class(root_widget, "orion-compositor-glass")) {
+                gtk_widget_remove_css_class(root_widget, "orion-compositor-glass");
+            }
+        }
+    }
+
+    if (self->compositor_glass_active != (alive ? TRUE : FALSE)) {
+        self->compositor_glass_active = alive ? TRUE : FALSE;
+        gtk_widget_queue_draw(widget);
+    }
+
+    LibGlassClient* client = get_libglass_client();
+    if (!client) return;
+
+    if (self->shm_slot < 0) {
+        self->shm_slot = libglass_alloc_slot(client, self->surface_id);
+    }
+    if (self->shm_slot < 0) {
+        return;
+    }
+
+    const bool dark = is_dark_theme_active(widget);
+    LibGlassRegion reg = libglass_region_preset(LIBGLASS_MATERIAL_SIDEBAR, !dark);
+    reg.surface_id = self->surface_id;
+    // Always keep LIBGLASS_FLAG_POPUP_GLASS active on this PID so context menus,
+    // keychain autofill popovers, omnibox & toolbar popovers render with 240 Hz
+    // native compositor Liquid Glass even when the sidebar is collapsed.
+    reg.flags |= LIBGLASS_FLAG_POPUP_GLASS;
+    const uint32_t popup_only_flags = LIBGLASS_FLAG_POPUP_GLASS | (!dark ? LIBGLASS_FLAG_LIGHT : 0u);
+
+    if (force_hidden || !root || !gtk_widget_get_mapped(widget) || !gtk_widget_get_visible(widget)) {
+        reg.flags = popup_only_flags;
+        reg.opacity = 0.0f;
+        reg.w = 0.0f;
+        reg.h = 0.0f;
+        libglass_update_slot(client, self->shm_slot, &reg);
+        return;
+    }
+
+    GtkWidget* root_widget = GTK_WIDGET(root);
+    const float win_w = static_cast<float>(gtk_widget_get_width(root_widget));
+    const float win_h = static_cast<float>(gtk_widget_get_height(root_widget));
+
+    graphene_rect_t bounds{};
+    if (!gtk_widget_compute_bounds(widget, root_widget, &bounds) || win_w <= 0.0f || win_h <= 0.0f) {
+        reg.flags = popup_only_flags;
+        reg.opacity = 0.0f;
+        reg.w = 0.0f;
+        reg.h = 0.0f;
+        libglass_update_slot(client, self->shm_slot, &reg);
+        return;
+    }
+
+    // Clip to visible window rect so AdwOverlaySplitView slide-in/out animations
+    // seamlessly update the live compositor glass width frame-by-frame.
+    const float vis_x = std::max(0.0f, bounds.origin.x);
+    const float vis_y = std::max(0.0f, bounds.origin.y);
+    const float vis_r = std::min(win_w, bounds.origin.x + bounds.size.width);
+    const float vis_b = std::min(win_h, bounds.origin.y + bounds.size.height);
+    const float vis_w = std::max(0.0f, vis_r - vis_x);
+    const float vis_h = std::max(0.0f, vis_b - vis_y);
+
+    reg.win_w = win_w;
+    reg.win_h = win_h;
+    reg.x     = vis_x;
+    reg.y     = vis_y;
+    reg.w     = vis_w;
+    reg.h     = vis_h;
+    if (vis_w <= 1.0f || vis_h <= 1.0f) {
+        reg.flags = popup_only_flags;
+        reg.opacity = 0.0f;
+    }
+
+    libglass_update_slot(client, self->shm_slot, &reg);
+}
+
+gboolean
+on_plugin_poll_tick(gpointer user_data)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(user_data);
+    const bool alive = is_compositor_glass_alive();
+    if (alive != (self->compositor_glass_active != FALSE)) {
+        sync_compositor_glass_state(self, false);
+        gtk_widget_queue_draw(GTK_WIDGET(self));
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+} // namespace
+
+static void
+orion_wallpaper_glass_measure(
+    GtkWidget* widget,
+    GtkOrientation orientation,
+    int for_size,
+    int* minimum,
+    int* natural,
+    int* minimum_baseline,
+    int* natural_baseline)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(widget);
+    if (self->child && gtk_widget_should_layout(self->child)) {
+        gtk_widget_measure(self->child, orientation, for_size, minimum, natural, minimum_baseline, natural_baseline);
+    } else {
+        *minimum = 0;
+        *natural = 0;
+        if (minimum_baseline) *minimum_baseline = -1;
+        if (natural_baseline) *natural_baseline = -1;
+    }
+}
+
+static void
+orion_wallpaper_glass_size_allocate(GtkWidget* widget, int width, int height, int baseline)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(widget);
+    if (self->child && gtk_widget_should_layout(self->child)) {
+        GtkAllocation alloc = {0, 0, width, height};
+        gtk_widget_size_allocate(self->child, &alloc, baseline);
+    }
+    sync_compositor_glass_state(self, false);
+}
+
+static void
+orion_wallpaper_glass_map(GtkWidget* widget)
+{
+    GTK_WIDGET_CLASS(orion_wallpaper_glass_parent_class)->map(widget);
+    sync_compositor_glass_state(ORION_WALLPAPER_GLASS(widget), false);
+}
+
+static void
+orion_wallpaper_glass_unmap(GtkWidget* widget)
+{
+    sync_compositor_glass_state(ORION_WALLPAPER_GLASS(widget), true);
+    GTK_WIDGET_CLASS(orion_wallpaper_glass_parent_class)->unmap(widget);
+}
+
+static void
+orion_wallpaper_glass_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(widget);
+    const float w = static_cast<float>(gtk_widget_get_width(widget));
+    const float h = static_cast<float>(gtk_widget_get_height(widget));
+    if (w <= 0.0f || h <= 0.0f) return;
+
+    sync_compositor_glass_state(self, false);
+
+    // Real-time 240 Hz compositor-native Liquid Glass path (liborion_glass.so):
+    // leave the sidebar background completely transparent (alpha = 0) so Hyprland's
+    // live GPU optical frost & refraction renders behind it in real time.
+    if (self->compositor_glass_active) {
+        if (self->child && gtk_widget_get_visible(self->child)) {
+            gtk_widget_snapshot_child(widget, self->child, snapshot);
+        }
+        return;
+    }
+
+    const bool dark = is_dark_theme_active(widget);
+    const graphene_rect_t rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
+
+    // 1. Solid OLED base behind wallpaper blur
+    const GdkRGBA base_bg = dark
+        ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
+        : GdkRGBA{0.95f, 0.95f, 0.97f, 1.0f};
+    gtk_snapshot_append_color(snapshot, &base_bg, &rect);
+
+    // 2. Desktop wallpaper mapped at 1:1 monitor aspect-fill scale through GPU Liquid Glass frost
+    if (self->wallpaper) {
+        float mon_w = 1920.0f;
+        float mon_h = 1080.0f;
+        GtkNative* native = gtk_widget_get_native(widget);
+        if (native) {
+            if (GdkSurface* surface = gtk_native_get_surface(native)) {
+                if (GdkDisplay* display = gdk_surface_get_display(surface)) {
+                    if (GdkMonitor* mon = gdk_display_get_monitor_at_surface(display, surface)) {
+                        GdkRectangle geom{};
+                        gdk_monitor_get_geometry(mon, &geom);
+                        if (geom.width > 0 && geom.height > 0) {
+                            mon_w = static_cast<float>(geom.width);
+                            mon_h = static_cast<float>(geom.height);
+                        }
+                    }
+                }
+            }
+        }
+        mon_w = std::max(mon_w, w);
+        mon_h = std::max(mon_h, h);
+
+        const float tex_nat_w = static_cast<float>(std::max(1, gdk_texture_get_width(self->wallpaper)));
+        const float tex_nat_h = static_cast<float>(std::max(1, gdk_texture_get_height(self->wallpaper)));
+        const float scale = std::max(mon_w / tex_nat_w, mon_h / tex_nat_h);
+        const float draw_w = tex_nat_w * scale;
+        const float draw_h = tex_nat_h * scale;
+        const float draw_x = (mon_w - draw_w) * 0.5f;
+        const float draw_y = (mon_h - draw_h) * 0.5f;
+
+        gtk_snapshot_push_clip(snapshot, &rect);
+        {
+            const graphene_matrix_t sat = make_saturation_matrix(dark ? 1.34f : 1.22f);
+            const graphene_vec4_t zero_offset = *graphene_vec4_zero();
+            gtk_snapshot_push_color_matrix(snapshot, &sat, &zero_offset);
+            gtk_snapshot_push_blur(snapshot, 34.0);
+
+            const graphene_rect_t pad_rect = GRAPHENE_RECT_INIT(-64.0f, -64.0f, w + 128.0f, h + 128.0f);
+            gtk_snapshot_append_color(snapshot, &base_bg, &pad_rect);
+
+            const graphene_rect_t tex_rect = GRAPHENE_RECT_INIT(draw_x, draw_y, draw_w, draw_h);
+            gtk_snapshot_append_texture(snapshot, self->wallpaper, &tex_rect);
+
+            gtk_snapshot_pop(snapshot); // blur
+            gtk_snapshot_pop(snapshot); // color matrix
+        }
+        gtk_snapshot_pop(snapshot); // clip
+    }
+
+    // 3. Translucent OLED Liquid Glass tint scrim for crisp tab legibility
+    {
+        const graphene_point_t p0 = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+        const graphene_point_t p1 = GRAPHENE_POINT_INIT(0.0f, h);
+        const GskColorStop dark_stops[3] = {
+            {0.0f,  GdkRGBA{0.00f, 0.00f, 0.00f, 0.56f}},
+            {0.50f, GdkRGBA{0.00f, 0.00f, 0.01f, 0.60f}},
+            {1.0f,  GdkRGBA{0.00f, 0.00f, 0.00f, 0.66f}},
+        };
+        const GskColorStop light_stops[3] = {
+            {0.0f,  GdkRGBA{0.99f, 0.99f, 1.00f, 0.68f}},
+            {0.50f, GdkRGBA{0.97f, 0.97f, 0.99f, 0.72f}},
+            {1.0f,  GdkRGBA{0.95f, 0.95f, 0.98f, 0.76f}},
+        };
+        gtk_snapshot_append_linear_gradient(
+            snapshot, &rect, &p0, &p1, dark ? dark_stops : light_stops, 3);
+    }
+
+    // 4. Subtle top & left Liquid Glass specular catchlights
+    {
+        const graphene_rect_t top_rim = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, 1.0f);
+        const GdkRGBA top_col = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.08f}
+            : GdkRGBA{1.0f, 1.0f, 1.0f, 0.72f};
+        gtk_snapshot_append_color(snapshot, &top_col, &top_rim);
+
+        const graphene_rect_t left_rim = GRAPHENE_RECT_INIT(0.0f, 0.0f, 1.0f, h);
+        const GdkRGBA left_col = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.055f}
+            : GdkRGBA{1.0f, 1.0f, 1.0f, 0.55f};
+        gtk_snapshot_append_color(snapshot, &left_col, &left_rim);
+    }
+
+    // 5. Snapshot vertical tabs & sidebar chrome cleanly on top
+    if (self->child && gtk_widget_get_visible(self->child)) {
+        gtk_widget_snapshot_child(widget, self->child, snapshot);
+    }
+}
+
+static void
+orion_wallpaper_glass_dispose(GObject* object)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(object);
+    if (self->plugin_poll_id) {
+        g_source_remove(self->plugin_poll_id);
+        self->plugin_poll_id = 0;
+    }
+    if (self->shm_slot >= 0) {
+        if (LibGlassClient* client = get_libglass_client()) {
+            libglass_clear_slot(client, self->shm_slot);
+        }
+        self->shm_slot = -1;
+    }
+    if (self->reload_timeout_id) {
+        g_source_remove(self->reload_timeout_id);
+        self->reload_timeout_id = 0;
+    }
+    if (self->state_monitor) {
+        g_file_monitor_cancel(self->state_monitor);
+        g_clear_object(&self->state_monitor);
+    }
+    if (self->config_monitor) {
+        g_file_monitor_cancel(self->config_monitor);
+        g_clear_object(&self->config_monitor);
+    }
+    g_clear_object(&self->wallpaper);
+    g_clear_pointer(&self->child, gtk_widget_unparent);
+    G_OBJECT_CLASS(orion_wallpaper_glass_parent_class)->dispose(object);
+}
+
+static void
+orion_wallpaper_glass_get_property(GObject* object, guint prop_id, GValue* value, GParamSpec* pspec)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(object);
+    switch (prop_id) {
+        case WG_PROP_CHILD:
+            g_value_set_object(value, self->child);
+            break;
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
+            break;
+    }
+}
+
+static void
+orion_wallpaper_glass_set_property(GObject* object, guint prop_id, const GValue* value, GParamSpec* pspec)
+{
+    OrionWallpaperGlass* self = ORION_WALLPAPER_GLASS(object);
+    switch (prop_id) {
+        case WG_PROP_CHILD:
+            orion_wallpaper_glass_set_child(self, GTK_WIDGET(g_value_get_object(value)));
+            break;
+        default:
+            G_OBJECT_WARN_INVALID_PROPERTY_ID(object, prop_id, pspec);
+            break;
+    }
+}
+
+static void
+orion_wallpaper_glass_class_init(OrionWallpaperGlassClass* klass)
+{
+    GObjectClass* object_class = G_OBJECT_CLASS(klass);
+    GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+
+    object_class->dispose = orion_wallpaper_glass_dispose;
+    object_class->get_property = orion_wallpaper_glass_get_property;
+    object_class->set_property = orion_wallpaper_glass_set_property;
+
+    widget_class->measure = orion_wallpaper_glass_measure;
+    widget_class->size_allocate = orion_wallpaper_glass_size_allocate;
+    widget_class->map = orion_wallpaper_glass_map;
+    widget_class->unmap = orion_wallpaper_glass_unmap;
+    widget_class->snapshot = orion_wallpaper_glass_snapshot;
+
+    wg_properties[WG_PROP_CHILD] = g_param_spec_object(
+        "child", nullptr, nullptr, GTK_TYPE_WIDGET,
+        static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+    g_object_class_install_properties(object_class, WG_N_PROPS, wg_properties);
+}
+
+static void
+orion_wallpaper_glass_init(OrionWallpaperGlass* self)
+{
+    self->surface_id = next_sidebar_surface_id();
+    self->shm_slot = -1;
+    self->compositor_glass_active = FALSE;
+    gtk_widget_set_overflow(GTK_WIDGET(self), GTK_OVERFLOW_HIDDEN);
+    reload_wallpaper_texture(self);
+    setup_wallpaper_monitors(self);
+    self->plugin_poll_id = g_timeout_add_seconds(1, on_plugin_poll_tick, self);
+}
+
+OrionWallpaperGlass*
+orion_wallpaper_glass_new(void)
+{
+    return ORION_WALLPAPER_GLASS(g_object_new(ORION_TYPE_WALLPAPER_GLASS, nullptr));
+}
+
+void
+orion_wallpaper_glass_set_child(OrionWallpaperGlass* self, GtkWidget* child)
+{
+    g_return_if_fail(ORION_IS_WALLPAPER_GLASS(self));
+    if (self->child == child) return;
+
+    g_clear_pointer(&self->child, gtk_widget_unparent);
+    self->child = child;
+    if (self->child) {
+        gtk_widget_set_parent(self->child, GTK_WIDGET(self));
+    }
+    gtk_widget_queue_resize(GTK_WIDGET(self));
+    g_object_notify_by_pspec(G_OBJECT(self), wg_properties[WG_PROP_CHILD]);
+}
+
+GtkWidget*
+orion_wallpaper_glass_get_child(OrionWallpaperGlass* self)
+{
+    g_return_val_if_fail(ORION_IS_WALLPAPER_GLASS(self), nullptr);
+    return self->child;
+}

@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="app/data/icons/orion-logo.png" alt="DoublOne Orion logo" width="128" height="128">
+<img src="app/data/icons/dew-logo.png" alt="Dew logo" width="128" height="128">
 
-# DoublOne Orion for Linux
+# Dew
 
-*(formerly Orion for Linux by Kagi)*
+*(built on DoublOne Orion for Linux)*
 
-A WebKit web browser for Linux with a native GTK4 and libadwaita interface.<br>
-*Fast, calm, keyboard-first browsing, maintained by DoublOne Studios.*
+A native macOS Tahoe Liquid Glass WebKit browser for Linux with GTK4, libadwaita, unified `libglass` 240 Hz compositor glass, and native iCloud Keychain & Passkeys.<br>
+*Fast, monochrome OLED, keyboard- and trackpad-first browsing.*
 
 </div>
 <br>
@@ -16,9 +16,7 @@ A WebKit web browser for Linux with a native GTK4 and libadwaita interface.<br>
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-B84A62?style=flat&labelColor=5E192A)](LICENSE)
 [![Platform: Linux, x86_64 and aarch64](https://img.shields.io/badge/Platform-Linux%20x86__64%20%7C%20aarch64-B84A62?style=flat&labelColor=5E192A&logo=linux&logoColor=white)](#requirements)
-[![Release](https://img.shields.io/github/v/release/DoublOne-Studios/orion-linux?include_prereleases&label=Release&color=B84A62&labelColor=5E192A&style=flat&logo=github)](https://github.com/DoublOne-Studios/orion-linux/releases)
-[![Downloads](https://img.shields.io/github/downloads/DoublOne-Studios/orion-linux/total?label=Downloads&color=B84A62&labelColor=5E192A&style=flat&logo=github)](https://github.com/DoublOne-Studios/orion-linux/releases)
-[![GitHub Stars](https://img.shields.io/github/stars/DoublOne-Studios/orion-linux?label=Stars&color=B84A62&labelColor=5E192A&style=flat&logo=github)](https://github.com/DoublOne-Studios/orion-linux/stargazers)
+[![GitHub Stars](https://img.shields.io/github/stars/DjDeveloperr/dew?label=Stars&color=B84A62&labelColor=5E192A&style=flat&logo=github)](https://github.com/DjDeveloperr/dew/stargazers)
 
 [![C++20](https://img.shields.io/badge/C%2B%2B20-00599C?style=flat&logo=cplusplus&logoColor=white)](https://isocpp.org/)
 [![GTK 4](https://img.shields.io/badge/GTK%204-4A86CF?style=flat&logo=gtk&logoColor=white)](https://www.gtk.org/)
@@ -30,10 +28,9 @@ A WebKit web browser for Linux with a native GTK4 and libadwaita interface.<br>
 
 <div align="center">
 
-[**Releases**](https://github.com/DoublOne-Studios/orion-linux/releases) ·
-[**Report an issue**](https://github.com/DoublOne-Studios/orion-linux/issues) ·
-[**Ideas**](https://github.com/DoublOne-Studios/orion-linux/discussions/categories/ideas) ·
-[**Orion for Windows**](https://github.com/DoublOne-Studios/orion-windows) ·
+[**Repository**](https://github.com/DjDeveloperr/dew) ·
+[**Report an issue**](https://github.com/DjDeveloperr/dew/issues) ·
+[**iCloud Keychain for Linux**](https://github.com/DjDeveloperr/iCloud-Keychain-for-Linux) ·
 [**Development guide**](Development.md)
 
 </div>

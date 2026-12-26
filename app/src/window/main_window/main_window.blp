@@ -27,19 +27,21 @@ template $MainWindow: Adw.ApplicationWindow {
         max-sidebar-width: 220;
         sidebar-width-fraction: 0.22;
 
-        sidebar: Gtk.Overlay sidebar_overlay {
-          child: $Sidebar sidebar {
-          };
+        sidebar: $OrionWallpaperGlass sidebar_glass {
+          child: Gtk.Overlay sidebar_overlay {
+            child: $Sidebar sidebar {
+            };
 
-          [overlay]
-          Gtk.Box sidebar_resize_handle {
-            name: "sidebar-resize-handle";
-            halign: end;
-            valign: fill;
-            vexpand: true;
-            width-request: 6;
-            styles ["orion-sidebar-resize-handle"]
-          }
+            [overlay]
+            Gtk.Box sidebar_resize_handle {
+              name: "sidebar-resize-handle";
+              halign: end;
+              valign: fill;
+              vexpand: true;
+              width-request: 6;
+              styles ["orion-sidebar-resize-handle"]
+            }
+          };
         };
 
         content: Adw.OverlaySplitView js_sidebar_split_view {
@@ -52,16 +54,14 @@ template $MainWindow: Adw.ApplicationWindow {
 
           };
 
-          content: Adw.ToolbarView main_toolbar_view {
-            // If the toolbar is in auto-show mode, we want to display
-            // it on top of the content (z-axis), not above it (y-axis).
+          content: $OrionLiquidGlassView main_toolbar_view {
+            // Webpage content flows continuously under the floating Liquid Glass titlebar.
             extend-content-to-top-edge: true;
 
-            [top]
-            Gtk.Overlay top_bar_overlay {
+            top-bar: Gtk.Overlay top_bar_overlay {
               [overlay]
               Gtk.Revealer main_ui_revealer {
-                // this CSS class is important to avoid transparent background in the top header bar
+                // Transparent over GPU Liquid Glass backdrop
                 styles ["window-bg-color-background"]
                 transition-type: slide_down;
                 transition-duration: 500; // milliseconds
@@ -94,7 +94,7 @@ template $MainWindow: Adw.ApplicationWindow {
                   }
                 };
               }
-            }
+            };
 
             content: Box page_content_box {
               vexpand: true;
@@ -104,11 +104,91 @@ template $MainWindow: Adw.ApplicationWindow {
               // orion-page-frame: page container (flush against vertical tab bar with zero gap)
               styles ["orion-page-frame"]
 
-              Overlay {
+              Overlay page_content_overlay {
+                get-child-position => $page_content_overlay_get_child_position();
+
                 Box page_tabview_box {
                   vexpand: true;
                   hexpand: true;
                   // child OrionWebviewTabView (or multiple such children) is set in the code
+                }
+
+                [overlay]
+                Gtk.Box swipe_back_pill {
+                  can-target: false;
+                  visible: false;
+                  halign: start;
+                  valign: center;
+                  styles ["orion-swipe-pill", "orion-swipe-pill-back"]
+
+                  Image {
+                    icon-name: "ph-arrow-left-symbolic";
+                    pixel-size: 18;
+                    halign: center;
+                    valign: center;
+                    hexpand: true;
+                    vexpand: true;
+                  }
+                }
+
+                [overlay]
+                Gtk.Box swipe_forward_pill {
+                  can-target: false;
+                  visible: false;
+                  halign: end;
+                  valign: center;
+                  styles ["orion-swipe-pill", "orion-swipe-pill-forward"]
+
+                  Image {
+                    icon-name: "ph-arrow-right-symbolic";
+                    pixel-size: 18;
+                    halign: center;
+                    valign: center;
+                    hexpand: true;
+                    vexpand: true;
+                  }
+                }
+
+                [overlay]
+                Gtk.Box pull_refresh_pill {
+                  can-target: false;
+                  visible: false;
+                  halign: center;
+                  valign: start;
+                  styles ["orion-swipe-pill", "orion-pull-refresh-pill"]
+
+                  Image {
+                    icon-name: "ph-arrow-clockwise-symbolic";
+                    pixel-size: 18;
+                    halign: center;
+                    valign: center;
+                    hexpand: true;
+                    vexpand: true;
+                  }
+                }
+
+                [overlay]
+                Gtk.Revealer zoom_hud_revealer {
+                  name: "zoom-hud-revealer";
+                  can-target: false;
+                  halign: end;
+                  valign: start;
+                  margin-top: 14;
+                  margin-end: 14;
+                  transition-type: crossfade;
+                  transition-duration: 180;
+                  reveal-child: false;
+
+                  Box {
+                    halign: end;
+                    valign: start;
+                    styles ["orion-zoom-hud"]
+
+                    Label zoom_hud_label {
+                      label: "100%";
+                      styles ["orion-zoom-hud-label"]
+                    }
+                  }
                 }
 
                 [overlay]

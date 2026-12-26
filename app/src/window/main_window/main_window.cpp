@@ -31,6 +31,8 @@
 #include <core/webextensions/runtime.h>
 
 #include "main_window.h"
+#include "liquid_glass_view.h"
+#include "trackpad_gestures.h"
 #include "app.h"
 #include "orion_window_iface.h"
 #include "action/main_window/action.h"
@@ -160,6 +162,7 @@ namespace //force internal linkage to avoid potential ODR violations
         std::string current_website;
 
         std::unique_ptr<MainWindowNewFromBackendCb> done_cb;
+        std::unique_ptr<orion::gtk::TrackpadGestures> trackpad_gestures;
     };
 }
 
@@ -234,12 +237,19 @@ struct _MainWindow
 
     GtkRevealer* main_ui_revealer;
     GtkRevealer* link_overlay_revealer;
-    AdwToolbarView* main_toolbar_view;
+    GtkOverlay* page_content_overlay;
+    GtkWidget* swipe_back_pill;
+    GtkWidget* swipe_forward_pill;
+    GtkWidget* pull_refresh_pill;
+    GtkRevealer* zoom_hud_revealer;
+    GtkLabel* zoom_hud_label;
+    OrionLiquidGlassView* main_toolbar_view;
 
     GtkLabel* link_label;
 
     MainWindowCppWrapper wrapper;
     gboolean is_active = FALSE; // whether this window has focus
+    gboolean initial_address_focus_done = FALSE;
     GtkBox* page_tabview_box;
     GtkBox* main_box;
     GtkBox* tab_bar_box;
@@ -337,6 +347,7 @@ main_window_get_current_tab_content(MainWindow* self)
 static void
 main_window_sync_page_zoom_button(MainWindow* self)
 {
+    main_window_sync_trackpad_gestures(self);
     OrionWebviewTabContent* content = main_window_get_current_tab_content(self);
     if (!content) return;
     orion_webview_tab_content_sync_webview_zoom_level(content);
@@ -1218,6 +1229,11 @@ static void
 main_window_dispose(GObject* object)
 {
     MainWindow* self = MAIN_WINDOW(object);
+
+    if (self->wrapper.trackpad_gestures) {
+        self->wrapper.trackpad_gestures->dispose();
+        self->wrapper.trackpad_gestures.reset();
+    }
     
     gtk_widget_insert_action_group(GTK_WIDGET(self), "profile", NULL);
 
@@ -1408,17 +1424,33 @@ main_window_on_sidebar_toggled(gpointer user_data, gboolean active)
 }
 
 static void
+sync_active_webview_top_inset(MainWindow* /*self*/, float /*explicit_height*/ = -1.0f)
+{
+    // Webpage viewport starts cleanly below the titlebar inside OrionLiquidGlassView
+    // (no DOM/CSS top-inset injection needed).
+}
+
+static void
+on_liquid_glass_bar_height_changed(OrionLiquidGlassView* /*view*/, float bar_h, gpointer user_data)
+{
+    sync_active_webview_top_inset(MAIN_WINDOW(user_data), bar_h);
+}
+
+static void
 set_top_bar_visible(MainWindow* self, gboolean is_visible)
 {
     orion::log_verbose("set_top_bar_visible: is_visible=%b", is_visible);
     gtk_revealer_set_reveal_child(self->main_ui_revealer, is_visible);
 
-    GAction* action = g_action_map_lookup_action(G_ACTION_MAP(self), "always-show-toolbar-in-fullscreen");
-    gboolean always_show_toolbar_in_fullscreen = g_variant_get_boolean(g_action_get_state(action));
-    gboolean is_borderless = main_window_get_is_borderless(self);
-    gboolean extend_content = is_borderless && !always_show_toolbar_in_fullscreen;
+    // Always keep webpage content flowing underneath the translucent Liquid Glass titlebar
+    orion_liquid_glass_view_set_extend_content_to_top_edge(self->main_toolbar_view, TRUE);
 
-    adw_toolbar_view_set_extend_content_to_top_edge(self->main_toolbar_view, extend_content);
+    if (is_visible) {
+        float h = orion_liquid_glass_view_get_visible_top_bar_height(self->main_toolbar_view);
+        sync_active_webview_top_inset(self, h > 1.0f ? h : 52.0f);
+    } else {
+        sync_active_webview_top_inset(self, 0.0f);
+    }
 
     // Do not do this (it would disrespect the user's system-wide setting):
     // g_object_set(gtk_settings_get_default(), "gtk-enable-animations", TRUE, NULL);
@@ -2969,6 +3001,10 @@ on_windows_change(MainWindow* self, const orion::WindowsChange& change)
             orion::log_verbose("on_windows_change: selected_tab_id changed: %lld -> %lld",
                 window_dto.prev_selected_tab_id, tab_id
             );
+            if (self->wrapper.trackpad_gestures) {
+                self->wrapper.trackpad_gestures->cancel_active_swipe();
+                self->wrapper.trackpad_gestures->sync_active_webview();
+            }
             main_window_refresh_bookmark_icon(self);
             main_window_sync_page_zoom_button(self);
             main_window_sync_popup_blocked_button(self);
@@ -3593,6 +3629,15 @@ on_main_window_primary_pressed(MainWindow* win, gint n_press, gdouble x, gdouble
 }
 
 static gboolean
+page_content_overlay_get_child_position(GtkOverlay* overlay, GtkWidget* widget, GdkRectangle* allocation,
+    gpointer user_data)
+{
+    MainWindow* self = MAIN_WINDOW(user_data);
+    if (!self || !self->wrapper.trackpad_gestures) return FALSE;
+    return self->wrapper.trackpad_gestures->get_overlay_child_position(overlay, widget, allocation);
+}
+
+static gboolean
 tab_switcher_overlay_get_child_position(GtkOverlay* overlay, GtkWidget* widget, GdkRectangle* allocation,
     gpointer user_data)
 {
@@ -3828,6 +3873,23 @@ main_window_update_page_zoom_button(MainWindow* self, int64_t zoom_percent)
 }
 
 void
+main_window_show_zoom_hud(MainWindow* self, int64_t zoom_percent)
+{
+    if (self && self->wrapper.trackpad_gestures) {
+        self->wrapper.trackpad_gestures->show_zoom_hud(zoom_percent);
+    }
+}
+
+void
+main_window_sync_trackpad_gestures(MainWindow* self)
+{
+    if (self && self->wrapper.trackpad_gestures) {
+        self->wrapper.trackpad_gestures->sync_active_webview();
+    }
+    sync_active_webview_top_inset(self);
+}
+
+void
 main_window_update_popup_blocked_button(MainWindow* self, guint count)
 {
     GtkButton* button = header_bar_get_popup_blocked_button(self->header_bar);
@@ -3951,6 +4013,17 @@ on_active_changed(GObject* object, GParamSpec* pspec, gpointer user_data)
         );
         self->is_active = TRUE;
 
+        if (!self->initial_address_focus_done) {
+            self->initial_address_focus_done = TRUE;
+            g_timeout_add_once(50, [](gpointer data) {
+                MainWindow* w = MAIN_WINDOW(data);
+                if (gtk_window_is_active(GTK_WINDOW(w))) {
+                    g_action_group_activate_action(G_ACTION_GROUP(w), "select-address-entry", NULL);
+                }
+                g_object_unref(w);
+            }, g_object_ref(self));
+        }
+
         OrionApp* app = ORION_APP(gtk_window_get_application(GTK_WINDOW(self)));
         orion_app_update_theme(app, self->wrapper.profile_id);
 
@@ -4037,9 +4110,12 @@ main_window_show_next_tab_accel(MainWindow* win)
     GAction* action = g_action_map_lookup_action(G_ACTION_MAP(win), "show-tab-switcher");
     GVariant* state = g_action_get_state(action);
     defer([state]{ g_variant_unref(state); });
-    if(g_variant_get_boolean(state))
+    if(g_variant_get_boolean(state) && tab_switcher_is_ctrl_pressed(win->tab_switcher))
     {
-        main_window_show_tab_switcher(win);
+        if (!gtk_widget_get_visible(GTK_WIDGET(win->tab_switcher))) {
+            tab_switcher_prepare_for_show(win->tab_switcher);
+            main_window_show_tab_switcher(win);
+        }
         tab_switcher_select_next_tab(win->tab_switcher);
     }
     else
@@ -4054,9 +4130,12 @@ main_window_show_previous_tab_accel(MainWindow* win)
     GAction* action = g_action_map_lookup_action(G_ACTION_MAP(win), "show-tab-switcher");
     GVariant* state = g_action_get_state(action);
     defer([state]{ g_variant_unref(state); });
-    if(g_variant_get_boolean(state))
+    if(g_variant_get_boolean(state) && tab_switcher_is_ctrl_pressed(win->tab_switcher))
     {
-        main_window_show_tab_switcher(win);
+        if (!gtk_widget_get_visible(GTK_WIDGET(win->tab_switcher))) {
+            tab_switcher_prepare_for_show(win->tab_switcher);
+            main_window_show_tab_switcher(win);
+        }
         tab_switcher_select_prev_tab(win->tab_switcher);
     }
     else
@@ -4111,16 +4190,16 @@ title_binding_transform_to(GBinding* binding, const GValue* from, GValue* to, gp
     const char* tab_title = g_value_get_string(from);
     MainWindow* win = MAIN_WINDOW(user_data);
 
-    // If Settings dialog is open, show "Settings — Orion"
+    // If Settings dialog is open, show "Settings — Dew"
     if (win && win->settings_dialog_open) {
-        std::string settings_title = std::string("Settings — ") + std::string(_("Orion"));
+        std::string settings_title = std::string("Settings — ") + std::string(_("Dew"));
         g_value_set_string(to, settings_title.c_str());
         return true;
     }
 
-    std::string title = std::string(_("Orion"));
+    std::string title = std::string(_("Dew"));
     if (tab_title && tab_title[0] != '\0') {
-        title = std::string(tab_title) + " — " + std::string(_("Orion"));
+        title = std::string(tab_title) + " — " + std::string(_("Dew"));
     }
     g_value_set_string(to, title.c_str());
     return true;
@@ -4190,7 +4269,7 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
     if (!self) return;
     self->settings_dialog_open = open;
     if (open) {
-        std::string settings_title = std::string("Settings — ") + std::string(_("Orion"));
+        std::string settings_title = std::string("Settings — ") + std::string(_("Dew"));
         gtk_window_set_title(GTK_WINDOW(self), settings_title.c_str());
     } else {
         // restore title from the active tab
@@ -4199,11 +4278,11 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
         const char* tab_title = NULL;
         if (view) tab_title = orion_webview_tab_view_get_title(view);
 
-        std::string title = std::string(_("Orion"));
+        std::string title = std::string(_("Dew"));
         if (tab_title && tab_title[0] != '\0') {
             // strip existing suffixes to avoid duplication
             std::string base = std::string(tab_title);
-            const std::vector<std::string> suffixes = {" — Orion", " - Orion", " \u2014 Orion"};
+            const std::vector<std::string> suffixes = {" — Dew", " - Dew", " \u2014 Dew", " — Orion", " - Orion", " \u2014 Orion"};
             for (const auto& suf : suffixes) {
                 if (base.size() > suf.size() && base.compare(base.size() - suf.size(), suf.size(), suf) == 0) {
                     base = base.substr(0, base.size() - suf.size());
@@ -4211,7 +4290,7 @@ main_window_set_settings_dialog_open(MainWindow* self, gboolean open)
                 }
             }
             while (!base.empty() && base.back() == ' ') base.pop_back();
-            if (!base.empty()) title = base + " — " + std::string(_("Orion"));
+            if (!base.empty()) title = base + " — " + std::string(_("Dew"));
         }
         gtk_window_set_title(GTK_WINDOW(self), title.c_str());
     }
@@ -4277,14 +4356,20 @@ main_window_set_current_tab_view_by_window_id(MainWindow* self, orion::WindowId 
 
     if (creating_new && load_from_backend) {
         // load the new tab view from backend
+        orion::gtk::WeakRefWrapper self_weak(self);
+
         if(self->wrapper.done_cb)
         {
-            orion::gtk::WeakRefWrapper self_weak(self);
-
             auto* cb_ptr = self->wrapper.done_cb.release();
             auto handler = [self_weak, cb = std::move(*cb_ptr)](void*){
                 auto self_strong = self_weak.lock();
-                if(self_strong) cb(MAIN_WINDOW(self_strong.get()));
+                if(self_strong) {
+                    MainWindow* win = MAIN_WINDOW(self_strong.get());
+                    cb(win);
+                    if (GtkApplication* gtk_app = gtk_window_get_application(GTK_WINDOW(win))) {
+                        orion_app_handle_window_loaded(ORION_APP(gtk_app), win);
+                    }
+                }
             };
             delete cb_ptr;
 
@@ -4298,11 +4383,21 @@ main_window_set_current_tab_view_by_window_id(MainWindow* self, orion::WindowId 
         }
         else
         {
+            auto handler = [self_weak](void*){
+                auto self_strong = self_weak.lock();
+                if(self_strong) {
+                    MainWindow* win = MAIN_WINDOW(self_strong.get());
+                    if (GtkApplication* gtk_app = gtk_window_get_application(GTK_WINDOW(win))) {
+                        orion_app_handle_window_loaded(ORION_APP(gtk_app), win);
+                    }
+                }
+            };
+
             orion_webview_tab_view_load_from_backend(
                 tab_view,
                 window_id,
                 main_window_get_current_profile_id(self),
-                NULL,
+                std::move(handler),
                 NULL
             );
         }
@@ -4812,6 +4907,8 @@ main_window_constructed(GObject* object)
     global_core_api->ref_ui_window();
     global_core_api->register_ui_window(static_cast<orion::UiWindowId>(self));
 
+    g_type_ensure(ORION_TYPE_LIQUID_GLASS_VIEW);
+    g_type_ensure(ORION_TYPE_WALLPAPER_GLASS);
     g_type_ensure(APP_HEADER_BAR_TYPE);
     g_type_ensure(APP_BOOKMARKS_BAR_TYPE);
     g_type_ensure(APP_FIND_BAR_TYPE);
@@ -4833,6 +4930,28 @@ main_window_constructed(GObject* object)
 	g_signal_connect(self, "notify::profile-id", G_CALLBACK(on_profile_id_notify), NULL);
 
 	gtk_widget_init_template(GTK_WIDGET(self));
+
+    g_signal_connect(
+        self->main_toolbar_view,
+        "bar-height-changed",
+        G_CALLBACK(on_liquid_glass_bar_height_changed),
+        self);
+
+    self->wrapper.trackpad_gestures = std::make_unique<orion::gtk::TrackpadGestures>(
+        orion::gtk::TrackpadGestureWidgets{
+            .window = self,
+            .liquid_glass_view = self->main_toolbar_view,
+            .tab_overview = self->tab_overview,
+            .tab_switcher = GTK_WIDGET(self->tab_switcher),
+            .page_content_overlay = self->page_content_overlay,
+            .page_tabview_box = GTK_WIDGET(self->page_tabview_box),
+            .swipe_back_pill = self->swipe_back_pill,
+            .swipe_forward_pill = self->swipe_forward_pill,
+            .pull_refresh_pill = self->pull_refresh_pill,
+            .zoom_hud_revealer = self->zoom_hud_revealer,
+            .zoom_hud_label = self->zoom_hud_label,
+        }
+    );
 
     GType types[1] = {ADW_TYPE_TAB_PAGE};
     gtk_drop_target_set_gtypes(self->drop_target, types, 1);
@@ -5129,6 +5248,238 @@ main_window_init(MainWindow* win)
     // do all the setup of children widgets in constructed() to be able to use profile_id and window_id easily
 }
 
+static GtkWidget*
+find_dialog_sheet_container(GtkWidget* root, int depth)
+{
+    if (!root || depth > 6) {
+        return nullptr;
+    }
+    const char* css = gtk_widget_get_css_name(root);
+    if (css && (g_strcmp0(css, "floating-sheet") == 0 || g_strcmp0(css, "bottom-sheet") == 0)) {
+        return root;
+    }
+    for (GtkWidget* child = gtk_widget_get_first_child(root);
+         child != nullptr;
+         child = gtk_widget_get_next_sibling(child)) {
+        if (GtkWidget* found = find_dialog_sheet_container(child, depth + 1)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+static void
+snapshot_child_in_window_space(
+    GtkWidget* window,
+    GtkWidget* parent,
+    GtkWidget* child,
+    GtkSnapshot* snapshot)
+{
+    if (!window || !parent || !child || !snapshot) {
+        return;
+    }
+    graphene_matrix_t xf;
+    if (!gtk_widget_compute_transform(parent, window, &xf)) {
+        return;
+    }
+    gtk_snapshot_save(snapshot);
+    gtk_snapshot_transform_matrix(snapshot, &xf);
+    gtk_widget_snapshot_child(parent, child, snapshot);
+    gtk_snapshot_restore(snapshot);
+}
+
+static void
+main_window_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
+{
+    MainWindow* self = MAIN_WINDOW(widget);
+    if (gtk_widget_has_css_class(widget, "orion-hc")) {
+        GTK_WIDGET_CLASS(main_window_parent_class)->snapshot(widget, snapshot);
+        return;
+    }
+
+    GtkWidget* dialog_host = gtk_widget_get_first_child(widget);
+    const bool is_dialog_host = dialog_host &&
+        g_strcmp0(gtk_widget_get_css_name(dialog_host), "dialog-host") == 0;
+    GtkWidget* base_content = is_dialog_host ? gtk_widget_get_first_child(dialog_host) : nullptr;
+
+    bool has_visible_dialog = false;
+    if (base_content) {
+        for (GtkWidget* sib = gtk_widget_get_next_sibling(base_content);
+             sib != nullptr;
+             sib = gtk_widget_get_next_sibling(sib)) {
+            if (gtk_widget_get_visible(sib) && gtk_widget_get_mapped(sib)) {
+                has_visible_dialog = true;
+                break;
+            }
+        }
+    }
+
+    const bool has_cmd_bar =
+        self->command_bar != nullptr &&
+        command_bar_is_open(self->command_bar) &&
+        gtk_widget_get_visible(GTK_WIDGET(self->command_bar)) &&
+        gtk_widget_get_mapped(GTK_WIDGET(self->command_bar)) &&
+        self->tab_overview != nullptr &&
+        !adw_tab_overview_get_open(self->tab_overview);
+
+    if (!is_dialog_host || !base_content || (!has_visible_dialog && !has_cmd_bar)) {
+        GTK_WIDGET_CLASS(main_window_parent_class)->snapshot(widget, snapshot);
+        return;
+    }
+
+    const float w = static_cast<float>(gtk_widget_get_width(widget));
+    const float h = static_cast<float>(gtk_widget_get_height(widget));
+    if (w <= 0.0f || h <= 0.0f) {
+        GTK_WIDGET_CLASS(main_window_parent_class)->snapshot(widget, snapshot);
+        return;
+    }
+
+    AdwStyleManager* mgr = adw_style_manager_get_default();
+    const gboolean dark =
+        ((mgr && adw_style_manager_get_dark(mgr)) || gtk_widget_has_css_class(widget, "orion-dark"))
+            ? TRUE
+            : FALSE;
+
+    // 1. Render base browser scene (and CommandBar with live GPU Liquid Glass if open)
+    GskRenderNode* bg_node = nullptr;
+    GtkSnapshot* scene_snap = has_visible_dialog ? gtk_snapshot_new() : nullptr;
+    GtkSnapshot* base_target = scene_snap ? scene_snap : snapshot;
+
+    if (has_cmd_bar) {
+        GtkWidget* cmd_widget = GTK_WIDGET(self->command_bar);
+        GtkWidget* cmd_overlay = gtk_widget_get_parent(cmd_widget);
+        GtkWidget* scrim = gtk_widget_get_first_child(cmd_widget);
+        GtkWidget* card_clamp = scrim ? gtk_widget_get_first_child(scrim) : nullptr;
+        GtkWidget* card = card_clamp ? gtk_widget_get_first_child(card_clamp) : nullptr;
+
+        graphene_rect_t card_rect{};
+        if (cmd_overlay && scrim && card_clamp && card &&
+            gtk_widget_compute_bounds(card, widget, &card_rect) &&
+            card_rect.size.width > 2.0f && card_rect.size.height > 2.0f) {
+            GtkSnapshot* under_snap = gtk_snapshot_new();
+            for (GtkWidget* child = gtk_widget_get_first_child(cmd_overlay);
+                 child != nullptr;
+                 child = gtk_widget_get_next_sibling(child)) {
+                if (child == cmd_widget || !gtk_widget_get_visible(child)) {
+                    continue;
+                }
+                snapshot_child_in_window_space(widget, cmd_overlay, child, under_snap);
+            }
+            GskRenderNode* under_node = gtk_snapshot_free_to_node(under_snap);
+            if (under_node) {
+                gtk_snapshot_append_node(base_target, under_node);
+            }
+
+            const graphene_rect_t full_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
+            const GdkRGBA scrim_col = dark
+                ? GdkRGBA{0.0f, 0.0f, 0.0f, 0.24f}
+                : GdkRGBA{0.0f, 0.0f, 0.0f, 0.14f};
+            gtk_snapshot_append_color(base_target, &scrim_col, &full_rect);
+
+            const float cmd_opacity = static_cast<float>(
+                gtk_widget_get_opacity(cmd_widget) * gtk_widget_get_opacity(scrim));
+            orion_liquid_glass_append_card(
+                base_target, under_node, w, h, &card_rect, 16.0f, cmd_opacity, dark);
+
+            if (cmd_opacity < 0.999f) {
+                gtk_snapshot_push_opacity(base_target, cmd_opacity);
+            }
+            snapshot_child_in_window_space(widget, scrim, card_clamp, base_target);
+            if (cmd_opacity < 0.999f) {
+                gtk_snapshot_pop(base_target);
+            }
+
+            if (under_node) {
+                gsk_render_node_unref(under_node);
+            }
+        } else {
+            snapshot_child_in_window_space(widget, dialog_host, base_content, base_target);
+        }
+    } else {
+        snapshot_child_in_window_space(widget, dialog_host, base_content, base_target);
+    }
+
+    if (scene_snap) {
+        bg_node = gtk_snapshot_free_to_node(scene_snap);
+        if (bg_node) {
+            gtk_snapshot_append_node(snapshot, bg_node);
+        }
+    }
+
+    // 2. Render each presented AdwDialog (Touch ID / Passkeys / Keychain / Alerts / Settings)
+    //    over a live GPU Tahoe Liquid Glass card sampling bg_node.
+    if (has_visible_dialog) {
+        for (GtkWidget* dlg = gtk_widget_get_next_sibling(base_content);
+             dlg != nullptr;
+             dlg = gtk_widget_get_next_sibling(dlg)) {
+            if (!gtk_widget_get_visible(dlg) || !gtk_widget_get_mapped(dlg)) {
+                continue;
+            }
+
+            GtkWidget* sheet_container = find_dialog_sheet_container(dlg, 0);
+            GtkWidget* dimming = nullptr;
+            GtkWidget* sheet = nullptr;
+            if (sheet_container) {
+                for (GtkWidget* child = gtk_widget_get_first_child(sheet_container);
+                     child != nullptr;
+                     child = gtk_widget_get_next_sibling(child)) {
+                    const char* css = gtk_widget_get_css_name(child);
+                    if (css && g_strcmp0(css, "dimming") == 0) {
+                        dimming = child;
+                    } else if (css && g_strcmp0(css, "sheet") == 0) {
+                        sheet = child;
+                    }
+                }
+            }
+
+            graphene_rect_t card_rect{};
+            if (sheet_container && sheet && gtk_widget_get_visible(sheet) &&
+                gtk_widget_compute_bounds(sheet, widget, &card_rect) &&
+                card_rect.size.width > 2.0f && card_rect.size.height > 2.0f) {
+                const float ancestor_opacity = static_cast<float>(
+                    gtk_widget_get_opacity(dlg) * gtk_widget_get_opacity(sheet_container));
+                const float card_opacity = ancestor_opacity * static_cast<float>(gtk_widget_get_opacity(sheet));
+
+                if (dimming && gtk_widget_get_visible(dimming)) {
+                    if (ancestor_opacity < 0.999f) {
+                        gtk_snapshot_push_opacity(snapshot, ancestor_opacity);
+                    }
+                    snapshot_child_in_window_space(widget, sheet_container, dimming, snapshot);
+                    if (ancestor_opacity < 0.999f) {
+                        gtk_snapshot_pop(snapshot);
+                    }
+                }
+
+                orion_liquid_glass_append_card(
+                    snapshot, bg_node, w, h, &card_rect, 18.0f, card_opacity, dark);
+
+                if (ancestor_opacity < 0.999f) {
+                    gtk_snapshot_push_opacity(snapshot, ancestor_opacity);
+                }
+                snapshot_child_in_window_space(widget, sheet_container, sheet, snapshot);
+                if (ancestor_opacity < 0.999f) {
+                    gtk_snapshot_pop(snapshot);
+                }
+            } else {
+                snapshot_child_in_window_space(widget, dialog_host, dlg, snapshot);
+            }
+        }
+    }
+
+    if (bg_node) {
+        gsk_render_node_unref(bg_node);
+    }
+
+    // Snapshot any extra direct window overlays after dialog_host
+    for (GtkWidget* extra = gtk_widget_get_next_sibling(dialog_host);
+         extra != nullptr;
+         extra = gtk_widget_get_next_sibling(extra)) {
+        if (gtk_widget_get_visible(extra)) {
+            gtk_widget_snapshot_child(widget, extra, snapshot);
+        }
+    }
+}
+
 static void
 main_window_class_init(MainWindowClass* klass)
 {
@@ -5197,6 +5548,7 @@ main_window_class_init(MainWindowClass* klass)
 
     
     GtkWidgetClass* widget_class = GTK_WIDGET_CLASS(klass);
+    widget_class->snapshot = main_window_snapshot;
 
 	gtk_widget_class_set_template_from_resource(widget_class, GRESOURCE_PREFIX "/src/window/main_window/main_window.ui");
 
@@ -5219,6 +5571,12 @@ main_window_class_init(MainWindowClass* klass)
     gtk_widget_class_bind_template_child(widget_class, MainWindow, sidebar_resize_handle);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, main_ui_revealer);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, link_overlay_revealer);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, page_content_overlay);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, swipe_back_pill);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, swipe_forward_pill);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, pull_refresh_pill);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, zoom_hud_revealer);
+    gtk_widget_class_bind_template_child(widget_class, MainWindow, zoom_hud_label);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, link_label);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, page_tabview_box);
     gtk_widget_class_bind_template_child(widget_class, MainWindow, main_box);
@@ -5245,5 +5603,6 @@ main_window_class_init(MainWindowClass* klass)
     gtk_widget_class_bind_template_callback(widget_class, on_main_window_notify_is_active);
     gtk_widget_class_bind_template_callback(widget_class, on_main_window_primary_pressed);
     gtk_widget_class_bind_template_callback(widget_class, tab_switcher_overlay_get_child_position);
+    gtk_widget_class_bind_template_callback(widget_class, page_content_overlay_get_child_position);
     gtk_widget_class_bind_template_callback(widget_class, on_mouse_motion);
 }

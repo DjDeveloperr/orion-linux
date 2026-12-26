@@ -32,6 +32,7 @@
 #include "accel/accel.h"
 #include "window/main_window/main_window.h"
 #include "window/main_window/orion_window_iface.h"
+#include "window/orion_webview_tabview_widgets/orion_webview_tab_view.h"
 #include "data_item/history_columnview_item.h"
 
 #include "util/profile_manager.h"
@@ -105,6 +106,9 @@ namespace {
 
         std::map<std::pair<guint, GdkModifierType>, std::string> bubble_accels;
         std::map<std::pair<guint, GdkModifierType>, std::string> capture_accels;
+
+        std::vector<std::string> pending_startup_args;
+        std::vector<std::string> pending_extra_window_uris;
     };
 }
 
@@ -1784,22 +1788,253 @@ orion_app_dbus_unregister(GApplication* app, GDBusConnection* conn, const char* 
     orion::log_verbose("orion_app_dbus_unregister");
 }
 
+struct ParsedCliArgs {
+    std::vector<std::string> uris;
+    bool new_window = false;
+    bool private_mode = false;
+    std::string activation_token;
+};
+
+static std::string
+normalize_cli_target_to_uri(const std::string& raw)
+{
+    if (raw.empty()) {
+        return {};
+    }
+
+    if (char* scheme = g_uri_parse_scheme(raw.c_str())) {
+        g_free(scheme);
+        return raw;
+    }
+
+    if (g_path_is_absolute(raw.c_str()) && g_file_test(raw.c_str(), G_FILE_TEST_EXISTS)) {
+        GError* err = nullptr;
+        char* uri = g_filename_to_uri(raw.c_str(), nullptr, &err);
+        if (uri) {
+            std::string out(uri);
+            g_free(uri);
+            return out;
+        }
+        g_clear_error(&err);
+    }
+
+    return "https://" + raw;
+}
+
+static ParsedCliArgs
+parse_cli_args(const std::vector<std::string>& args)
+{
+    ParsedCliArgs parsed;
+    constexpr std::string_view kActivationTokenPrefix = "--orion-activation-token=";
+    bool positional_only = false;
+
+    // Skip argv[0] (executable path)
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg.empty()) {
+            continue;
+        }
+
+        if (!positional_only) {
+            if (arg == "--") {
+                positional_only = true;
+                continue;
+            }
+            if (arg.rfind(kActivationTokenPrefix, 0) == 0) {
+                parsed.activation_token = arg.substr(kActivationTokenPrefix.size());
+                continue;
+            }
+            if (arg == "--private" || arg == "--incognito" || arg == "--private-window" || arg == "--inprivate") {
+                parsed.private_mode = true;
+                continue;
+            }
+            if (arg == "--new-window" || arg == "-n") {
+                parsed.new_window = true;
+                continue;
+            }
+            if (arg == "--new-tab" || arg == "-t" || arg == "--debug") {
+                continue;
+            }
+            if (arg[0] == '-') {
+                continue;
+            }
+        }
+
+        std::string uri = normalize_cli_target_to_uri(arg);
+        if (!uri.empty()) {
+            parsed.uris.push_back(std::move(uri));
+        }
+    }
+
+    return parsed;
+}
+
+static MainWindow*
+find_target_main_window(OrionApp* self, bool prefer_private)
+{
+    GtkWindow* active = gtk_application_get_active_window(GTK_APPLICATION(self));
+    if (active && MAIN_IS_WINDOW(active)) {
+        const bool is_priv = orion_window_get_private_mode(ORION_WINDOW(active)) == orion::PrivateMode::yes;
+        if (is_priv == prefer_private) {
+            return MAIN_WINDOW(active);
+        }
+    }
+
+    MainWindow* fallback_any = nullptr;
+    for (GList* l = gtk_application_get_windows(GTK_APPLICATION(self)); l != nullptr; l = l->next) {
+        if (!MAIN_IS_WINDOW(l->data)) {
+            continue;
+        }
+        MainWindow* candidate = MAIN_WINDOW(l->data);
+        const bool is_priv = orion_window_get_private_mode(ORION_WINDOW(candidate)) == orion::PrivateMode::yes;
+        if (is_priv == prefer_private) {
+            return candidate;
+        }
+        if (!fallback_any && !prefer_private) {
+            fallback_any = candidate;
+        }
+    }
+
+    return fallback_any;
+}
+
+static void
+open_uris_in_main_window(MainWindow* win, const std::vector<std::string>& uris, const std::string& activation_token)
+{
+    if (!win || uris.empty()) {
+        return;
+    }
+
+    OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(win);
+    if (!tab_view) {
+        return;
+    }
+
+    for (size_t i = 0; i < uris.size(); ++i) {
+        OrionWebviewTabViewNewTabOptions opts{
+            .focus_address_entry = false,
+            .autoselect = (i + 1 == uris.size()),
+            .ignore_when_opening_setting = true,
+        };
+        orion_webview_tab_view_new_tab_with_uri(tab_view, uris[i].c_str(), opts);
+    }
+
+    if (!activation_token.empty()) {
+        gtk_window_set_startup_id(GTK_WINDOW(win), activation_token.c_str());
+    }
+    gtk_window_present(GTK_WINDOW(win));
+}
+
+static void
+open_parsed_cli_args(OrionApp* self, const ParsedCliArgs& parsed, MainWindow* loaded_window_override = nullptr)
+{
+    if (!parsed.uris.empty() && !parsed.new_window && !parsed.private_mode) {
+        MainWindow* target = loaded_window_override ? loaded_window_override : find_target_main_window(self, false);
+        if (target && main_window_get_webview_tab_view(target)) {
+            open_uris_in_main_window(target, parsed.uris, parsed.activation_token);
+            return;
+        }
+    }
+
+    orion::ProfileId profile_id = orion::ProfileId{1};
+    orion::profile::FocusMode focus_mode = orion::profile::FocusMode::no;
+    orion::PrivateMode private_mode = parsed.private_mode ? orion::PrivateMode::yes : orion::PrivateMode::no;
+
+    GtkWindow* active = gtk_application_get_active_window(GTK_APPLICATION(self));
+    OrionWindow* ref_win = (active && ORION_IS_WINDOW(active)) ? ORION_WINDOW(active) : nullptr;
+    if (!ref_win) {
+        if (MainWindow* existing = find_target_main_window(self, false)) {
+            ref_win = ORION_WINDOW(existing);
+        }
+    }
+
+    if (ref_win) {
+        profile_id = orion_window_get_profile_id(ref_win);
+        if (G_IS_ACTION_MAP(ref_win) && orion::gtk::get_boolean_action_state(G_ACTION_MAP(ref_win), "toggle-focus-mode")) {
+            focus_mode = orion::profile::FocusMode::yes;
+        }
+        if (!parsed.private_mode && parsed.uris.empty() && !parsed.new_window) {
+            private_mode = orion_window_get_private_mode(ref_win);
+        }
+    }
+
+    if (!parsed.uris.empty()) {
+        if (parsed.uris.size() > 1) {
+            self->cpp_data.pending_extra_window_uris.assign(parsed.uris.begin() + 1, parsed.uris.end());
+        }
+        orion::profile::open_new_window_with_uri(profile_id, focus_mode, private_mode, parsed.uris.front());
+        return;
+    }
+
+    orion::profile::open_new_window(profile_id, focus_mode, private_mode);
+}
+
+void
+orion_app_set_startup_args(OrionApp* self, std::vector<std::string> args)
+{
+    if (!self) {
+        return;
+    }
+    self->cpp_data.pending_startup_args = std::move(args);
+}
+
+void
+orion_app_handle_window_loaded(OrionApp* self, MainWindow* win)
+{
+    if (!self || !win) {
+        return;
+    }
+
+    if (!self->cpp_data.pending_extra_window_uris.empty()) {
+        auto extra_uris = std::move(self->cpp_data.pending_extra_window_uris);
+        self->cpp_data.pending_extra_window_uris.clear();
+        open_uris_in_main_window(win, extra_uris, {});
+    }
+
+    if (self->cpp_data.pending_startup_args.empty()) {
+        return;
+    }
+
+    auto args = std::move(self->cpp_data.pending_startup_args);
+    self->cpp_data.pending_startup_args.clear();
+
+    ParsedCliArgs parsed = parse_cli_args(args);
+    if (parsed.uris.empty() && !parsed.private_mode) {
+        return;
+    }
+
+    if (parsed.private_mode) {
+        const bool already_private = orion_window_get_private_mode(ORION_WINDOW(win)) == orion::PrivateMode::yes;
+        if (already_private && !parsed.uris.empty()) {
+            open_uris_in_main_window(win, parsed.uris, parsed.activation_token);
+            return;
+        }
+        open_parsed_cli_args(self, parsed);
+        return;
+    }
+
+    open_parsed_cli_args(self, parsed, win);
+}
+
 static void
 on_remote_activate(GAction* action, GVariant* parameter, OrionApp* self)
 {
-    //parameter should always be argv
-    OrionWindow* win = ORION_WINDOW(gtk_application_get_active_window(GTK_APPLICATION(self)));
-    if(!win) return;
-
-    orion::profile::FocusMode focus_mode = orion::profile::FocusMode::no;
-    if(G_IS_ACTION_MAP(win))
-    {
-        bool val = orion::gtk::get_boolean_action_state(G_ACTION_MAP(win), "toggle-focus-mode");
-
-        if(val) focus_mode = orion::profile::FocusMode::yes;
+    (void)action;
+    std::vector<std::string> args;
+    if (parameter && g_variant_is_of_type(parameter, G_VARIANT_TYPE_STRING_ARRAY)) {
+        gsize len = 0;
+        const gchar** strv = g_variant_get_strv(parameter, &len);
+        args.reserve(len);
+        for (gsize i = 0; i < len; ++i) {
+            if (strv[i]) {
+                args.emplace_back(strv[i]);
+            }
+        }
+        g_free(strv);
     }
 
-    orion::profile::open_new_window(orion_window_get_profile_id(win), focus_mode, orion_window_get_private_mode(win));
+    ParsedCliArgs parsed = parse_cli_args(args);
+    open_parsed_cli_args(self, parsed);
 }
 
 static void

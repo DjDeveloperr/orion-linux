@@ -44,6 +44,7 @@ orion::Uri orion_webview_tab_content_get_uri(OrionWebviewTabContent* content);
 std::string orion_webview_tab_content_get_title(OrionWebviewTabContent* content);
 OrionWebviewTabView* orion_webview_tab_content_get_tabview(OrionWebviewTabContent* content);
 bool orion_webview_tab_content_get_is_loading(OrionWebviewTabContent* content);
+gboolean orion_webview_tab_content_is_on_custom_widget(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_suspended(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_is_readerable(OrionWebviewTabContent* content);
 gboolean orion_webview_tab_content_get_reader_mode_enabled(OrionWebviewTabContent* content);

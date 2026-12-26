@@ -133,9 +133,11 @@ add_executable(${APPLICATION_COMMAND}
   src/window/columnview/extensions_listview.cpp
   src/window/main_window/main_window.cpp
   src/window/main_window/command_bar.cpp
+  src/window/main_window/trackpad_gestures.cpp
   src/window/main_window/orion_window_iface.cpp
   src/window/main_window/header/header_bar.cpp
   src/window/main_window/header/bookmarks_bar.cpp
+  src/window/main_window/liquid_glass_view.cpp
   src/window/main_window/header/find_bar.cpp
   src/window/main_window/header/erase_elements_bar.cpp
   src/window/main_window/header/tab_bar.cpp

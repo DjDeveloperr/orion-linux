@@ -72,12 +72,6 @@ on_pages_items_changed(GListModel* pages, guint pos, guint removed, guint added,
     }
 }
 
-static void
-on_tab_grid_view_map(GtkGridView* view, gpointer user_data)
-{
-    tab_switcher_model_selection_init(APP_TAB_SWITCHER_MODEL(user_data));
-}
-
 static gboolean
 tab_switch_order_setting_transform_to(GBinding* binding, const GValue* from_val, GValue* to_val, gpointer user_data)
 {
@@ -129,9 +123,24 @@ tab_switcher_set_tab_view(TabSwitcher* self, AdwTabView* tab_view)
         gtk_grid_view_set_min_columns(self->tab_grid_view, n_columns);
     }
     g_signal_connect_object(model, "items-changed", G_CALLBACK(on_pages_items_changed), self->tab_grid_view, G_CONNECT_DEFAULT);
-    g_signal_connect(self->tab_grid_view, "map", G_CALLBACK(on_tab_grid_view_map), model);
 }
 
+
+bool
+tab_switcher_is_ctrl_pressed(TabSwitcher* self)
+{
+    return self && (self->left_ctrl_pressed || self->right_ctrl_pressed);
+}
+
+void
+tab_switcher_prepare_for_show(TabSwitcher* self)
+{
+    if (!self || !self->tab_grid_view) return;
+    GtkSelectionModel* model = gtk_grid_view_get_model(self->tab_grid_view);
+    if (model) {
+        tab_switcher_model_selection_init(APP_TAB_SWITCHER_MODEL(model));
+    }
+}
 
 void
 tab_switcher_increment_ctrl_count(TabSwitcher* self, bool is_left_control)

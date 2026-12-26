@@ -1,6 +1,7 @@
 #define ENABLE_VERBOSE_LOGS 0
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+#include <adwaita.h>
 #include <gtk/gtk.h>
 #include <webkit/webkit.h>
 
@@ -735,9 +736,17 @@ use_policy_decision_with_autoplay(OrionWebkitWebview* self, WebKitPolicyDecision
                     // Only strip tracking params on main-frame user link clicks; never let a subframe hijack the top-level view.
                     is_safe_nav_type = !is_subframe_target && webkit_navigation_action_is_user_gesture(nav_action);
                     break;
-                case WEBKIT_NAVIGATION_TYPE_RELOAD:
-                    is_safe_nav_type = !is_subframe_target;
+                case WEBKIT_NAVIGATION_TYPE_RELOAD: {
+                    // Unnamed <iframe> reloads also have frame_name == NULL; only allow tracking-strip
+                    // replay when the reload URI matches the top-level page URI.
+                    WebKitURIRequest* req = webkit_navigation_action_get_request(nav_action);
+                    const gchar* req_uri = req ? webkit_uri_request_get_uri(req) : NULL;
+                    is_safe_nav_type = !is_subframe_target &&
+                        current_uri != NULL &&
+                        req_uri != NULL &&
+                        g_strcmp0(current_uri, req_uri) == 0;
                     break;
+                }
                 case WEBKIT_NAVIGATION_TYPE_OTHER:
                     // WEBKIT_NAVIGATION_TYPE_OTHER also fires for every <iframe> / background frame load.
                     // Never hijack an already-loaded page with webkit_web_view_load_request() on a non-user OTHER navigation.
@@ -762,6 +771,8 @@ use_policy_decision_with_autoplay(OrionWebkitWebview* self, WebKitPolicyDecision
 
                     if(0 != g_strcmp0(original_uri, stripped_uri.c_str()))
                     {
+                        orion::log_info("use_policy_decision_with_autoplay: stripping tracking params nav_type=%d %s -> %s",
+                            static_cast<int>(nav_type), original_uri, stripped_uri.c_str());
                         webkit_policy_decision_ignore(decision);
                         webkit_uri_request_set_uri(request, stripped_uri.c_str());
                         webkit_web_view_load_request(WEBKIT_WEB_VIEW(self), request);
@@ -1553,7 +1564,7 @@ orion_webkit_webview_load_failed(WebKitWebView* web_view, WebKitLoadEvent load_e
 
     if (error_code == 1) {
         ErrorPageBuilder(web_view)
-            .set_title(_("Orion can't open this page"))
+            .set_title(_("Dew can't open this page"))
             .set_description(_("An SSL error has occurred and a secure connection to the server cannot be made."))
             .set_url(url)
             .hide_adblocker_button(true)
@@ -1573,7 +1584,7 @@ orion_webkit_webview_load_failed(WebKitWebView* web_view, WebKitLoadEvent load_e
     } else {
         //Generic network/load error
         ErrorPageBuilder(web_view)
-            .set_title(_("Orion can't open this page"))
+            .set_title(_("Dew can't open this page"))
             .set_description(_("Could not connect to the server."))
             .set_url(url)
             .hide_adblocker_button(true)
@@ -2348,13 +2359,15 @@ static void
 orion_webkit_webview_web_process_terminated(WebKitWebView* self, WebKitWebProcessTerminationReason reason)
 {
     if (reason == WEBKIT_WEB_PROCESS_CRASHED) {
-        orion::log_error("orion_webkit_webview_web_process_terminated: web process crashed");
+        orion::log_error("orion_webkit_webview_web_process_terminated: web process crashed (uri=%s)",
+            webkit_web_view_get_uri(self) ? webkit_web_view_get_uri(self) : "");
     } else if (reason == WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
         // This happens for example when returning to Start Page from another webview page
         orion::log_verbose("orion_webkit_webview_web_process_terminated: web process terminated gracefully by API call");
         return;
     } else {
-        orion::log_debug("orion_webkit_webview_web_process_terminated: reason=%d", reason);
+        orion::log_info("orion_webkit_webview_web_process_terminated: reason=%d uri=%s",
+            reason, webkit_web_view_get_uri(self) ? webkit_web_view_get_uri(self) : "");
     }
 
     std::string title = _("Web process error occurred");
@@ -2730,9 +2743,10 @@ on_page_tweaks_epoch_received(WebKitUserContentManager* mgr, JSCValue* value, Or
     else if(jsc_value_is_null(value))
     {
         orion::log_debug("null received");
-        self->cpp_data.sticky_headers_disabled_on_page = true;
-        if (!self->page_tweaks_disable_sticky_list_watch ||
-            !sticky_headers_disabled_filter.is_match_or_subdomain(host) || page_tweaks_disabled_filter.is_match_or_subdomain(host))
+        if (self->cpp_data.sticky_headers_disabled_on_page &&
+            (!self->page_tweaks_disable_sticky_list_watch ||
+             !sticky_headers_disabled_filter.is_match_or_subdomain(host) ||
+             page_tweaks_disabled_filter.is_match_or_subdomain(host)))
         {
             self->cpp_data.sticky_headers_disabled_on_page = false;
             webkit_web_view_reload(WEBKIT_WEB_VIEW(self));
@@ -2953,6 +2967,72 @@ orion_webkit_webview_leave_webkit_fullscreen(OrionWebkitWebview* self)
 }
 
 static void
+sync_webview_default_background_color(WebKitWebView* webview)
+{
+    if (!webview) return;
+    const bool dark = adw_style_manager_get_dark(adw_style_manager_get_default());
+    const GdkRGBA bg = dark
+        ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
+        : GdkRGBA{1.0f, 1.0f, 1.0f, 1.0f};
+    webkit_web_view_set_background_color(webview, &bg);
+}
+
+static void
+on_page_bg_probe_finished(GObject* source_object, GAsyncResult* res, gpointer /*user_data*/)
+{
+    GError* err = nullptr;
+    JSCValue* val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(source_object), res, &err);
+    if (err) {
+        g_clear_error(&err);
+        return;
+    }
+    if (!val) return;
+    if (jsc_value_is_number(val)) {
+        double raw = jsc_value_to_double(val);
+        if (raw >= 0.0) {
+            uint32_t packed = static_cast<uint32_t>(raw);
+            if (packed & 1u) {
+                GdkRGBA bg{
+                    static_cast<float>((packed >> 8) & 0xFFu) / 255.0f,
+                    static_cast<float>((packed >> 16) & 0xFFu) / 255.0f,
+                    static_cast<float>((packed >> 24) & 0xFFu) / 255.0f,
+                    1.0f,
+                };
+                webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(source_object), &bg);
+            }
+        }
+    }
+    g_object_unref(val);
+}
+
+static void
+sync_webview_page_background_color(WebKitWebView* webview)
+{
+    if (!webview) return;
+    static constexpr const char* kBgProbe =
+        "(()=>{"
+        "try{"
+        "const p=(n)=>{if(!n)return null;const s=getComputedStyle(n).backgroundColor||'';"
+        "const m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
+        "if(!m)return null;const a=m[4]!==undefined?parseFloat(m[4]):1;"
+        "return a>0.05?[+m[1],+m[2],+m[3]]:null;};"
+        "const c=p(document.body)||p(document.documentElement);"
+        "return c?(1+(c[0]*256)+(c[1]*65536)+(c[2]*16777216)):0;"
+        "}catch(_){return 0;}"
+        "})()";
+    webkit_web_view_evaluate_javascript(
+        webview, kBgProbe, -1, "orion-top-inset-world", nullptr, nullptr, on_page_bg_probe_finished, nullptr);
+}
+
+static void
+on_style_manager_dark_changed(AdwStyleManager* /*mgr*/, GParamSpec* /*pspec*/, gpointer user_data)
+{
+    WebKitWebView* webview = WEBKIT_WEB_VIEW(user_data);
+    sync_webview_default_background_color(webview);
+    sync_webview_page_background_color(webview);
+}
+
+static void
 orion_webview_constructed(GObject* object)
 {
     G_OBJECT_CLASS(orion_webkit_webview_parent_class)->constructed(object);
@@ -2978,6 +3058,18 @@ orion_webview_constructed(GObject* object)
     // Attempt to make camera/microphone access work
     webkit_settings_set_enable_media_stream(settings, TRUE);
     webkit_settings_set_enable_webrtc(settings, TRUE);   // often needed too
+    // Ensure WebKit Back-Forward Cache (BFCache) is enabled for instant back/forward
+    webkit_settings_set_enable_page_cache(settings, TRUE);
+    if (WebKitWebContext* ctx = webkit_web_view_get_context(WEBKIT_WEB_VIEW(self))) {
+        webkit_web_context_set_cache_model(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
+    }
+
+    // Match WebKitGTK tile compositor backing color to theme/page (prevents white flashes
+    // on un-rasterized tiles during ultra-fast 240 Hz scrolling on dark pages like X.com).
+    sync_webview_default_background_color(WEBKIT_WEB_VIEW(self));
+    g_signal_connect_object(
+        adw_style_manager_get_default(), "notify::dark",
+        G_CALLBACK(on_style_manager_dark_changed), self, G_CONNECT_DEFAULT);
 
     register_page_tweaks_disable_sticky_handlers(self);
     register_orion_internals_handler(self);
@@ -3116,6 +3208,9 @@ on_orion_webkit_webview_load_changed(WebKitWebView* webview, WebKitLoadEvent loa
         OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
         self->cpp_data.page_tweaks_epoch.clear();
         self->cpp_data.sticky_headers_disabled_on_page = false;
+        sync_webview_default_background_color(webview);
+    } else if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+        sync_webview_page_background_color(webview);
     }
 }
 

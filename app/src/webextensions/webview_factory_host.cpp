@@ -518,11 +518,11 @@ create_memory_pressure_settings(guint min_limit_mb, guint max_limit_mb, guint ra
     MemoryPressureSettingsPtr settings(webkit_memory_pressure_settings_new());
     webkit_memory_pressure_settings_set_memory_limit(settings.get(), limit_mb);
     // Strict threshold must be raised before setting conservative threshold above the default 0.50 strict limit.
-    webkit_memory_pressure_settings_set_strict_threshold(settings.get(), 0.80);
-    webkit_memory_pressure_settings_set_conservative_threshold(settings.get(), 0.55);
+    webkit_memory_pressure_settings_set_strict_threshold(settings.get(), 0.75);
+    webkit_memory_pressure_settings_set_conservative_threshold(settings.get(), 0.50);
     // Disable hard kills so active tabs are never terminated under pressure.
     webkit_memory_pressure_settings_set_kill_threshold(settings.get(), 0.0);
-    webkit_memory_pressure_settings_set_poll_interval(settings.get(), 10.0);
+    webkit_memory_pressure_settings_set_poll_interval(settings.get(), 5.0);
     return settings;
 }
 
@@ -692,7 +692,7 @@ WebExtensionWebViewFactoryImpl::sync_web_view_common(WebViewRef related_view)
     WebKitSettings* settings = webkit_settings_new_with_settings(
         "enable-write-console-messages-to-stdout", ENABLE_WRITE_CONSOLE_MESSAGES_TO_STDOUT,
         "enable-developer-extras", TRUE,
-        "enable-back-forward-navigation-gestures", FALSE, //since we have a custom go back/go forward, we need to fully reimplement these
+        "enable-back-forward-navigation-gestures", FALSE, // Orion handles two-finger swipe back/forward in trackpad_gestures.cpp to support custom history (including Start Page)
         //NOTE: specific known good user agent that avoids issues with cloudflare turnstile (https://www.scholarshipscanada.com/News/9/1415/Scholar-News) and also claude.ai
         //at time of writing, the "Ubuntu" substring seems to be freely replaceable while still passing these checks
         "user-agent", "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",

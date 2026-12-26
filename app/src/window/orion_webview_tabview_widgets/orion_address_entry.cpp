@@ -146,6 +146,16 @@ struct OmniboxState {
     std::vector<OmniboxSuggestion> local_suggestions;
     std::vector<std::string> remote_suggestions;
     std::vector<OmniboxSuggestion> presented_items;
+
+    // Preserves the submitted URL or search query in the address bar while the
+    // page is initiating/loading so pressing Enter never flashes blank or reverts
+    // to the previous page's URL before WebKit commits the navigation.
+    bool has_pending_navigation = false;
+    std::string pending_navigation_display;
+    std::string pending_navigation_full;
+    std::string pending_navigation_base_uri;
+    GWeakRef pending_tab_content{};
+    bool pending_tab_ref_inited = false;
 };
 
 static std::unordered_map<int64_t, std::shared_ptr<ProfileOmniboxCache>>&
@@ -1112,6 +1122,7 @@ struct _OrionAddressEntry
     GtkPopover* search_completion_popover;
     GtkPopover* search_popover;
     GtkPopover* omnibox_popover;
+    AdwClamp* omnibox_clamp;
     GtkListBox* omnibox_list;
 
     OmniboxState* state;
@@ -1150,9 +1161,14 @@ sync_popover_width(OrionAddressEntry* self)
         entry_width = 480;
     }
     // Subtract popover horizontal border + contents padding (2 * (1px + 6px) = 14px)
-    // so the outer popover matches #address-entry width accurately.
-    int list_width = std::max(entry_width - 14, 280);
+    // so the outer popover matches #address-entry width exactly (both min and max).
+    int list_width = std::max(entry_width - 14, 240);
     gtk_widget_set_size_request(GTK_WIDGET(self->omnibox_list), list_width, -1);
+    if (self->omnibox_clamp) {
+        adw_clamp_set_maximum_size(self->omnibox_clamp, list_width);
+        adw_clamp_set_tightening_threshold(self->omnibox_clamp, list_width);
+        gtk_widget_set_size_request(GTK_WIDGET(self->omnibox_clamp), list_width, -1);
+    }
 }
 
 static void
@@ -1180,6 +1196,63 @@ orion_address_entry_popdown(OrionAddressEntry* self)
 }
 
 static void
+clear_pending_navigation(OrionAddressEntry* self)
+{
+    if (!self || !self->state) return;
+    self->state->has_pending_navigation = false;
+    self->state->pending_navigation_display.clear();
+    self->state->pending_navigation_full.clear();
+    self->state->pending_navigation_base_uri.clear();
+    if (self->state->pending_tab_ref_inited) {
+        g_weak_ref_set(&self->state->pending_tab_content, nullptr);
+    }
+}
+
+static bool
+pending_navigation_matches_current_tab(OrionAddressEntry* self, OrionWindow* win)
+{
+    if (!self || !self->state || !self->state->has_pending_navigation) {
+        return false;
+    }
+    if (!win || !MAIN_IS_WINDOW(win)) {
+        return true;
+    }
+    OrionWebviewTabContent* current_tab = main_window_get_current_tab_content(MAIN_WINDOW(win));
+    if (!self->state->pending_tab_ref_inited) {
+        return true;
+    }
+    gpointer pending_obj = g_weak_ref_get(&self->state->pending_tab_content);
+    if (!pending_obj) {
+        return current_tab == nullptr;
+    }
+    bool same = (pending_obj == static_cast<gpointer>(current_tab));
+    g_object_unref(pending_obj);
+    return same;
+}
+
+static void
+latch_pending_navigation(
+    OrionAddressEntry* self,
+    OrionWindow* win,
+    const std::string& display_text,
+    const std::string& full_text)
+{
+    if (!self || !self->state) return;
+    if (!self->state->pending_tab_ref_inited) {
+        g_weak_ref_init(&self->state->pending_tab_content, nullptr);
+        self->state->pending_tab_ref_inited = true;
+    }
+    OrionWebviewTabContent* current_tab =
+        (win && MAIN_IS_WINDOW(win)) ? main_window_get_current_tab_content(MAIN_WINDOW(win)) : nullptr;
+    g_weak_ref_set(&self->state->pending_tab_content, current_tab);
+
+    self->state->has_pending_navigation = true;
+    self->state->pending_navigation_base_uri = full_uri_for_window(win);
+    self->state->pending_navigation_display = display_text;
+    self->state->pending_navigation_full = full_text;
+}
+
+static void
 navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri, bool open_in_new_tab = false)
 {
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
@@ -1202,10 +1275,15 @@ navigate_to_uri_and_unfocus(OrionAddressEntry* self, const std::string& raw_uri,
                 opts.ignore_when_opening_setting = true;
                 orion_webview_tab_view_new_tab_with_uri(tab_view, uri.uri().c_str(), opts);
             } else {
+                std::string display = clean_display_url(uri.uri());
+                latch_pending_navigation(self, win, display, uri.uri());
+                set_entry_text_silently(self, display);
                 g_object_set(win, "uri", uri.uri().c_str(), NULL);
             }
         } else {
-            set_entry_text_silently(self, clean_display_url(uri.uri()));
+            std::string display = clean_display_url(uri.uri());
+            latch_pending_navigation(self, win, display, uri.uri());
+            set_entry_text_silently(self, display);
             g_object_set(win, "uri", uri.uri().c_str(), NULL);
         }
     }
@@ -1247,11 +1325,19 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
         self->state->restored_full_url_on_focus = false;
     }
 
+    if (!open_in_new_tab) {
+        // Keep the user's submitted search query visible immediately while the
+        // search engine lookup and initial page load are in flight.
+        latch_pending_navigation(self, win, search_query, search_query);
+        set_entry_text_silently(self, search_query);
+    }
+
     orion::ProfileId profile_id = orion_window_get_profile_id(win);
     orion::gtk::WeakRefWrapper win_weak(win);
+    orion::gtk::WeakRefWrapper entry_weak(self);
 
     global_core_api->get_setting(profile_id, orion::settings::search::search_engine,
-        [search_query, win_weak, profile_id, open_in_new_tab](orion::GetSettingReply<orion::settings::SearchEngine> reply) {
+        [search_query, win_weak, entry_weak, profile_id, open_in_new_tab](orion::GetSettingReply<orion::settings::SearchEngine> reply) {
             VERIFY_LOG(reply.err);
 
             orion::settings::SearchEngine default_engine = reply.value;
@@ -1262,14 +1348,16 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
             };
 
             global_core_api->match_search_engines(query,
-                [default_engine, win_weak, search_query, open_in_new_tab](orion::MatchSearchEnginesReply match_reply) {
+                [default_engine, win_weak, entry_weak, search_query, open_in_new_tab](orion::MatchSearchEnginesReply match_reply) {
                     VERIFY_LOG(match_reply.err);
 
                     auto win_strong = win_weak.lock();
                     if (!win_strong) return;
                     OrionWindow* w = ORION_WINDOW(win_strong.get());
+                    auto entry_strong = entry_weak.lock();
+                    OrionAddressEntry* entry = entry_strong ? ORION_ADDRESS_ENTRY(entry_strong.get()) : nullptr;
 
-                    auto open_uri = [w, open_in_new_tab](const orion::Uri& uri) {
+                    auto open_uri = [w, entry, open_in_new_tab](const orion::Uri& uri) {
                         if (open_in_new_tab && MAIN_IS_WINDOW(w)) {
                             if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(MAIN_WINDOW(w))) {
                                 OrionWebviewTabViewNewTabOptions opts{};
@@ -1279,11 +1367,22 @@ execute_search_and_unfocus(OrionAddressEntry* self, const std::string& search_qu
                                 return;
                             }
                         }
+                        if (entry && entry->state && entry->state->has_pending_navigation &&
+                            pending_navigation_matches_current_tab(entry, w)) {
+                            entry->state->pending_navigation_full = uri.uri();
+                            entry->state->pending_navigation_display = clean_display_url(uri.uri());
+                            if (!entry->focus_within) {
+                                set_entry_text_silently(entry, entry->state->pending_navigation_display);
+                            }
+                        }
                         g_object_set(w, "uri", uri.uri().c_str(), NULL);
                     };
 
                     if (match_reply.matches.empty()) {
                         if (default_engine == orion::settings::SearchEngine::none) {
+                            if (entry) {
+                                clear_pending_navigation(entry);
+                            }
                             AdwDialog* dialog = set_default_search_engine_dialog_new(w);
                             adw_dialog_present(dialog, GTK_WIDGET(w));
                             return;
@@ -1381,6 +1480,8 @@ build_omnibox_row(const OmniboxSuggestion& item)
     gtk_label_set_xalign(GTK_LABEL(title_label), 0.0f);
     gtk_label_set_ellipsize(GTK_LABEL(title_label), PANGO_ELLIPSIZE_END);
     gtk_label_set_single_line_mode(GTK_LABEL(title_label), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(title_label), 1);
+    gtk_widget_set_hexpand(title_label, TRUE);
     gtk_widget_add_css_class(title_label, "orion-omnibox-title");
     gtk_box_append(GTK_BOX(vbox), title_label);
 
@@ -1389,6 +1490,8 @@ build_omnibox_row(const OmniboxSuggestion& item)
         gtk_label_set_xalign(GTK_LABEL(url_label), 0.0f);
         gtk_label_set_ellipsize(GTK_LABEL(url_label), PANGO_ELLIPSIZE_END);
         gtk_label_set_single_line_mode(GTK_LABEL(url_label), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(url_label), 1);
+        gtk_widget_set_hexpand(url_label, TRUE);
         gtk_widget_add_css_class(url_label, "orion-omnibox-url");
         gtk_box_append(GTK_BOX(vbox), url_label);
     }
@@ -1984,6 +2087,7 @@ on_key_pressed(
         GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
         if (root && ORION_IS_WINDOW(root)) {
             OrionWindow* win = ORION_WINDOW(root);
+            clear_pending_navigation(self);
             self->state->user_is_editing = false;
             self->state->has_inline_completion = false;
             self->state->restored_full_url_on_focus = false;
@@ -2100,7 +2204,13 @@ restore_full_url_for_focus(OrionAddressEntry* self)
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
     if (!root || !ORION_IS_WINDOW(root)) return;
 
-    std::string full_url = full_uri_for_window(ORION_WINDOW(root));
+    OrionWindow* win = ORION_WINDOW(root);
+    std::string full_url = full_uri_for_window(win);
+    if (self->state->has_pending_navigation &&
+        pending_navigation_matches_current_tab(self, win) &&
+        (full_url.empty() || full_url == self->state->pending_navigation_base_uri)) {
+        full_url = self->state->pending_navigation_full;
+    }
     set_entry_text_silently(self, full_url);
     self->state->restored_full_url_on_focus = true;
     self->state->user_is_editing = false;
@@ -2183,12 +2293,25 @@ on_pointer_motion(
 }
 
 static void
+queue_titlebar_glass_redraw(OrionAddressEntry* self)
+{
+    for (GtkWidget* p = gtk_widget_get_parent(GTK_WIDGET(self)); p != nullptr; p = gtk_widget_get_parent(p)) {
+        const char* name = gtk_widget_get_name(p);
+        if (name && std::strcmp(name, "header-bar-box") == 0) {
+            gtk_widget_queue_draw(p);
+            return;
+        }
+    }
+}
+
+static void
 select_all_when_focused(gpointer data)
 {
     OrionAddressEntry* self = ORION_ADDRESS_ENTRY(data);
     if (self->focus_within && gtk_entry_get_text_length(GTK_ENTRY(self)) > 0) {
         gtk_editable_select_region(GTK_EDITABLE(self), 0, -1);
     }
+    queue_titlebar_glass_redraw(self);
     g_object_unref(self);
 }
 
@@ -2196,6 +2319,7 @@ static void
 on_focus_enter(GtkEventControllerFocus* /*controller*/, OrionAddressEntry* self)
 {
     self->focus_within = true;
+    queue_titlebar_glass_redraw(self);
 
     // Warm/refresh in-memory prefix cache asynchronously if stale
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
@@ -2218,6 +2342,7 @@ static void
 on_focus_leave(GtkEventControllerFocus* /*controller*/, OrionAddressEntry* self)
 {
     self->focus_within = false;
+    queue_titlebar_glass_redraw(self);
     if (self->state) {
         self->state->pointer_pressed_inside = false;
         self->state->select_all_on_release = false;
@@ -2230,7 +2355,19 @@ on_focus_leave(GtkEventControllerFocus* /*controller*/, OrionAddressEntry* self)
     GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(self));
     if (root && ORION_IS_WINDOW(root)) {
         OrionWindow* win = ORION_WINDOW(root);
-        set_entry_text_silently(self, unfocused_uri_for_window(win));
+        if (self->state && self->state->has_pending_navigation &&
+            pending_navigation_matches_current_tab(self, win)) {
+            std::string current_full = full_uri_for_window(win);
+            if (current_full.empty() || current_full == self->state->pending_navigation_base_uri) {
+                set_entry_text_silently(self, self->state->pending_navigation_display);
+            } else {
+                clear_pending_navigation(self);
+                set_entry_text_silently(self, clean_display_url(current_full));
+            }
+        } else {
+            clear_pending_navigation(self);
+            set_entry_text_silently(self, unfocused_uri_for_window(win));
+        }
     }
 
     orion_address_entry_popdown(self);
@@ -2510,6 +2647,10 @@ orion_address_entry_dispose(GObject* object)
             soup_session_abort(self->state->soup_session);
             g_clear_object(&self->state->soup_session);
         }
+        if (self->state->pending_tab_ref_inited) {
+            g_weak_ref_clear(&self->state->pending_tab_content);
+            self->state->pending_tab_ref_inited = false;
+        }
         unregister_profile_observers(self->state);
         delete self->state;
         self->state = nullptr;
@@ -2518,6 +2659,7 @@ orion_address_entry_dispose(GObject* object)
     g_clear_pointer(&self->search_completion_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->search_popover, orion::gtk::widget_unparent_wrapper);
     g_clear_pointer(&self->omnibox_popover, orion::gtk::widget_unparent_wrapper);
+    self->omnibox_clamp = nullptr;
     self->omnibox_list = nullptr;
 
     G_OBJECT_CLASS(orion_address_entry_parent_class)->dispose(object);
@@ -2652,14 +2794,27 @@ on_root_uri_notify(gpointer data)
     if (!root || !ORION_IS_WINDOW(root)) return;
     OrionWindow* win = ORION_WINDOW(root);
 
+    std::string current_full = full_uri_for_window(win);
+    if (self->state && self->state->has_pending_navigation) {
+        if (!pending_navigation_matches_current_tab(self, win)) {
+            clear_pending_navigation(self);
+        } else if (current_full.empty() || current_full == self->state->pending_navigation_base_uri) {
+            if (!self->focus_within) {
+                set_entry_text_silently(self, self->state->pending_navigation_display);
+            }
+            return;
+        } else {
+            clear_pending_navigation(self);
+        }
+    }
+
     if (!self->focus_within) {
-        set_entry_text_silently(self, unfocused_uri_for_window(win));
+        set_entry_text_silently(self, clean_display_url(current_full));
     } else if (self->state && !self->state->user_is_editing) {
-        std::string full_url = full_uri_for_window(win);
-        set_entry_text_silently(self, full_url);
-        self->state->last_typed_text = full_url;
-        self->state->active_display_text = full_url;
-        if (!full_url.empty()) {
+        set_entry_text_silently(self, current_full);
+        self->state->last_typed_text = current_full;
+        self->state->active_display_text = current_full;
+        if (!current_full.empty()) {
             gtk_editable_select_region(GTK_EDITABLE(self), 0, -1);
         }
     }
@@ -2695,10 +2850,19 @@ orion_address_entry_init(OrionAddressEntry* self)
     gtk_list_box_set_selection_mode(self->omnibox_list, GTK_SELECTION_SINGLE);
     gtk_list_box_set_activate_on_single_click(self->omnibox_list, TRUE);
     gtk_widget_set_focusable(GTK_WIDGET(self->omnibox_list), FALSE);
+    gtk_widget_set_hexpand(GTK_WIDGET(self->omnibox_list), TRUE);
+    gtk_widget_set_overflow(GTK_WIDGET(self->omnibox_list), GTK_OVERFLOW_HIDDEN);
     gtk_widget_add_css_class(GTK_WIDGET(self->omnibox_list), "orion-omnibox-list");
     g_signal_connect(self->omnibox_list, "row-activated", G_CALLBACK(on_omnibox_row_activated), self);
 
-    gtk_popover_set_child(self->omnibox_popover, GTK_WIDGET(self->omnibox_list));
+    self->omnibox_clamp = ADW_CLAMP(adw_clamp_new());
+    adw_clamp_set_unit(self->omnibox_clamp, ADW_LENGTH_UNIT_PX);
+    adw_clamp_set_maximum_size(self->omnibox_clamp, 480);
+    adw_clamp_set_tightening_threshold(self->omnibox_clamp, 480);
+    adw_clamp_set_child(self->omnibox_clamp, GTK_WIDGET(self->omnibox_list));
+    gtk_widget_set_overflow(GTK_WIDGET(self->omnibox_clamp), GTK_OVERFLOW_HIDDEN);
+
+    gtk_popover_set_child(self->omnibox_popover, GTK_WIDGET(self->omnibox_clamp));
     gtk_widget_set_parent(GTK_WIDGET(self->omnibox_popover), GTK_WIDGET(self));
 
     // Focus controller

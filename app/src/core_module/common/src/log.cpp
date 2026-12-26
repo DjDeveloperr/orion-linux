@@ -78,8 +78,10 @@ output_line(const std::string& line)
 	std::lock_guard<std::mutex> lock(g_log_mutex);
 	if (g_log_sink)
 		g_log_sink(line.c_str());
-	else
+	else {
 		printf("%s", line.c_str());
+		fflush(stdout);
+	}
 }
 
 void

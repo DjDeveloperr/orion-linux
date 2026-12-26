@@ -1670,45 +1670,45 @@ dimming {
 }
 
 #main-window.orion-dark {
-  --window-bg-color: #141414;
+  --window-bg-color: #000000;
   --window-fg-color: #f4f4f5;
-  --view-bg-color: #0e0e0e;
+  --view-bg-color: #000000;
   --view-fg-color: #f4f4f5;
-  --headerbar-bg-color: #141414;
+  --headerbar-bg-color: #000000;
   --headerbar-fg-color: #f4f4f5;
-  --headerbar-backdrop-color: #141414;
-  --headerbar-border-color: rgba(255, 255, 255, 0.08);
-  --sidebar-bg-color: #141414;
+  --headerbar-backdrop-color: #000000;
+  --headerbar-border-color: rgba(255, 255, 255, 0.11);
+  --sidebar-bg-color: #000000;
   --sidebar-fg-color: #f4f4f5;
-  --sidebar-backdrop-color: #141414;
-  --sidebar-border-color: rgba(255, 255, 255, 0.08);
-  --card-bg-color: #1a1a1c;
-  --popover-bg-color: #1a1a1c;
-  --orion-window-base: #141414;
-  --orion-sidebar-surface: #141414;
-  --orion-chrome-fill: #1d1d1f;
-  --orion-chrome-fill-hover: #232326;
-  --orion-chrome-stroke: rgba(255, 255, 255, 0.075);
-  --orion-chrome-stroke-focus: rgba(255, 255, 255, 0.26);
-  --orion-tile-fill: #18181a;
-  --orion-tile-hover-overlay: rgba(255, 255, 255, 0.055);
-  --orion-tile-pressed-overlay: rgba(255, 255, 255, 0.10);
-  --orion-tile-open-fill: #202023;
+  --sidebar-backdrop-color: #000000;
+  --sidebar-border-color: rgba(255, 255, 255, 0.11);
+  --card-bg-color: #0c0c0e;
+  --popover-bg-color: #0c0c0e;
+  --orion-window-base: #000000;
+  --orion-sidebar-surface: #000000;
+  --orion-chrome-fill: #121215;
+  --orion-chrome-fill-hover: #1a1a1f;
+  --orion-chrome-stroke: rgba(255, 255, 255, 0.10);
+  --orion-chrome-stroke-focus: rgba(255, 255, 255, 0.28);
+  --orion-tile-fill: #0d0d10;
+  --orion-tile-hover-overlay: rgba(255, 255, 255, 0.06);
+  --orion-tile-pressed-overlay: rgba(255, 255, 255, 0.11);
+  --orion-tile-open-fill: #141418;
   --orion-tile-open-stroke: rgba(255, 255, 255, 0.14);
-  --orion-tile-active-fill: #262629;
+  --orion-tile-active-fill: #1b1b20;
   --orion-tile-active-stroke: rgba(255, 255, 255, 0.18);
-  --orion-row-hover: rgba(255, 255, 255, 0.055);
-  --orion-row-pressed: rgba(255, 255, 255, 0.10);
-  --orion-row-selected: #262629;
-  --orion-divider: rgba(255, 255, 255, 0.08);
-  --orion-frame-stroke: rgba(255, 255, 255, 0.085);
-  --orion-page-surface: #0e0e0e;
+  --orion-row-hover: rgba(255, 255, 255, 0.06);
+  --orion-row-pressed: rgba(255, 255, 255, 0.11);
+  --orion-row-selected: #1b1b20;
+  --orion-divider: rgba(255, 255, 255, 0.11);
+  --orion-frame-stroke: rgba(255, 255, 255, 0.11);
+  --orion-page-surface: #000000;
   --orion-text-primary: #f4f4f5;
   --orion-text-secondary: #a1a1a8;
   --orion-text-tertiary: #71717a;
   --orion-icon-default: #a1a1a8;
   --orion-icon-disabled: #4d4d54;
-  --orion-window-tint: #141414;
+  --orion-window-tint: #000000;
 }
 
 /* High contrast: system colours only, no space tint */
@@ -2172,47 +2172,82 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   font-weight: 400;
 }
 
-/* Native user verification dialog (PAM / fprintd / FIDO hardware key) */
+/* Native user verification dialog (Touch ID / fprintd / FIDO hardware key / PAM) — Liquid Glass */
 .orion-auth-dialog {
-  background-color: #0b0b0b;
-  color: #f4f4f4;
+  background-color: transparent;
+  background-image: none;
+  color: #f5f5f7;
+}
+
+#main-window:not(.orion-dark) .orion-auth-dialog {
+  color: #16161a;
 }
 
 .orion-auth-icon {
-  color: #e8e8e8;
-  opacity: 0.92;
+  color: #f5f5f7;
+  opacity: 0.94;
+}
+
+#main-window:not(.orion-dark) .orion-auth-icon {
+  color: #1c1c20;
 }
 
 .orion-auth-title {
   font-size: 17px;
   font-weight: 700;
-  color: #f4f4f4;
+  color: #f5f5f7;
+}
+
+#main-window:not(.orion-dark) .orion-auth-title {
+  color: #141418;
 }
 
 .orion-auth-subtitle {
   font-size: 13px;
-  color: #9a9a9a;
+  color: rgba(245, 245, 247, 0.68);
+}
+
+#main-window:not(.orion-dark) .orion-auth-subtitle {
+  color: rgba(20, 20, 24, 0.62);
 }
 
 .orion-auth-chip {
   padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #141414;
-  border: 1px solid #262626;
-  color: #e0e0e0;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(245, 245, 247, 0.90);
   font-size: 13px;
 }
 
+#main-window:not(.orion-dark) .orion-auth-chip {
+  background-color: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.10);
+  color: #1c1c20;
+}
+
 .orion-auth-chip-active {
-  background-color: #151c17;
-  border-color: #2c4a35;
+  background-color: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.34);
   color: #d7f5de;
 }
 
+#main-window:not(.orion-dark) .orion-auth-chip-active {
+  background-color: rgba(40, 170, 74, 0.12);
+  border-color: rgba(40, 170, 74, 0.30);
+  color: #135c27;
+}
+
 .orion-auth-chip-pair {
-  background-color: #161822;
-  border-color: #2f3a5c;
-  color: #dce4ff;
+  background-color: rgba(100, 148, 255, 0.14);
+  border-color: rgba(100, 148, 255, 0.34);
+  color: #dce6ff;
+}
+
+#main-window:not(.orion-dark) .orion-auth-chip-pair {
+  background-color: rgba(56, 114, 240, 0.12);
+  border-color: rgba(56, 114, 240, 0.28);
+  color: #1c4499;
 }
 
 .orion-auth-error {
@@ -2222,15 +2257,28 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 .orion-auth-entry {
   min-height: 38px;
-  border-radius: 10px;
-  background-color: #131313;
-  border: 1px solid #2a2a2a;
-  color: #f4f4f4;
+  border-radius: 11px;
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f5f5f7;
+  box-shadow: none;
 }
 
 .orion-auth-entry:focus-within {
-  border-color: #4f4f4f;
-  background-color: #181818;
+  border-color: rgba(255, 255, 255, 0.36);
+  background-color: rgba(255, 255, 255, 0.11);
+  box-shadow: none;
+}
+
+#main-window:not(.orion-dark) .orion-auth-entry {
+  background-color: rgba(255, 255, 255, 0.65);
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #141418;
+}
+
+#main-window:not(.orion-dark) .orion-auth-entry:focus-within {
+  border-color: rgba(0, 0, 0, 0.32);
+  background-color: rgba(255, 255, 255, 0.85);
 }
 
 #main-window .orion-new-tab-row {
@@ -2537,22 +2585,68 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
    Arc × Safari × Helium Unified Chrome, Vertical Tabs & Minimal Start Page
    ========================================================================== */
 
-/* 1. Unified Matte Architectural Frame (Sidebar + Slim 40px Top Bar) */
-#main-window.orion-sidebar-layout,
-#main-window.orion-sidebar-layout .window-bg-color-background,
-#main-window.orion-sidebar-layout #header-bar,
-#main-window.orion-sidebar-layout .sidebar-pane,
-#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane,
-#main-window.orion-sidebar-layout #sidebar,
-#main-window.orion-sidebar-layout .orion-sidebar-topbar {
+/* 1. True OLED Pitch-Black Chrome + Translucent Liquid Glass Floating Titlebar & Live Sidebar */
+#main-window.orion-sidebar-layout {
   background-color: var(--orion-window-tint);
   background-image: none;
   border: none;
   box-shadow: none;
 }
 
+/* Real-time 240 Hz Hyprland compositor Liquid Glass behind the vertical tab sidebar:
+   window & sidebar ancestors stay transparent (alpha = 0) while the web content pane
+   paints solid var(--orion-page-surface) so pages stay 100% opaque. */
+#main-window.orion-compositor-glass,
+#main-window.orion-compositor-glass.orion-sidebar-layout,
+#main-window.orion-compositor-glass taboverview,
+#main-window.orion-compositor-glass overlay-split-view {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+#main-window.orion-dark.orion-compositor-glass {
+  --orion-row-hover: rgba(255, 255, 255, 0.08);
+  --orion-row-pressed: rgba(255, 255, 255, 0.14);
+  --orion-row-selected: rgba(255, 255, 255, 0.13);
+}
+
+#main-window.orion-compositor-glass:not(.orion-dark) {
+  --orion-row-hover: rgba(0, 0, 0, 0.06);
+  --orion-row-pressed: rgba(0, 0, 0, 0.10);
+  --orion-row-selected: rgba(255, 255, 255, 0.72);
+}
+
+#main-window.orion-sidebar-layout .sidebar-pane,
+#main-window.orion-sidebar-layout overlay-split-view > .sidebar-pane,
+#main-window.orion-sidebar-layout #sidebar,
+#main-window.orion-sidebar-layout #sidebar scrolledwindow,
+#main-window.orion-sidebar-layout #sidebar listview,
+#main-window.orion-sidebar-layout #sidebar .navigation-sidebar,
+#main-window.orion-sidebar-layout .orion-sidebar-topbar {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+
+/* Crisp fixed 1px vertical border separating the full vertical tab sidebar from the titlebar & viewport */
+#main-window.orion-sidebar-layout.orion-sidebar-shown overlay-split-view > .sidebar-pane {
+  border-right: 1px solid var(--orion-divider);
+}
+
+#main-window .window-bg-color-background,
+#main-window #header-bar,
+#main-window.orion-sidebar-layout .window-bg-color-background,
+#main-window.orion-sidebar-layout #header-bar {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}
+
 #main-window.orion-sidebar-layout overlay-split-view > .content-pane {
-  background-color: var(--orion-window-tint);
+  background-color: var(--orion-page-surface);
   margin: 0;
   padding: 0;
   border: none;
@@ -2561,22 +2655,19 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-sidebar-layout #header-bar-box,
 #main-window.orion-sidebar-layout #header-bar-box.mini-toolbar-header-bar-box {
-  padding: 4px 10px 4px 6px;
-  min-height: 40px;
+  padding: 5px 10px 5px 8px;
+  min-height: 42px;
 }
 
-/* Arc × Helium inset rounded page viewport inside the matte frame */
-#main-window.orion-sidebar-layout .orion-page-frame {
-  margin: 0 8px 8px 8px;
+/* Flush edge-to-edge browser viewport (zero bottom/right/left padding, zero rounded frame clipping) */
+#main-window.orion-sidebar-layout .orion-page-frame,
+#main-window.orion-sidebar-layout.orion-sidebar-shown .orion-page-frame {
+  margin: 0;
   padding: 0;
-  border-radius: 10px;
-  border: 1px solid var(--orion-frame-stroke);
+  border-radius: 0;
+  border: none;
   background-color: var(--orion-page-surface);
   box-shadow: none;
-}
-
-#main-window.orion-sidebar-layout.orion-sidebar-shown .orion-page-frame {
-  margin: 0 8px 8px 0;
 }
 
 #main-window.orion-sidebar-layout .orion-page-frame webkitwebview {
@@ -2654,19 +2745,26 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   margin-right: 12px;
 }
 
-/* Safari × Helium Smart Address Bar — flat, calm, crisp */
+/* Clean matte Smart Address Pill sitting quietly inside the Liquid Glass titlebar */
 #main-window #header-bar-box #address-entry,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry {
   min-height: 30px;
   padding: 0 12px 0 32px;
-  border-radius: 8px;
+  border-radius: 9px;
   font-size: 13px;
-  background-color: var(--orion-chrome-fill);
+  background-color: rgba(0, 0, 0, 0.05);
   background-image: none;
-  border: none;
+  border: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: none;
   color: var(--orion-text-primary);
-  transition: background-color 100ms ease-out, box-shadow 100ms ease-out;
+  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+}
+
+#main-window.orion-dark #header-bar-box #address-entry,
+#main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: none;
 }
 
 #main-window #header-bar-box #address-entry.has-audio-icon,
@@ -2676,15 +2774,41 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window #header-bar-box #address-entry:hover,
 #main-window #header-bar-box #address-entry.mini-toolbar-entry:hover {
-  background-color: var(--orion-chrome-fill-hover);
+  background-color: rgba(0, 0, 0, 0.07);
+  border-color: rgba(0, 0, 0, 0.12);
   box-shadow: none;
 }
 
+#main-window.orion-dark #header-bar-box #address-entry:hover,
+#main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry:hover {
+  background-color: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
 #main-window #header-bar-box #address-entry:focus-within,
-#main-window #header-bar-box #address-entry.mini-toolbar-entry:focus-within,
+#main-window #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
+  background-color: rgba(255, 255, 255, 0.65);
+  border-color: rgba(0, 0, 0, 0.22);
+  box-shadow: none;
+}
+
+#main-window.orion-dark #header-bar-box #address-entry:focus-within,
+#main-window.orion-dark #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
+  background-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: none;
+}
+
 #main-window .orion-address-host #address-entry:focus-within {
-  background-color: var(--orion-page-surface);
-  box-shadow: inset 0 0 0 1px var(--orion-chrome-stroke-focus);
+  background-color: rgba(255, 255, 255, 0.22);
+  border-color: var(--orion-chrome-stroke-focus);
+  box-shadow: none;
+}
+
+#main-window.orion-dark .orion-address-host #address-entry:focus-within {
+  background-color: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow: none;
 }
 
 #main-window.orion-dark #header-bar-box #address-entry text placeholder,
@@ -2713,17 +2837,13 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   margin-bottom: 2px;
 }
 
-#main-window .orion-sidebar-resize-handle {
-  background: transparent;
-  transition: background-color 110ms ease-out;
-}
-
+#main-window .orion-sidebar-resize-handle,
 #main-window .orion-sidebar-resize-handle:hover {
-  background: linear-gradient(to right, transparent 4px, rgba(255, 255, 255, 0.18) 4px);
+  background: transparent;
 }
 
 #main-window .orion-sidebar-resize-handle.orion-resizing {
-  background: linear-gradient(to right, transparent 4px, rgba(255, 255, 255, 0.34) 4px);
+  background: linear-gradient(to right, transparent 5px, rgba(255, 255, 255, 0.28) 5px);
 }
 
 #sidebar .orion-tab-spinner {
@@ -2912,7 +3032,12 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   color: var(--orion-text-primary);
 }
 
-/* 6. Minimal Helium × Safari Start Page (orion://newtab/) */
+/* 6. Plain OLED Black Start Page (orion://newtab/) */
+.orion-blank-start-page {
+  background-color: #000000;
+  background-image: none;
+}
+
 #search-recommendations.sp-root,
 #search-recommendations.sp-bg-solid {
   background-color: var(--orion-page-surface);
@@ -2927,7 +3052,7 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 }
 
 #search-recommendations.sp-comfortable .sp-outer {
-  padding: 48px 40px 72px 40px;
+  padding: 88px 40px 72px 40px;
 }
 
 #search-recommendations.sp-comfortable .sp-section {
@@ -3167,32 +3292,316 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   color: var(--window-fg-color);
 }
 
-/* Omnibox popover & Command bar — harmonized neutral matte */
-popover.orion-omnibox-popover > contents {
+/* =========================================================================
+   macOS Tahoe Liquid Glass — Popovers, Context Menus, Keychain, Passkeys,
+   Touch ID Dialogs & Command Bar
+   ========================================================================= */
+
+/* 1. Compositor-Native 240 Hz Liquid Glass Popovers & Context Menus (libglass)
+   CLibGlassPopupDeco draws live refractive frosted glass + ambient shadow
+   under every GtkPopover / GtkPopoverMenu / WebKit right-click context menu /
+   Keychain autofill popover / Omnibox popover on Hyprland. */
+#main-window.orion-compositor-glass popover > arrow {
+  min-width: 0;
+  min-height: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+
+#main-window.orion-compositor-glass popover > contents,
+#main-window.orion-compositor-glass popover.background > contents,
+#main-window.orion-compositor-glass popover.menu > contents,
+#main-window.orion-compositor-glass popover.orion-omnibox-popover > contents,
+#main-window.orion-compositor-glass popover.orion-autofill-popover > contents,
+#main-window.orion-compositor-glass #start-page-settings-popover > contents {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 14px;
+  margin: 0;
+}
+
+/* Graceful frosted fallback when compositor glass plugin is not loaded */
+#main-window:not(.orion-compositor-glass):not(.orion-hc) popover > contents,
+#main-window:not(.orion-compositor-glass):not(.orion-hc) popover.menu > contents,
+#main-window:not(.orion-compositor-glass):not(.orion-hc) popover.orion-omnibox-popover > contents,
+#main-window:not(.orion-compositor-glass):not(.orion-hc) popover.orion-autofill-popover > contents {
+  background-color: rgba(248, 248, 250, 0.92);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  border-radius: 14px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+}
+
+#main-window.orion-dark:not(.orion-compositor-glass):not(.orion-hc) popover > contents,
+#main-window.orion-dark:not(.orion-compositor-glass):not(.orion-hc) popover.menu > contents,
+#main-window.orion-dark:not(.orion-compositor-glass):not(.orion-hc) popover.orion-omnibox-popover > contents,
+#main-window.orion-dark:not(.orion-compositor-glass):not(.orion-hc) popover.orion-autofill-popover > contents {
+  background-color: rgba(14, 14, 16, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.72);
+}
+
+/* Crisp Tahoe menu item pills & hairline dividers inside all menus & autofill popovers */
+#main-window popover.menu > contents,
+#main-window popover.orion-autofill-popover > contents {
   padding: 6px;
-  margin-top: 4px;
+}
+
+#main-window popover.menu modelbutton,
+#main-window popover.orion-autofill-popover modelbutton {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  transition: background-color 85ms ease-out;
+}
+
+#main-window.orion-dark popover.menu modelbutton:hover,
+#main-window.orion-dark popover.menu modelbutton:selected,
+#main-window.orion-dark popover.orion-autofill-popover modelbutton:hover,
+#main-window.orion-dark popover.orion-autofill-popover modelbutton:selected {
+  background-color: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+#main-window:not(.orion-dark) popover.menu modelbutton:hover,
+#main-window:not(.orion-dark) popover.menu modelbutton:selected,
+#main-window:not(.orion-dark) popover.orion-autofill-popover modelbutton:hover,
+#main-window:not(.orion-dark) popover.orion-autofill-popover modelbutton:selected {
+  background-color: rgba(0, 0, 0, 0.08);
+  color: #111114;
+}
+
+#main-window.orion-dark popover.menu separator {
+  background-color: rgba(255, 255, 255, 0.10);
+  margin: 4px 8px;
+}
+
+#main-window:not(.orion-dark) popover.menu separator {
+  background-color: rgba(0, 0, 0, 0.08);
+  margin: 4px 8px;
+}
+
+#main-window popover.orion-omnibox-popover > contents {
+  padding: 6px;
+}
+
+/* 2. Real-Time GPU Liquid Glass AdwDialog Sheets
+   Covers Touch ID / Fingerprint / Security Key, Passkey Sign-in & Creation,
+   iCloud Keychain Save/Fill Password prompts, Alerts, and Settings sheets. */
+#main-window:not(.orion-hc) dialog.floating floating-sheet > dimming,
+#main-window:not(.orion-hc) dialog.bottom-sheet bottom-sheet > dimming {
+  background-color: rgba(0, 0, 0, 0.24);
+}
+
+#main-window:not(.orion-dark):not(.orion-hc) dialog.floating floating-sheet > dimming,
+#main-window:not(.orion-dark):not(.orion-hc) dialog.bottom-sheet bottom-sheet > dimming {
+  background-color: rgba(0, 0, 0, 0.14);
+}
+
+#main-window:not(.orion-hc) dialog.floating floating-sheet > sheet,
+#main-window:not(.orion-hc) dialog.bottom-sheet bottom-sheet > sheet {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 18px;
+}
+
+#main-window:not(.orion-hc) dialog.floating floating-sheet > sheet headerbar,
+#main-window:not(.orion-hc) dialog.floating floating-sheet > sheet toolbarview,
+#main-window:not(.orion-hc) dialog.floating floating-sheet > sheet .background,
+#main-window:not(.orion-hc) dialog.floating floating-sheet > sheet .view {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* Translucent frosted boxed-lists inside Passkey / Keychain / Settings dialogs */
+#main-window.orion-dark:not(.orion-hc) dialog list.boxed-list {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+#main-window.orion-dark:not(.orion-hc) dialog list.boxed-list > row {
+  background-color: transparent;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+#main-window.orion-dark:not(.orion-hc) dialog list.boxed-list > row:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+#main-window:not(.orion-dark):not(.orion-hc) dialog list.boxed-list {
+  background-color: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+#main-window:not(.orion-dark):not(.orion-hc) dialog list.boxed-list > row {
+  background-color: transparent;
+}
+
+#main-window:not(.orion-dark):not(.orion-hc) dialog list.boxed-list > row:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+/* Crisp glass action buttons inside dialogs (Touch ID / Passkeys / Alerts) */
+#main-window.orion-dark:not(.orion-hc) dialog .response-area button,
+#main-window.orion-dark:not(.orion-hc) .orion-auth-dialog button {
   border-radius: 10px;
-  background-color: var(--popover-bg-color);
-  border: 1px solid var(--orion-frame-stroke);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  background-color: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
+  box-shadow: none;
+  transition: background-color 90ms ease-out, border-color 90ms ease-out;
 }
 
-#main-window.orion-dark popover.orion-omnibox-popover > contents {
-  background-color: #18181a;
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+#main-window.orion-dark:not(.orion-hc) dialog .response-area button:hover,
+#main-window.orion-dark:not(.orion-hc) .orion-auth-dialog button:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
-#main-window.orion-dark .orion-command-bar-card {
-  background-color: #18181a;
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.75);
+#main-window.orion-dark:not(.orion-hc) dialog .response-area button.suggested,
+#main-window.orion-dark:not(.orion-hc) .orion-auth-dialog button.suggested-action {
+  background-color: rgba(255, 255, 255, 0.90);
+  border-color: rgba(255, 255, 255, 0.96);
+  color: #09090b;
+  font-weight: 600;
+}
+
+#main-window.orion-dark:not(.orion-hc) dialog .response-area button.suggested:hover,
+#main-window.orion-dark:not(.orion-hc) .orion-auth-dialog button.suggested-action:hover {
+  background-color: #ffffff;
+}
+
+#main-window.orion-dark:not(.orion-hc) dialog .response-area button.destructive {
+  background-color: rgba(255, 69, 58, 0.22);
+  border-color: rgba(255, 69, 58, 0.38);
+  color: #ff7b72;
+}
+
+/* 3. Command Bar (Ctrl+T / Ctrl+K) — Live GPU Liquid Glass Card */
+#main-window:not(.orion-hc) .orion-command-bar-card,
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-card {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+  border-radius: 16px;
+}
+
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-card {
+  color: #f5f5f7;
+}
+
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-row:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-row.selected {
+  background-color: rgba(255, 255, 255, 0.13);
+  border-color: transparent;
+}
+
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-divider {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+#main-window.orion-dark:not(.orion-hc) .orion-command-bar-footer {
+  background-color: rgba(255, 255, 255, 0.03);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* =========================================================================
+   Trackpad Gestures — Monochrome Safari × Arc Edge Swipe Pill & Zoom HUD
+   ========================================================================= */
+
+#main-window .orion-swipe-pill {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 999px;
+  background-color: rgba(244, 244, 246, 0.94);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  color: rgba(24, 24, 27, 0.72);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  transition: background-color 110ms ease-out, color 110ms ease-out, border-color 110ms ease-out, box-shadow 110ms ease-out;
+}
+
+#main-window .orion-swipe-pill.armed {
+  background-color: #18181b;
+  border-color: #18181b;
+  color: #fafafa;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+
+#main-window.orion-dark .orion-swipe-pill {
+  background-color: rgba(24, 24, 27, 0.92);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(244, 244, 245, 0.74);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+#main-window.orion-dark .orion-swipe-pill.armed {
+  background-color: #f4f4f5;
+  border-color: #f4f4f5;
+  color: #111113;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.68);
+}
+
+#main-window.orion-hc .orion-swipe-pill {
+  background-color: var(--window-bg-color);
+  border: 2px solid var(--window-fg-color);
+  color: var(--window-fg-color);
+  box-shadow: none;
+}
+
+#main-window.orion-hc .orion-swipe-pill.armed {
+  background-color: var(--window-fg-color);
+  border: 2px solid var(--window-fg-color);
+  color: var(--window-bg-color);
+  box-shadow: none;
+}
+
+#main-window .orion-zoom-hud {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background-color: rgba(244, 244, 246, 0.94);
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+
+#main-window .orion-zoom-hud-label {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #18181b;
+}
+
+#main-window.orion-dark .orion-zoom-hud {
+  background-color: rgba(24, 24, 27, 0.92);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+}
+
+#main-window.orion-dark .orion-zoom-hud-label {
   color: #f4f4f5;
 }
 
-#main-window.orion-dark .orion-command-bar-row.selected {
-  background-color: #262629;
-  border-color: transparent;
+#main-window.orion-hc .orion-zoom-hud {
+  background-color: var(--window-bg-color);
+  border: 2px solid var(--window-fg-color);
+  box-shadow: none;
+}
+
+#main-window.orion-hc .orion-zoom-hud-label {
+  color: var(--window-fg-color);
 }
 
 /* Transitions above are skipped automatically when GTK animations are disabled. */

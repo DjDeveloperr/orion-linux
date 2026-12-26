@@ -155,6 +155,8 @@ void main_window_zoom_in(MainWindow* self);
 void main_window_zoom_out(MainWindow* self);
 void main_window_reset_zoom(MainWindow* self);
 void main_window_update_page_zoom_button(MainWindow* self, int64_t zoom_percent);
+void main_window_show_zoom_hud(MainWindow* self, int64_t zoom_percent);
+void main_window_sync_trackpad_gestures(MainWindow* self);
 void main_window_update_popup_blocked_button(MainWindow* self, guint count);
 orion::PrivateMode main_window_get_private_mode(MainWindow* self);
 void main_window_show_privacy_popover(MainWindow* self);

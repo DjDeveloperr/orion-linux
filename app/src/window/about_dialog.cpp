@@ -48,7 +48,8 @@ AdwDialog*
 about_dialog_new_adw()
 {
     const char* developers[] = {
-        "DoublOne Studios",
+        "DjDeveloperr",
+        "DoublOne Studios (upstream Orion)",
         NULL,
     };
 
@@ -62,14 +63,14 @@ about_dialog_new_adw()
     );
 
     g_object_set(G_OBJECT(dialog),
-        "application-name", "Orion",
+        "application-name", "Dew",
         "application-icon", "orion-logo",
         "version", version.c_str(),
-        "website", "https://github.com/DoublOne-Studios/orion-linux",
-        "comments", _("A fast, private browser."),
-        "copyright", "© Kagi (upstream); DoublOne Studios (Linux release)",
-        "issue-url", "https://github.com/DoublOne-Studios/orion-linux/issues/new",
-        "support-url", "https://github.com/DoublOne-Studios/orion-linux/issues",
+        "website", "https://github.com/DjDeveloperr/dew",
+        "comments", _("Liquid Glass WebKit browser for Linux."),
+        "copyright", "© DjDeveloperr; based on Orion by DoublOne Studios & Kagi",
+        "issue-url", "https://github.com/DjDeveloperr/dew/issues/new",
+        "support-url", "https://github.com/DjDeveloperr/dew/issues",
         "license-type", GTK_LICENSE_APACHE_2_0,
         "developers", developers,
         NULL);

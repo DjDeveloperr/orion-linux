@@ -1,6 +1,7 @@
 #define ENABLE_VERBOSE_LOGS 0
 
 #include <gtk/gtk.h>
+#include <cmath>
 #include <cstring>
 #include <cctype>
 
@@ -116,6 +117,7 @@ struct _OrionWebviewTabContent
     std::optional<orion::Uri> uri;
     GIcon* icon;
     gboolean is_suspended;
+    gboolean web_process_terminated;
 
     gboolean already_initialized;
     std::vector<orion::TabBackForwardListEntryDto> custom_uris_back_forward_list;
@@ -741,6 +743,7 @@ orion_webview_tab_content_suspend_webview(OrionWebviewTabContent* content)
     g_return_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content));
     if(content->content_webview)
     {
+        content->web_process_terminated = TRUE;
         // forcefully terminate the web process immediately
         webkit_web_view_terminate_web_process(content->content_webview);
         //g_clear_object(&content->content_webview);
@@ -822,6 +825,9 @@ orion_webview_tab_content_show_webview(OrionWebviewTabContent* content)
             gtk_widget_set_visible(content->current_widget, false);
         }
         gtk_widget_set_visible(GTK_WIDGET(content->content_webview), true);
+        if (MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(content))) {
+            main_window_sync_trackpad_gestures(win);
+        }
     }
 }
 
@@ -838,7 +844,13 @@ orion_webview_tab_content_show_widget(OrionWebviewTabContent* content, GtkWidget
     {
         if(content->content_webview)
         {
-            webkit_web_view_terminate_web_process(content->content_webview);
+            // Keep the live WebKitWebProcess & BFCache intact so going forward returns
+            // instantaneously without force-reloading the page; only pause active media.
+            webkit_web_view_evaluate_javascript(
+                content->content_webview,
+                "document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(_){}});",
+                -1, nullptr, nullptr, nullptr, nullptr, nullptr
+            );
             gtk_widget_set_visible(GTK_WIDGET(content->content_webview), false);
         }
         orion_webview_tab_content_hide_reader_mode_webview(content);
@@ -860,6 +872,9 @@ orion_webview_tab_content_show_widget(OrionWebviewTabContent* content, GtkWidget
     notify_tls_status(content);
 
     gtk_widget_set_visible(content->current_widget, true);
+    if (MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(content))) {
+        main_window_sync_trackpad_gestures(win);
+    }
 }
 #endif
 
@@ -1178,7 +1193,12 @@ orion_webview_tab_content_navigate_to_relative_bf_list_index(OrionWebviewTabCont
         if(content->webview_current_back_forward_index == new_index)
         {
             if(content->last_webview_page_was_readered) orion_webview_tab_content_show_reader_mode_webview(content);
-            webkit_web_view_reload(content->content_webview);
+            if(content->is_suspended || content->web_process_terminated)
+            {
+                content->web_process_terminated = FALSE;
+                orion_webview_tab_content_set_is_suspended(content, false);
+                webkit_web_view_reload(content->content_webview);
+            }
             orion_webview_tab_content_show_webview(content);
         }
         else
@@ -1204,8 +1224,11 @@ orion_webview_tab_content_navigate_to_relative_bf_list_index(OrionWebviewTabCont
                 if(content->is_on_custom_widget)
                 {
                     content->next_load_finished_should_show_webview = true;
-                    //empyrically found as necessary, web process logic doesn't initialise properly without this forced reload, no clue, why exactly
-                    webkit_web_view_reload(content->content_webview);
+                    if(content->is_suspended)
+                    {
+                        orion_webview_tab_content_set_is_suspended(content, false);
+                    }
+                    content->web_process_terminated = FALSE;
                 }
                 //orion_webkit_webview_ignore_next_download(ORION_WEBKIT_WEBVIEW(content->content_webview));
                 webkit_web_view_go_to_back_forward_list_item(content->content_webview, item);
@@ -1356,6 +1379,14 @@ orion_webview_tab_content_change_zoom(OrionWebviewTabContent* self, int64_t delt
     orion::gtk::WeakRefWrapper self_weak(self);
 
     if (reset) {
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && WEBKIT_CHECK_VERSION(2, 54, 0)
+        if (self->content_webview) {
+            webkit_web_view_set_magnification(self->content_webview, 1.0);
+        }
+        if (self->reader_mode_webview) {
+            webkit_web_view_set_magnification(self->reader_mode_webview, 1.0);
+        }
+#endif
         auto setting = WEBSITE_SETTING(page_zoom, website);
         orion::SetSettingQuery query{
             .profile_id = profile_id,
@@ -1378,6 +1409,11 @@ orion_webview_tab_content_change_zoom(OrionWebviewTabContent* self, int64_t delt
 
             orion::log_verbose("orion_webview_tab_content_change_zoom: reset website=%s", website.c_str());
             orion_webview_tab_content_sync_webview_zoom_level(self);
+            if (MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(self))) {
+                if (orion_webview_tab_content_get_id(self) == main_window_get_current_tab_id(win)) {
+                    main_window_show_zoom_hud(win, 100);
+                }
+            }
         });
         return;
     }
@@ -1411,6 +1447,17 @@ orion_webview_tab_content_change_zoom(OrionWebviewTabContent* self, int64_t delt
                 website.c_str(), page_zoom_to_zoom_percent(zoom)
             );
             orion_webview_tab_content_set_zoom(self, zoom);
+            if (MainWindow* win = orion::gtk::get_root_main_window(GTK_WIDGET(self))) {
+                if (orion_webview_tab_content_get_id(self) == main_window_get_current_tab_id(win)) {
+                    int64_t effective_pct = page_zoom_to_zoom_percent(zoom);
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT && WEBKIT_CHECK_VERSION(2, 54, 0)
+                    if (WebKitWebView* wv = orion_webview_tab_content_get_displayed_webview(self)) {
+                        effective_pct = std::llround(effective_pct * webkit_web_view_get_magnification(wv));
+                    }
+#endif
+                    main_window_show_zoom_hud(win, effective_pct);
+                }
+            }
         });
     });
 }
@@ -1875,7 +1922,7 @@ fill_username_password(const AutofillQuery& data)
         data.webview, js,
         -1, // NUL-terminated string
         NULL, // source uri
-        NULL, // default JS world
+        AUTOFILL_WORLD, // dispatch inside isolated autofill world so event.detail crosses cleanly
         NULL, // cancellable
         fill_username_password_finish, // callback
         NULL  // user_data
@@ -2377,6 +2424,7 @@ show_autofill_popover(AutofillPopoverParams params)
     populate_autofill_menu(menu, WEBKIT_WEB_VIEW(webview), params.type);
 
     GtkPopoverMenu* popover = GTK_POPOVER_MENU(gtk_popover_menu_new_from_model(G_MENU_MODEL(menu)));
+    gtk_widget_add_css_class(GTK_WIDGET(popover), "orion-autofill-popover");
 
     gtk_widget_set_parent(GTK_WIDGET(popover), webview);
 
@@ -3556,6 +3604,7 @@ on_webview_load_changed(WebKitWebView* self, WebKitLoadEvent event, gpointer use
     }
     else if (event == WEBKIT_LOAD_COMMITTED)
     {
+        content->web_process_terminated = FALSE;
         orion::log_verbose(
             "on_webview_load_changed: load committed: tab_id=%lld url=%s",
             tab_id.value,
@@ -3748,6 +3797,11 @@ on_webview_back_forward_list_changed(WebKitBackForwardList* self,
     }
     
     content->webview_current_back_forward_index = wrapped_index;
+    if(content->next_load_finished_should_show_webview && !webkit_web_view_is_loading(content->content_webview))
+    {
+        orion_webview_tab_content_show_webview(content);
+        content->next_load_finished_should_show_webview = false;
+    }
     if(!content->is_on_custom_widget)
     {
         content->current_back_forward_index = wrapped_index;
@@ -4086,6 +4140,13 @@ orion_webview_tab_content_set_find_result_callback(OrionWebviewTabContent* conte
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
 
+gboolean
+orion_webview_tab_content_is_on_custom_widget(OrionWebviewTabContent* content)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTENT(content), FALSE);
+    return content->is_on_custom_widget;
+}
+
 void
 orion_webview_tab_content_set_zoom(OrionWebviewTabContent* content, orion::settings::PageZoom zoom)
 {
@@ -4101,7 +4162,15 @@ orion_webview_tab_content_set_zoom(OrionWebviewTabContent* content, orion::setti
     webkit_web_view_set_zoom_level(webview, zoom_percent / 100.0);
     
     if (orion_webview_tab_content_get_id(content) == main_window_get_current_tab_id(win)) {
-        main_window_update_page_zoom_button(win, zoom_percent);
+        int64_t effective_pct = zoom_percent;
+#if WEBKIT_CHECK_VERSION(2, 54, 0)
+        if (!content->is_on_custom_widget) {
+            if (WebKitWebView* displayed = orion_webview_tab_content_get_displayed_webview(content)) {
+                effective_pct = std::llround(zoom_percent * webkit_web_view_get_magnification(displayed));
+            }
+        }
+#endif
+        main_window_update_page_zoom_button(win, effective_pct);
     }
 #endif // defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 }
@@ -4437,10 +4506,22 @@ orion_webview_tab_content_new_from_dto(
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
 static void
+on_webview_process_terminated(WebKitWebView* /*webview*/, WebKitWebProcessTerminationReason /*reason*/, gpointer user_data)
+{
+    OrionWebviewTabContent* content = ORION_WEBVIEW_TAB_CONTENT(user_data);
+    if (!content) return;
+    content->web_process_terminated = TRUE;
+}
+
+static void
 orion_webview_tab_content_web_view_obtained(OrionWebviewTabContent* self, bool run_constructed)
 {
     gtk_widget_set_parent(GTK_WIDGET(self->content_webview), GTK_WIDGET(self));
     orion_webkit_webview_set_page_tweaks_enabled(ORION_WEBKIT_WEBVIEW(self->content_webview), TRUE);
+
+    g_signal_connect_object(
+        self->content_webview, "web-process-terminated", G_CALLBACK(on_webview_process_terminated), self, G_CONNECT_DEFAULT
+    );
 
     g_signal_connect_object(
         self->content_webview, "notify::uri", G_CALLBACK(on_webview_uri_changed), self, G_CONNECT_DEFAULT

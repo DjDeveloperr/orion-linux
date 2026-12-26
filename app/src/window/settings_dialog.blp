@@ -80,7 +80,7 @@ template $SettingsDialog: Adw.Dialog {
                 halign: end;
                 Label {
                   margin-end:15;
-                  label:_("Orion opens with:");
+                  label:_("Dew opens with:");
                 }
               }
               Box box1{
@@ -534,7 +534,7 @@ template $SettingsDialog: Adw.Dialog {
                 halign: end;
                 Label {
                   margin-end:15;
-                  label:_("Orion updates:");
+                  label:_("Dew updates:");
                 }
               }
               Box box15{
@@ -546,7 +546,7 @@ template $SettingsDialog: Adw.Dialog {
                 Box box16{
                   CheckButton automaticallyKeepUpToDateButton{
                     sensitive: false; // TODO: implement this
-                    label:_("Automatically keep Orion up to date");
+                    label:_("Automatically keep Dew up to date");
                     map => $on_automatically_keep_up_to_date_check_button_map();
                     toggled => $on_automatically_keep_up_to_date_check_button_toggled();
                   }
@@ -603,7 +603,7 @@ template $SettingsDialog: Adw.Dialog {
               // From Flatpak app, the default browser app cannot be set. That is probably why Flatpak versions of
               // Firefox and Chromium does not show the option to set default browser in their settings.
               Label {
-                label:_("Orion is not your default browser.");
+                label:_("Dew is not your default browser.");
               }
               Button set_default_browser_button {
                 margin-start:20;
@@ -1785,7 +1785,7 @@ template $SettingsDialog: Adw.Dialog {
                       hexpand:true;
                       wrap:true;
                       max-width-chars:60;
-                      label:_("Orion’s Keychain is synced over iCloud. Disable this option to only use system Keychain passwords.");
+                      label:_("Dew’s Keychain is synced over iCloud. Disable this option to only use system Keychain passwords.");
                     }
                   }
                   Button passwordProviderHelpButton {

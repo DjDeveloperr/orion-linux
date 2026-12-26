@@ -1,28 +1,26 @@
 # flatpak reverse domain. Changing it (like any value here) needs a fresh configure: delete the build
 # directory, then run cmake --preset again.
-set(DEVELOPER_ID "com.doublone")
-set(DEVELOPER_NAME "DoublOne Studios")
+set(DEVELOPER_ID "dev.djdeveloperr")
+set(DEVELOPER_NAME "DjDeveloperr")
 
-set(APPLICATION_ID_SUFFIX "Orion")
+set(APPLICATION_ID_SUFFIX "Dew")
 set(NATIVE_APPLICATION_ID_SUFFIX "native")
 
 # lower case, no dashes
-set(APPLICATION_COMMAND "oriongtk")
+set(APPLICATION_COMMAND "dew")
 
-# Note: Set this to "Orion" when building stable release versions
-set(APPLICATION_NAME "Orion Beta")
+set(APPLICATION_NAME "Dew")
 
 # Note: When the version string is in the form "0.1.0-dev", GNOME Software will only show "0.1.0" and the description
 # of Release Notes will be displayed as empty.
 set(APPLICATION_VERSION "0.6.0")
 
-# Note: Set this to FALSE when building stable release versions
-set(APPLICATION_IS_BETA TRUE)
+set(APPLICATION_IS_BETA FALSE)
 
-set(APPLICATION_SUMMARY "Orion Web Browser by DoublOne Studios")
+set(APPLICATION_SUMMARY "Dew — Liquid Glass WebKit browser for Linux")
 
-set(APPLICATION_HOMEPAGE "https://github.com/DoublOne-Studios/orion-linux")
-set(APPLICATION_BUGTRACKER "https://github.com/DoublOne-Studios/orion-linux/issues")
+set(APPLICATION_HOMEPAGE "https://github.com/DjDeveloperr/dew")
+set(APPLICATION_BUGTRACKER "https://github.com/DjDeveloperr/dew/issues")
 
 set(APPICATION_SCREENSHOTS
     "https://storage.googleapis.com/prod-kagi-lab-kagi-cms/Orion_StartPage_system.png"

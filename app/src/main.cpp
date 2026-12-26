@@ -402,13 +402,69 @@ init(int argc, char** argv, char** envp, int* exit_status)
         RAISE(orion::ErrorCode::io, "failed to register application to d-bus");
     }
 
+    // Canonicalize any local filesystem paths relative to the caller's working directory
+    // before handing args off over D-Bus or into cold-start startup.
+    std::vector<std::string> launch_args;
+    launch_args.reserve(static_cast<size_t>(argc) + 1);
+    bool positional_only = false;
+    for (int i = 0; i < argc; ++i) {
+        std::string arg = argv[i] ? argv[i] : "";
+        if (i == 0) {
+            launch_args.push_back(std::move(arg));
+            continue;
+        }
+        if (!positional_only && arg == "--") {
+            positional_only = true;
+            launch_args.push_back(std::move(arg));
+            continue;
+        }
+        if (positional_only || (!arg.empty() && arg[0] != '-')) {
+            if (char* scheme = g_uri_parse_scheme(arg.c_str())) {
+                g_free(scheme);
+            } else {
+                std::error_code ec;
+                if (std::filesystem::exists(arg, ec)) {
+                    char* canonical = g_canonicalize_filename(arg.c_str(), nullptr);
+                    if (canonical) {
+                        GError* uri_err = nullptr;
+                        char* uri = g_filename_to_uri(canonical, nullptr, &uri_err);
+                        if (uri) {
+                            arg = uri;
+                            g_free(uri);
+                        }
+                        g_clear_error(&uri_err);
+                        g_free(canonical);
+                    }
+                }
+            }
+        }
+        launch_args.push_back(std::move(arg));
+    }
+
     if(g_application_get_is_remote(app))
     {
-        GVariant* args = g_variant_ref_sink(g_variant_new_strv(argv, argc));
+        const char* activation_token = g_getenv("XDG_ACTIVATION_TOKEN");
+        if (!activation_token || !activation_token[0]) {
+            activation_token = g_getenv("DESKTOP_STARTUP_ID");
+        }
+        if (activation_token && activation_token[0]) {
+            launch_args.push_back(std::string("--orion-activation-token=") + activation_token);
+        }
+
+        std::vector<const char*> strv;
+        strv.reserve(launch_args.size());
+        for (const auto& s : launch_args) {
+            strv.push_back(s.c_str());
+        }
+
+        GVariant* args = g_variant_ref_sink(g_variant_new_strv(strv.data(), static_cast<gssize>(strv.size())));
         defer([args]{ g_variant_unref(args); });
 
 #if NDEBUG
         g_action_group_activate_action(G_ACTION_GROUP(app), "remote-activate", args);
+        if (GDBusConnection* conn = g_application_get_dbus_connection(app)) {
+            g_dbus_connection_flush_sync(conn, nullptr, nullptr);
+        }
 #else
         RAISE(orion::ErrorCode::assert, "attempted debug launch but another instance of the app was already running,\n"
             "close that to ensure you're interacting with a new instance");
@@ -430,7 +486,8 @@ init(int argc, char** argv, char** envp, int* exit_status)
         core_api->set_downloader_factory(orion::app_downloader_factory());
 
         VERIFY(core_api->init());
-        
+
+        orion_app_set_startup_args(ORION_APP(app), std::move(launch_args));
         orion_app_startup(ORION_APP(app));
         // Emits "activate" signal
         g_application_activate(app);
