@@ -10,6 +10,7 @@
 #include "data_item/back_forward_list.h"
 
 #include "window/main_window/orion_window_iface.h"
+#include "window/main_window/main_window.h"
 
 #include "orion_webview_tab_container.h"
 
@@ -38,6 +39,11 @@ struct _OrionWebviewTabContainer
     GWeakRef* previous_window_weak;
 
     GdkTexture* preview_texture;
+    GdkTexture* overview_thumbnail;
+    GCancellable* thumbnail_cancellable;
+    guint thumbnail_timer_id;
+    GWeakRef tab_page_ref;
+    gboolean overview_mode;
     
     double seq_num;
 
@@ -247,24 +253,192 @@ orion_webview_tab_container_set_child_content(OrionWebviewTabContainer* containe
 }
 
 static void
+notify_overview_thumbnail_changed(OrionWebviewTabContainer* container)
+{
+    if (!container) return;
+    if (AdwTabPage* page = ADW_TAB_PAGE(g_weak_ref_get(&container->tab_page_ref))) {
+        adw_tab_page_invalidate_thumbnail(page);
+        g_object_unref(page);
+    }
+    GtkRoot* root = gtk_widget_get_root(GTK_WIDGET(container));
+    if (root && MAIN_IS_WINDOW(root)) {
+        main_window_refresh_tab_overview_thumbnails(MAIN_WINDOW(root));
+    }
+    gtk_widget_queue_draw(GTK_WIDGET(container));
+}
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+static void
+on_overview_snapshot_ready(GObject* source_object, GAsyncResult* res, gpointer user_data)
+{
+    auto* weak = static_cast<GWeakRef*>(user_data);
+    GError* err = nullptr;
+    GdkTexture* texture = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(source_object), res, &err);
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(g_weak_ref_get(weak));
+    g_weak_ref_clear(weak);
+    g_free(weak);
+
+    if (err) {
+        g_clear_error(&err);
+        if (texture) g_object_unref(texture);
+        if (container) g_object_unref(container);
+        return;
+    }
+
+    if (container && texture) {
+        if (gdk_texture_get_width(texture) > 8 && gdk_texture_get_height(texture) > 8) {
+            g_clear_object(&container->overview_thumbnail);
+            container->overview_thumbnail = texture; // takes ownership
+            notify_overview_thumbnail_changed(container);
+        } else {
+            g_object_unref(texture);
+        }
+    } else if (texture) {
+        g_object_unref(texture);
+    }
+
+    if (container) {
+        g_object_unref(container);
+    }
+}
+#endif
+
+void
+orion_webview_tab_container_set_tab_page(OrionWebviewTabContainer* container, AdwTabPage* page)
+{
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_CONTAINER(container));
+    g_weak_ref_set(&container->tab_page_ref, page);
+}
+
+void
+orion_webview_tab_container_set_overview_mode(OrionWebviewTabContainer* container, gboolean active)
+{
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_CONTAINER(container));
+    active = !!active;
+    if (container->overview_mode != active) {
+        container->overview_mode = active;
+        gtk_widget_queue_draw(GTK_WIDGET(container));
+    }
+}
+
+GdkTexture*
+orion_webview_tab_container_get_overview_thumbnail(OrionWebviewTabContainer* container)
+{
+    g_return_val_if_fail(ORION_IS_WEBVIEW_TAB_CONTAINER(container), nullptr);
+    return container->overview_thumbnail;
+}
+
+void
+orion_webview_tab_container_capture_thumbnail(OrionWebviewTabContainer* container)
+{
+    g_return_if_fail(ORION_IS_WEBVIEW_TAB_CONTAINER(container));
+    OrionWebviewTabContent* content = orion_webview_tab_container_get_content(container);
+    if (!content) return;
+
+    if (orion_webview_tab_content_is_on_custom_widget(content)) {
+        // Pure GTK custom widget (e.g. Start Page) — safe to snapshot directly when mapped
+        if (!gtk_widget_get_mapped(GTK_WIDGET(content))) return;
+        int w = gtk_widget_get_width(GTK_WIDGET(content));
+        int h = gtk_widget_get_height(GTK_WIDGET(content));
+        if (w <= 20 || h <= 20) return;
+        GtkNative* native = gtk_widget_get_native(GTK_WIDGET(container));
+        GskRenderer* renderer = native ? gtk_native_get_renderer(native) : nullptr;
+        if (!renderer) return;
+
+        GtkSnapshot* snap = gtk_snapshot_new();
+        gtk_widget_snapshot_child(GTK_WIDGET(container->graphics_offload), GTK_WIDGET(content), snap);
+        GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+        if (node) {
+            graphene_rect_t vp = GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+            if (GdkTexture* tex = gsk_renderer_render_texture(renderer, node, &vp)) {
+                g_clear_object(&container->overview_thumbnail);
+                container->overview_thumbnail = tex;
+                notify_overview_thumbnail_changed(container);
+            }
+            gsk_render_node_unref(node);
+        }
+        return;
+    }
+
+#if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
+    WebKitWebView* wv = orion_webview_tab_content_get_displayed_webview(content);
+    if (!wv) return;
+    const char* uri = webkit_web_view_get_uri(wv);
+    if (!uri || uri[0] == '\0') return;
+
+    if (container->thumbnail_cancellable) {
+        g_cancellable_cancel(container->thumbnail_cancellable);
+        g_clear_object(&container->thumbnail_cancellable);
+    }
+    container->thumbnail_cancellable = g_cancellable_new();
+
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, container);
+    webkit_web_view_get_snapshot(
+        wv,
+        WEBKIT_SNAPSHOT_REGION_VISIBLE,
+        WEBKIT_SNAPSHOT_OPTIONS_NONE,
+        container->thumbnail_cancellable,
+        on_overview_snapshot_ready,
+        weak
+    );
+#endif
+}
+
+static gboolean
+on_delayed_thumbnail_capture(gpointer user_data)
+{
+    OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(user_data);
+    container->thumbnail_timer_id = 0;
+    orion_webview_tab_container_capture_thumbnail(container);
+    return G_SOURCE_REMOVE;
+}
+
+static void
+on_container_is_loading_notify(OrionWebviewTabContainer* container, GParamSpec* /*pspec*/, gpointer /*user_data*/)
+{
+    if (!orion_webview_tab_container_get_is_loading(container)) {
+        if (container->thumbnail_timer_id) {
+            g_source_remove(container->thumbnail_timer_id);
+        }
+        container->thumbnail_timer_id = g_timeout_add(180, on_delayed_thumbnail_capture, container);
+    }
+}
+
+static void
 orion_webview_tab_container_init(OrionWebviewTabContainer* container)
 {
     std::construct_at(&container->cpp_data);
     GWeakRef* ref = g_new0(GWeakRef, 1);
     g_weak_ref_init(ref, NULL);
     container->previous_window_weak = ref;
-
+    g_weak_ref_init(&container->tab_page_ref, NULL);
+    container->overview_thumbnail = NULL;
+    container->thumbnail_cancellable = NULL;
+    container->thumbnail_timer_id = 0;
+    container->overview_mode = FALSE;
 
     GtkWidget* graphics_offload = gtk_graphics_offload_new(NULL);
     container->graphics_offload = GTK_GRAPHICS_OFFLOAD(graphics_offload);
     gtk_widget_set_parent(graphics_offload, GTK_WIDGET(container));
 
+    g_signal_connect(container, "notify::is-loading", G_CALLBACK(on_container_is_loading_notify), NULL);
 }
 
 static void
 orion_webview_tab_container_dispose(GObject* object)
 {
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(object);
+    if (container->thumbnail_timer_id) {
+        g_source_remove(container->thumbnail_timer_id);
+        container->thumbnail_timer_id = 0;
+    }
+    if (container->thumbnail_cancellable) {
+        g_cancellable_cancel(container->thumbnail_cancellable);
+        g_clear_object(&container->thumbnail_cancellable);
+    }
+    g_clear_object(&container->overview_thumbnail);
+    g_weak_ref_clear(&container->tab_page_ref);
     g_clear_object(&container->preview_texture);
     if(container->previous_window_weak)
     {
@@ -293,6 +467,29 @@ static void
 orion_webview_tab_container_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
 {
     OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(widget);
+
+    // When Tab Overview is open, render the captured webpage snapshot directly (bypassing
+    // GtkGraphicsOffload so Libadwaita's AdwTabOverview zoom transitions never show blank cards).
+    if (container->overview_mode && container->overview_thumbnail) {
+        const float w = static_cast<float>(gtk_widget_get_width(widget));
+        const float h = static_cast<float>(gtk_widget_get_height(widget));
+        const float tw = static_cast<float>(gdk_texture_get_width(container->overview_thumbnail));
+        const float th = static_cast<float>(gdk_texture_get_height(container->overview_thumbnail));
+        if (w > 1.0f && h > 1.0f && tw > 1.0f && th > 1.0f) {
+            const float scale = std::max(w / tw, h / th);
+            const float draw_w = tw * scale;
+            const float draw_h = th * scale;
+            const float draw_x = (w - draw_w) * 0.5f;
+            const graphene_rect_t clip = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
+            const graphene_rect_t bounds = GRAPHENE_RECT_INIT(draw_x, 0.0f, draw_w, draw_h);
+            gtk_snapshot_push_clip(snapshot, &clip);
+            gtk_snapshot_append_scaled_texture(
+                snapshot, container->overview_thumbnail, GSK_SCALING_FILTER_TRILINEAR, &bounds);
+            gtk_snapshot_pop(snapshot);
+            return;
+        }
+    }
+
     GtkWidget* content = gtk_graphics_offload_get_child(container->graphics_offload);
     if(content)
     {
@@ -301,14 +498,15 @@ orion_webview_tab_container_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     }
     else 
     {
-        if(container->preview_texture)
+        GdkTexture* tex = container->overview_thumbnail ? container->overview_thumbnail : container->preview_texture;
+        if(tex)
         {
             float width = (float)gtk_widget_get_width(widget);
             float height = (float)gtk_widget_get_height(widget);
 
             graphene_rect_t bounds = {.origin = {.x = 0, .y = 0}, .size = {.width = width, .height = height}};
 
-            gtk_snapshot_append_texture(snapshot, container->preview_texture, &bounds);
+            gtk_snapshot_append_scaled_texture(snapshot, tex, GSK_SCALING_FILTER_TRILINEAR, &bounds);
         }
     }
 }

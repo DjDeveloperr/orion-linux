@@ -46,6 +46,7 @@
 #include "window/search_completion_popover.h"
 #include "window/add_bookmark_dialog.h"
 #include "window/bookmarks_dialog.h"
+#include "window/downloads_dialog.h"
 #include "window/window_list_popover.h"
 #include "window/certificate_info_dialog.h"
 #include "window/main_window/header/header_bar.h"
@@ -3818,8 +3819,147 @@ main_window_popdown_all_popovers(MainWindow* win)
 }
 
 void
+main_window_show_downloads_popover(MainWindow* self)
+{
+    g_return_if_fail(MAIN_IS_WINDOW(self));
+    GtkWidget* anchor = GTK_WIDGET(header_bar_get_downloads_button(self->header_bar));
+    if (!anchor || !gtk_widget_get_mapped(anchor)) {
+        anchor = GTK_WIDGET(self->header_bar);
+    }
+
+    if (!self->downloads_popover) {
+        self->downloads_popover = downloads_dialog_new();
+        gtk_popover_set_has_arrow(self->downloads_popover, FALSE);
+        gtk_popover_set_position(self->downloads_popover, GTK_POS_BOTTOM);
+        gtk_popover_set_offset(self->downloads_popover, 0, 6);
+        gtk_widget_set_parent(GTK_WIDGET(self->downloads_popover), anchor);
+    } else if (gtk_widget_get_parent(GTK_WIDGET(self->downloads_popover)) != anchor) {
+        gtk_widget_unparent(GTK_WIDGET(self->downloads_popover));
+        gtk_widget_set_parent(GTK_WIDGET(self->downloads_popover), anchor);
+    }
+
+    if (gtk_widget_get_visible(GTK_WIDGET(self->downloads_popover))) {
+        gtk_popover_popdown(self->downloads_popover);
+    } else {
+        gtk_popover_popup(self->downloads_popover);
+    }
+}
+
+static GtkPicture*
+find_first_picture_descendant(GtkWidget* widget)
+{
+    if (!widget) return nullptr;
+    if (GTK_IS_PICTURE(widget)) {
+        return GTK_PICTURE(widget);
+    }
+    for (GtkWidget* ch = gtk_widget_get_first_child(widget);
+         ch != nullptr;
+         ch = gtk_widget_get_next_sibling(ch)) {
+        if (GtkPicture* pic = find_first_picture_descendant(ch)) {
+            return pic;
+        }
+    }
+    return nullptr;
+}
+
+static void
+sync_tab_overview_thumbnails_recursive(GtkWidget* widget)
+{
+    if (!widget) return;
+    if (g_strcmp0(gtk_widget_get_css_name(widget), "tabthumbnail") == 0) {
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(widget), "page")) {
+            AdwTabPage* page = nullptr;
+            g_object_get(widget, "page", &page, nullptr);
+            if (page) {
+                GtkWidget* page_child = adw_tab_page_get_child(page);
+                if (page_child && ORION_IS_WEBVIEW_TAB_CONTAINER(page_child)) {
+                    GdkTexture* tex = orion_webview_tab_container_get_overview_thumbnail(
+                        ORION_WEBVIEW_TAB_CONTAINER(page_child));
+                    if (tex) {
+                        if (GtkPicture* pic = find_first_picture_descendant(widget)) {
+                            gtk_picture_set_paintable(pic, GDK_PAINTABLE(tex));
+                            gtk_picture_set_content_fit(pic, GTK_CONTENT_FIT_COVER);
+                            gtk_widget_set_visible(GTK_WIDGET(pic), TRUE);
+                            if (GtkWidget* parent = gtk_widget_get_parent(GTK_WIDGET(pic));
+                                parent && GTK_IS_STACK(parent)) {
+                                gtk_stack_set_visible_child(GTK_STACK(parent), GTK_WIDGET(pic));
+                            }
+                        }
+                    }
+                }
+                g_object_unref(page);
+            }
+        }
+        return;
+    }
+
+    for (GtkWidget* ch = gtk_widget_get_first_child(widget);
+         ch != nullptr;
+         ch = gtk_widget_get_next_sibling(ch)) {
+        sync_tab_overview_thumbnails_recursive(ch);
+    }
+}
+
+void
+main_window_refresh_tab_overview_thumbnails(MainWindow* self)
+{
+    if (!self || !MAIN_IS_WINDOW(self) || !self->tab_overview) return;
+    if (!adw_tab_overview_get_open(self->tab_overview)) return;
+    sync_tab_overview_thumbnails_recursive(GTK_WIDGET(self->tab_overview));
+}
+
+static void
+on_tab_overview_open_notify(AdwTabOverview* overview, GParamSpec* /*pspec*/, gpointer user_data)
+{
+    MainWindow* self = MAIN_WINDOW(user_data);
+    if (!self || !overview) return;
+    const gboolean open = adw_tab_overview_get_open(overview);
+    AdwTabView* tv = adw_tab_overview_get_view(overview);
+    if (tv) {
+        const int n = adw_tab_view_get_n_pages(tv);
+        for (int i = 0; i < n; ++i) {
+            AdwTabPage* page = adw_tab_view_get_nth_page(tv, i);
+            GtkWidget* child = page ? adw_tab_page_get_child(page) : nullptr;
+            if (child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+                OrionWebviewTabContainer* container = ORION_WEBVIEW_TAB_CONTAINER(child);
+                orion_webview_tab_container_set_overview_mode(container, open);
+                if (open) {
+                    orion_webview_tab_container_capture_thumbnail(container);
+                }
+            }
+        }
+    }
+
+    if (open) {
+        main_window_refresh_tab_overview_thumbnails(self);
+        auto* weak = g_new0(GWeakRef, 1);
+        g_weak_ref_init(weak, self);
+        g_idle_add_once([](gpointer data) {
+            auto* w = static_cast<GWeakRef*>(data);
+            if (MainWindow* win = MAIN_WINDOW(g_weak_ref_get(w))) {
+                main_window_refresh_tab_overview_thumbnails(win);
+                g_object_unref(win);
+            }
+            g_weak_ref_clear(w);
+            g_free(w);
+        }, weak);
+    }
+}
+
+void
 main_window_show_tab_overview(MainWindow* self)
 {
+    // Capture a fresh live snapshot of the currently active tab before opening Tab Overview
+    if (self->tab_overview) {
+        if (AdwTabView* tv = adw_tab_overview_get_view(self->tab_overview)) {
+            if (AdwTabPage* sel = adw_tab_view_get_selected_page(tv)) {
+                if (GtkWidget* child = adw_tab_page_get_child(sel);
+                    child && ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+                    orion_webview_tab_container_capture_thumbnail(ORION_WEBVIEW_TAB_CONTAINER(child));
+                }
+            }
+        }
+    }
     gtk_widget_activate_action(GTK_WIDGET(self->tab_overview), "overview.open", NULL);
 }
 
@@ -4936,6 +5076,12 @@ main_window_constructed(GObject* object)
         self->main_toolbar_view,
         "bar-height-changed",
         G_CALLBACK(on_liquid_glass_bar_height_changed),
+        self);
+
+    g_signal_connect(
+        self->tab_overview,
+        "notify::open",
+        G_CALLBACK(on_tab_overview_open_notify),
         self);
 
     self->wrapper.trackpad_gestures = std::make_unique<orion::gtk::TrackpadGestures>(

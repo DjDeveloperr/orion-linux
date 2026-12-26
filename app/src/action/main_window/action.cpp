@@ -2305,7 +2305,7 @@ show_tab_overview(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 void
 show_downloads(GSimpleAction* self, GVariant* parameter, gpointer user_data)
 {
-    adw_dialog_present(downloads_dialog_new(), GTK_WIDGET(user_data));
+    main_window_show_downloads_popover(MAIN_WINDOW(user_data));
 }
 
 void

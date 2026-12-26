@@ -1189,6 +1189,21 @@ main_window_create_main_menu(MainWindow* win, GtkBuilder* builder, GtkPopoverMen
 }
 
 static void
+disable_popover_stack_homogeneity(GtkWidget* widget)
+{
+    if (!widget) return;
+    if (GTK_IS_STACK(widget)) {
+        gtk_stack_set_hhomogeneous(GTK_STACK(widget), FALSE);
+        gtk_stack_set_vhomogeneous(GTK_STACK(widget), FALSE);
+    }
+    for (GtkWidget* child = gtk_widget_get_first_child(widget);
+         child != nullptr;
+         child = gtk_widget_get_next_sibling(child)) {
+        disable_popover_stack_homogeneity(child);
+    }
+}
+
+static void
 main_menu_popover_show(GtkWidget* widget, gpointer user_data)
 {
     GtkPopoverMenu* popover_menu = GTK_POPOVER_MENU(widget);
@@ -1200,6 +1215,7 @@ main_menu_popover_show(GtkWidget* widget, gpointer user_data)
 
     GMenuModel* main_menu = main_window_create_main_menu(win, builder, popover_menu);
     gtk_popover_menu_set_menu_model(popover_menu, main_menu);
+    disable_popover_stack_homogeneity(widget);
 }
 
 void
@@ -1217,6 +1233,10 @@ main_window_setup_main_menu_button(MainWindow* win)
     // open the menu, left-click submenu entry and hold, drag the mouse of out the menu, release the button.
     // It is possible that now the menu is visible but it cannot be closed by clicking outside of it.
     GtkWidget* popover_menu = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(dummy), GTK_POPOVER_MENU_SLIDING);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover_menu), FALSE);
+    gtk_popover_set_offset(GTK_POPOVER(popover_menu), 0, 6);
+    gtk_widget_add_css_class(popover_menu, "orion-main-menu-popover");
+    disable_popover_stack_homogeneity(popover_menu);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(menu_button), popover_menu);
     
     orion::log_verbose("main_window_setup_main_menu_button: menu_button=%p popover_menu=%p",

@@ -4,34 +4,38 @@ using Gio 2.0;
 template $DownloadsItemWidget: Box {
   orientation: vertical;
   spacing: 0;
+  styles ["orion-downloads-row"]
+
   Box {
-    margin-top: 8;
-    margin-bottom: 8;
     orientation: horizontal;
-    
+    spacing: 10;
+    valign: center;
+    hexpand: true;
+
     Image file_icon {
-      margin-top: 8;
       gicon: bind template.item as <$DownloadsItem>.file-icon as <Gio.Icon>;
-      pixel-size: 48;
+      pixel-size: 32;
+      valign: center;
+      styles ["orion-downloads-file-icon"]
     }
 
     Box {
       orientation: vertical;
-      margin-start: 10;
+      spacing: 2;
+      hexpand: true;
+      valign: center;
 
-      Label file_name_label{
-        styles [
-          "bold-text"
-        ]
+      Label file_name_label {
         label: bind template.item as <$DownloadsItem>.file-name as <string>;
         halign: start;
-        margin-top: 8;
+        xalign: 0;
+        ellipsize: middle;
+        max-width-chars: 30;
+        styles ["orion-downloads-filename"]
       }
-      
-      ProgressBar progress_bar{
-        styles [
-          "no-padding"
-        ]
+
+      ProgressBar progress_bar {
+        styles ["orion-downloads-progress"]
         show-text: false;
         pulse-step: 0.015;
         visible: bind $get_progress_bar_visible(template.item as <$DownloadsItem>.operation-state) as <bool>;
@@ -40,24 +44,25 @@ template $DownloadsItemWidget: Box {
           template.item as <$DownloadsItem>.operation-state, progress_bar) as <double>;
       }
 
-      Label file_size_label{
+      Label file_size_label {
         label: bind $get_size_label(template.item as <$DownloadsItem>.total-size, template.item as <$DownloadsItem>.current-size,
           template.item as <$DownloadsItem>.download-speed, template.item as <$DownloadsItem>.operation-state) as <string>;
         halign: start;
-        margin-top: 2;
+        xalign: 0;
+        ellipsize: end;
+        styles ["orion-downloads-meta"]
       }
     }
 
     Button show_in_files_button {
       halign: end;
-      hexpand: true;
-      margin-end: 16;
-      vexpand: false;
       valign: center;
+      tooltip-text: _("Show in Files");
+      styles ["orion-downloads-reveal-btn"]
 
       Image {
-        icon-name: "search-folder-symbolic";
-        tooltip-text: _("Show in Files");
+        icon-name: "sf-magnifyingglass-symbolic";
+        pixel-size: 13;
       }
       clicked => $on_show_in_files_button_clicked();
     }
@@ -69,7 +74,6 @@ template $DownloadsItemWidget: Box {
     GestureClick {
       button: 3;
       released => $downloads_item_widget_on_secondary_released();
-      //pressed => $downloads_item_widget_on_secondary_pressed();
     }
   }
 }

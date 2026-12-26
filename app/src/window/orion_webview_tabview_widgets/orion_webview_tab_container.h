@@ -50,3 +50,9 @@ void orion_webview_tab_container_set_content_is_suspended(OrionWebviewTabContain
 void orion_webview_tab_container_move_to_window(OrionWebviewTabContainer* container, orion::WindowId id, orion::TabId tab_after, orion::TabId parent_id, bool transfer_with_children);
 void orion_webview_tab_container_set_last_active_time(OrionWebviewTabContainer* container, orion::UnixTimeUtc64 last_active_time);
 orion::UnixTimeUtc64 orion_webview_tab_container_get_last_active_time(OrionWebviewTabContainer* container);
+
+// Live Tab Overview thumbnail capture & rendering
+void orion_webview_tab_container_set_tab_page(OrionWebviewTabContainer* container, AdwTabPage* page);
+void orion_webview_tab_container_capture_thumbnail(OrionWebviewTabContainer* container);
+void orion_webview_tab_container_set_overview_mode(OrionWebviewTabContainer* container, gboolean active);
+GdkTexture* orion_webview_tab_container_get_overview_thumbnail(OrionWebviewTabContainer* container);

@@ -3016,7 +3016,16 @@ sync_webview_page_background_color(WebKitWebView* webview)
         "const m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
         "if(!m)return null;const a=m[4]!==undefined?parseFloat(m[4]):1;"
         "return a>0.05?[+m[1],+m[2],+m[3]]:null;};"
-        "const c=p(document.body)||p(document.documentElement);"
+        "const pc=(n)=>{if(!n)return null;const s=getComputedStyle(n).color||'';"
+        "const m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);"
+        "return m?[+m[1],+m[2],+m[3]]:null;};"
+        "let c=p(document.body)||p(document.documentElement);"
+        "if(!c&&document.body){"
+        "const cs=(document.documentElement&&getComputedStyle(document.documentElement).colorScheme)||'';"
+        "const tc=pc(document.body);"
+        "const luma=tc?(0.2126*tc[0]+0.7152*tc[1]+0.0722*tc[2]):0;"
+        "c=((cs.includes('dark')&&!cs.includes('light'))||luma>130)?[18,18,20]:[255,255,255];"
+        "}"
         "return c?(1+(c[0]*256)+(c[1]*65536)+(c[2]*16777216)):0;"
         "}catch(_){return 0;}"
         "})()";
@@ -3208,8 +3217,7 @@ on_orion_webkit_webview_load_changed(WebKitWebView* webview, WebKitLoadEvent loa
         OrionWebkitWebview* self = ORION_WEBKIT_WEBVIEW(webview);
         self->cpp_data.page_tweaks_epoch.clear();
         self->cpp_data.sticky_headers_disabled_on_page = false;
-        sync_webview_default_background_color(webview);
-    } else if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+    } else if (load_event == WEBKIT_LOAD_FINISHED) {
         sync_webview_page_background_color(webview);
     }
 }

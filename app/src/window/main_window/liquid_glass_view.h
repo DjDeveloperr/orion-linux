@@ -31,6 +31,10 @@ void orion_liquid_glass_view_set_overscroll_background(OrionLiquidGlassView* sel
 // (pass NULL for theme default — OLED black in dark mode, white in light mode).
 void orion_liquid_glass_view_set_bar_background(OrionLiquidGlassView* self, const GdkRGBA* color);
 
+// Sets GPU-composited finger-tracked pinch-out scale (1.0 = normal, < 1.0 = shrinking toward Tab Overview).
+void orion_liquid_glass_view_set_pinch_scale(OrionLiquidGlassView* self, double scale);
+double orion_liquid_glass_view_get_pinch_scale(OrionLiquidGlassView* self);
+
 // Renders a real-time GPU macOS Tahoe Liquid Glass card sampling bg_node at rect.
 void orion_liquid_glass_append_card(
     GtkSnapshot* snapshot,

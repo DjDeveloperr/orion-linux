@@ -6,6 +6,6 @@
 
 #define DOWNLOADS_DIALOG_TYPE (downloads_dialog_get_type())
 
-G_DECLARE_FINAL_TYPE(DownloadsDialog, downloads_dialog, DOWNLOADS, DIALOG, AdwDialog)
+G_DECLARE_FINAL_TYPE(DownloadsDialog, downloads_dialog, DOWNLOADS, DIALOG, GtkPopover)
 
-AdwDialog* downloads_dialog_new();
+GtkPopover* downloads_dialog_new();

@@ -149,6 +149,8 @@ gboolean main_window_get_is_borderless(MainWindow* self);
 gboolean main_window_get_is_webkit_fullscreen(MainWindow* self);
 void main_window_show_tab_overview(MainWindow* self);
 void main_window_hide_tab_overview(MainWindow* self);
+void main_window_refresh_tab_overview_thumbnails(MainWindow* self);
+void main_window_show_downloads_popover(MainWindow* self);
 void main_window_set_settings_dialog_open(MainWindow* self, gboolean open);
 void main_window_stop_loading_current_tab(MainWindow* self);
 void main_window_zoom_in(MainWindow* self);

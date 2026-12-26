@@ -18,7 +18,7 @@ namespace {
 
 struct _DownloadsDialog
 {
-	AdwDialog parent;
+	GtkPopover parent;
 
     GtkListView* downloads_listview;
     AdwDialog* move_to_trash_dialog;
@@ -29,7 +29,7 @@ struct _DownloadsDialog
     CppWrapper cpp_data;
 };
 
-G_DEFINE_TYPE(DownloadsDialog, downloads_dialog, ADW_TYPE_DIALOG)
+G_DEFINE_TYPE(DownloadsDialog, downloads_dialog, GTK_TYPE_POPOVER)
 
 enum {
     PROP_0,
@@ -39,20 +39,20 @@ enum {
 
 static GParamSpec* obj_properties[N_PROPS];
 
-AdwDialog*
+GtkPopover*
 downloads_dialog_new()
 {
-	return ADW_DIALOG(g_object_new(DOWNLOADS_DIALOG_TYPE, NULL));
+	return GTK_POPOVER(g_object_new(DOWNLOADS_DIALOG_TYPE, NULL));
 }
 
 static void
 on_move_to_trash_button_clicked(GtkButton* button, DownloadsDialog* self)
 {
-    // Close the popup to avoid consuming the first click on the newly-created
-    // confirmation modal dialog below
-    //adw_dialog_close(ADW_DIALOG(self));
-
-    adw_dialog_present(self->move_to_trash_dialog, GTK_WIDGET(self));
+    GtkWidget* root = GTK_WIDGET(gtk_widget_get_root(GTK_WIDGET(self)));
+    gtk_popover_popdown(GTK_POPOVER(self));
+    if (root) {
+        adw_dialog_present(self->move_to_trash_dialog, root);
+    }
 }
 
 static void
@@ -378,25 +378,6 @@ downloads_dialog_init(DownloadsDialog* self)
 }
 
 static void
-downloads_dialog_on_dialog_clicked(GtkWidget* box, gint n_press, gdouble x, gdouble y, GtkEventController* gesture)
-{
-    orion::log_verbose("clicked dialog");
-    GtkWidget* dialog = gtk_event_controller_get_widget(gesture);
-    graphene_point_t dialog_point{.x = (float)x, .y = (float)y}, box_point{};
-
-    if(!gtk_widget_compute_point(dialog, box,  &dialog_point, &box_point))
-    {
-        orion::log_error("downloads_dialog_on_dialog_clicked: failed to compute point");
-        return;
-    }
-    if(!gtk_widget_contains(box, box_point.x, box_point.y))
-    {
-        adw_dialog_close(ADW_DIALOG(dialog));
-        gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    }
-}
-
-static void
 on_downloads_listview_activate(GtkListView* listview, uint pos, DownloadsDialog* self)
 {
     GListModel* model = G_LIST_MODEL(gtk_list_view_get_model(listview));
@@ -404,6 +385,7 @@ on_downloads_listview_activate(GtkListView* listview, uint pos, DownloadsDialog*
     defer([item]{ g_object_unref(item); });
     gtk_widget_activate_action(GTK_WIDGET(self), "win.open-download", "x",
         downloads_item_get_id(item).value);
+    gtk_popover_popdown(GTK_POPOVER(self));
 }
 
 static void
@@ -429,5 +411,4 @@ downloads_dialog_class_init(DownloadsDialogClass* klass)
     gtk_widget_class_bind_template_callback(widget_class, on_context_menu_closed);
     gtk_widget_class_bind_template_callback(widget_class, on_downloads_listview_activate);
     gtk_widget_class_bind_template_callback(widget_class, invert_bool);
-    gtk_widget_class_bind_template_callback(widget_class, downloads_dialog_on_dialog_clicked);
 }

@@ -575,12 +575,19 @@ on_page_selected(AdwTabView* self, GParamSpec* pspec, gpointer user_data)
     orion::gtk::GObjectPtr prev_selected_child_strong = view->cpp_data.prev_selected_page_child_weak.lock();
     if(prev_selected_child_strong)
     {
+        if (ORION_IS_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get())) {
+            orion_webview_tab_container_capture_thumbnail(
+                ORION_WEBVIEW_TAB_CONTAINER(prev_selected_child_strong.get()));
+        }
         g_signal_handlers_disconnect_by_data(prev_selected_child_strong.get(), view);
     }
     orion_webview_tab_view_navigation_notify(ORION_WEBVIEW_TAB_VIEW(user_data));
     g_signal_connect_object(child, "notify::can-go-back", G_CALLBACK(orion_webview_tab_view_navigation_notify), view, G_CONNECT_SWAPPED);
     g_signal_connect_object(child, "notify::can-go-forward", G_CALLBACK(orion_webview_tab_view_navigation_notify), view, G_CONNECT_SWAPPED);
     view->cpp_data.prev_selected_page_child_weak.reset(child);
+    if (ORION_IS_WEBVIEW_TAB_CONTAINER(child)) {
+        orion_webview_tab_container_capture_thumbnail(ORION_WEBVIEW_TAB_CONTAINER(child));
+    }
 
     OrionWebviewTabContent* content = orion_webview_tab_view_get_current_tab_content(view);
     if (content) {
@@ -1114,6 +1121,8 @@ orion_webview_tab_view_insert_page(OrionWebviewTabView* view, const orion::TabDt
     {
         new_page = adw_tab_view_insert_pinned(ORION_WEBVIEW_TAB_VIEW(view)->tab_view, GTK_WIDGET(container), pos);
     }
+    adw_tab_page_set_live_thumbnail(new_page, TRUE);
+    orion_webview_tab_container_set_tab_page(container, new_page);
     g_object_bind_property(container, "icon", new_page, "icon", G_BINDING_SYNC_CREATE);
     g_object_bind_property(container, "tab-title", new_page, "title", G_BINDING_SYNC_CREATE);
     g_object_bind_property(container, "is-loading", new_page, "loading", G_BINDING_SYNC_CREATE);

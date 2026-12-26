@@ -142,8 +142,9 @@ constexpr double kSwipeMaxTravelPx = 76.0;
 constexpr double kSwipeResistanceTauPx = 96.0;
 constexpr double kSwipeFadeInPx = 26.0;
 constexpr int kSwipePillFallbackSizePx = 42;
-constexpr gint64 kSwipeSpringBackDurationUs = 220000; // 220ms smooth spring-back
-constexpr gint64 kSwipeFadeOutDurationUs = 180000;    // 180ms commit pop-out
+constexpr int kSwipePillEdgePaddingPx = 16;
+constexpr gint64 kSwipeSpringBackDurationUs = 190000; // 190ms smooth spring-back
+constexpr gint64 kSwipeFadeOutDurationUs = 115000;    // 115ms crisp slide-back before committing nav
 constexpr guint kSwipeInactivityTimeoutMs = 500;
 
 // Two-finger pinch-to-zoom & Tab Overview tuning
@@ -153,9 +154,13 @@ constexpr double kMagnificationSnapThreshold = 1.04;
 constexpr double kMagnificationActiveThreshold = 1.02;
 constexpr double kPinchFallbackOutScale = 1.08;
 constexpr double kPinchFallbackInScale = 0.94;
-constexpr double kPinchOverviewOpenScale = 0.50;
-constexpr double kPinchOverviewMaxOutScale = 1.08;
-constexpr double kPinchOverviewCloseScale = 1.42;
+constexpr double kPinchOverviewTrackStartScale = 0.97;
+constexpr double kPinchOverviewOpenScale = 0.68;
+constexpr double kPinchOverviewReleaseOpenScale = 0.86;
+constexpr double kPinchOverviewMaxOutScale = 1.06;
+constexpr double kPinchOverviewCloseScale = 1.18;
+constexpr double kPinchOverviewReleaseCloseScale = 1.10;
+constexpr gint64 kPinchResetDurationUs = 160000;
 constexpr guint kZoomHudHideDelayMs = 1100;
 
 // iOS / macOS UIScrollView rubberband, pull-to-refresh & critically-damped spring tuning
@@ -176,6 +181,22 @@ void set_pill_scale(GtkWidget* pill, double scale)
     if (!pill) return;
     int milli = static_cast<int>(std::lround(std::clamp(scale, 0.25, 1.40) * 1000.0));
     g_object_set_data(G_OBJECT(pill), "orion-pill-scale", GINT_TO_POINTER(milli));
+}
+
+void set_pill_tx(GtkWidget* pill, double tx)
+{
+    if (!pill) return;
+    int milli = static_cast<int>(std::lround(std::clamp(tx, -300.0, 300.0) * 1000.0));
+    g_object_set_data(G_OBJECT(pill), "orion-pill-tx", GINT_TO_POINTER(milli));
+}
+
+double compute_swipe_pill_tx(bool is_back, double gap_px)
+{
+    const double extra = std::max(
+        0.0,
+        (gap_px - static_cast<double>(kSwipePillFallbackSizePx)) * 0.5 -
+            static_cast<double>(kSwipePillEdgePaddingPx));
+    return is_back ? extra : -extra;
 }
 
 constexpr const char* kGestureProbeWorld = "orion-trackpad-gesture-probe-world";
@@ -250,6 +271,7 @@ TrackpadGestures::TrackpadGestures(const TrackpadGestureWidgets& widgets)
     , m_alive(std::make_shared<bool>(true))
 {
     g_weak_ref_init(&m_observed_webview_ref, nullptr);
+    g_weak_ref_init(&m_pinch_target_page_ref, nullptr);
 
     if (m_widgets.page_tabview_box) {
         // Track cursor position in page_tabview_box coordinates for accurate JS scroll-edge probing
@@ -279,7 +301,14 @@ TrackpadGestures::TrackpadGestures(const TrackpadGestureWidgets& widgets)
     }
 
     if (m_widgets.tab_overview) {
-        // Pinch-out inside Tab Overview closes it cleanly (mirrors macOS Safari)
+        // Track cursor inside Tab Overview so pinching out zooms directly into the hovered tab card
+        GtkEventController* overview_motion = gtk_event_controller_motion_new();
+        gtk_event_controller_set_propagation_phase(overview_motion, GTK_PHASE_CAPTURE);
+        g_signal_connect(overview_motion, "enter", G_CALLBACK(on_overview_motion), this);
+        g_signal_connect(overview_motion, "motion", G_CALLBACK(on_overview_motion), this);
+        gtk_widget_add_controller(GTK_WIDGET(m_widgets.tab_overview), overview_motion);
+
+        // Pinch-out inside Tab Overview closes it cleanly into the hovered tab (mirrors macOS Safari)
         GtkEventController* overview_pinch = gtk_event_controller_legacy_new();
         gtk_event_controller_set_propagation_phase(overview_pinch, GTK_PHASE_CAPTURE);
         g_signal_connect(overview_pinch, "event", G_CALLBACK(on_pinch_event), this);
@@ -314,6 +343,7 @@ void TrackpadGestures::dispose()
     m_alive.reset();
 
     stop_pill_animation();
+    stop_pinch_reset_animation();
     reset_rubberband_immediately();
     clear_inactivity_timer();
 
@@ -336,10 +366,12 @@ void TrackpadGestures::dispose()
     disconnect_observed_webview();
     reset_rubberband_immediately();
     if (m_widgets.liquid_glass_view) {
+        orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, 1.0);
         orion_liquid_glass_view_set_overscroll_background(m_widgets.liquid_glass_view, nullptr);
         orion_liquid_glass_view_set_bar_background(m_widgets.liquid_glass_view, nullptr);
     }
     g_weak_ref_clear(&m_observed_webview_ref);
+    g_weak_ref_clear(&m_pinch_target_page_ref);
 }
 
 void TrackpadGestures::clear_bar_color_retry_timer()
@@ -493,8 +525,11 @@ void TrackpadGestures::probe_page_top_bar_color(bool schedule_followup)
         "const bcs=document.body?getComputedStyle(document.body):null;"
         "const hb=parse(hcs&&hcs.backgroundColor);"
         "const bb=parse(bcs&&bcs.backgroundColor);"
+        "if(!hb&&!bb&&document.readyState==='loading')return -1;"
         "const cs=(hcs&&hcs.colorScheme)||'';"
-        "const fb=(cs.includes('dark')&&!cs.includes('light'))?[18,18,20]:[255,255,255];"
+        "const tc=parse(bcs&&bcs.color);"
+        "const tluma=tc?(0.2126*tc[0]+0.7152*tc[1]+0.0722*tc[2]):0;"
+        "const fb=((cs.includes('dark')&&!cs.includes('light'))||tluma>130)?[18,18,20]:[255,255,255];"
         "const bl=[];if(bb)bl.push(bb);if(hb)bl.push(hb);"
         "const base=comp(bl,fb);"
         "const sampleX=(x)=>{"
@@ -581,15 +616,18 @@ void TrackpadGestures::on_webview_load_changed(GObject* /*obj*/, int load_event,
 {
     auto* self = static_cast<TrackpadGestures*>(user_data);
     if (self->m_disposed) return;
-    if (load_event == WEBKIT_LOAD_COMMITTED || load_event == WEBKIT_LOAD_FINISHED) {
+    if (load_event == WEBKIT_LOAD_FINISHED) {
         self->probe_page_top_bar_color(true);
     }
 }
 
-void TrackpadGestures::on_webview_uri_notify(GObject* /*obj*/, GParamSpec* /*pspec*/, gpointer user_data)
+void TrackpadGestures::on_webview_uri_notify(GObject* obj, GParamSpec* /*pspec*/, gpointer user_data)
 {
     auto* self = static_cast<TrackpadGestures*>(user_data);
     if (self->m_disposed) return;
+    if (obj && WEBKIT_IS_WEB_VIEW(obj) && webkit_web_view_is_loading(WEBKIT_WEB_VIEW(obj))) {
+        return;
+    }
     self->probe_page_top_bar_color(true);
 }
 #endif
@@ -599,6 +637,7 @@ void TrackpadGestures::cancel_active_swipe()
     if (m_disposed) return;
 
     m_swipe_state = SwipeState::Idle;
+    m_pending_nav_dir = 0;
     m_accum_dx = 0.0;
     m_accum_dy = 0.0;
     m_swipe_raw_distance = 0.0;
@@ -677,16 +716,12 @@ gboolean TrackpadGestures::get_overlay_child_position(
 
     allocation->y = std::max(0, (overlay_h - pill_h) / 2);
 
-    // Center the side-swipe pill right inside the revealed empty side strip as the page pulls open!
-    const double gap = std::abs(m_swipe_page_offset_x);
+    // Always anchor side-swipe pills with clean edge padding (zero clipping at gesture start);
+    // extra centering drift when pulled wide is applied GPU-only via orion-pill-tx (zero re-layout!).
     if (widget == m_widgets.swipe_back_pill) {
-        const double cx = std::max(-static_cast<double>(pill_w) * 0.35, (gap - static_cast<double>(pill_w)) * 0.5);
-        allocation->x = static_cast<int>(std::lround(cx));
+        allocation->x = kSwipePillEdgePaddingPx;
     } else {
-        const double rx = std::min(
-            static_cast<double>(overlay_w) - static_cast<double>(pill_w) * 0.65,
-            static_cast<double>(overlay_w) - (gap + static_cast<double>(pill_w)) * 0.5);
-        allocation->x = static_cast<int>(std::lround(rx));
+        allocation->x = std::max(0, overlay_w - pill_w - kSwipePillEdgePaddingPx);
     }
     return TRUE;
 }
@@ -720,6 +755,16 @@ void TrackpadGestures::on_motion(
     self->m_cursor_x = x;
     self->m_cursor_y = y;
     self->m_has_cursor_pos = true;
+}
+
+void TrackpadGestures::on_overview_motion(
+    GtkEventControllerMotion* /*ctrl*/, gdouble x, gdouble y, gpointer user_data)
+{
+    auto* self = static_cast<TrackpadGestures*>(user_data);
+    if (self->m_disposed) return;
+    self->m_overview_cursor_x = x;
+    self->m_overview_cursor_y = y;
+    self->m_has_overview_cursor_pos = true;
 }
 
 void TrackpadGestures::on_scroll_begin(GtkEventControllerScroll* ctrl, gpointer user_data)
@@ -779,6 +824,7 @@ void TrackpadGestures::begin_scroll_gesture(double widget_x, double widget_y, bo
 #endif
 
     m_swipe_state = (can_horizontal_swipe && !m_rubber_active) ? SwipeState::Probing : SwipeState::LockedScroll;
+    m_pending_nav_dir = 0;
     m_accum_dx = 0.0;
     m_accum_dy = 0.0;
     m_swipe_raw_distance = 0.0;
@@ -1498,6 +1544,7 @@ void TrackpadGestures::finish_scroll_gesture()
     bool trigger_refresh = was_rubber && (m_rubber_edge_sign == 1) && m_pull_refresh_armed;
 
     m_swipe_state = SwipeState::Idle;
+    m_pending_nav_dir = 0;
     m_accum_dx = 0.0;
     m_accum_dy = 0.0;
     m_swipe_raw_distance = 0.0;
@@ -1560,10 +1607,10 @@ void TrackpadGestures::finish_scroll_gesture()
         OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(m_widgets.window);
         if (tab_view) {
             if (is_back && orion_webview_tab_view_can_go_back(tab_view)) {
-                orion_webview_tab_view_go_back(tab_view);
+                m_pending_nav_dir = -1;
                 committed = true;
             } else if (!is_back && orion_webview_tab_view_can_go_forward(tab_view)) {
-                orion_webview_tab_view_go_forward(tab_view);
+                m_pending_nav_dir = 1;
                 committed = true;
             }
         }
@@ -1597,15 +1644,13 @@ void TrackpadGestures::update_swipe_visuals()
     }
 
     set_pill_scale(active_pill, m_pill_scale);
+    set_pill_tx(active_pill, compute_swipe_pill_tx(m_pill_is_back, std::abs(m_swipe_page_offset_x)));
     gtk_widget_set_opacity(active_pill, m_pill_opacity);
     if (!gtk_widget_get_visible(active_pill)) {
         gtk_widget_set_visible(active_pill, TRUE);
     }
 
     apply_overscroll_offsets();
-    if (m_widgets.page_content_overlay) {
-        gtk_widget_queue_allocate(GTK_WIDGET(m_widgets.page_content_overlay));
-    }
     if (m_widgets.liquid_glass_view) {
         gtk_widget_queue_draw(GTK_WIDGET(m_widgets.liquid_glass_view));
     }
@@ -1657,12 +1702,14 @@ void TrackpadGestures::hide_swipe_pills()
     }
     if (m_widgets.swipe_back_pill) {
         set_pill_scale(m_widgets.swipe_back_pill, 1.0);
+        set_pill_tx(m_widgets.swipe_back_pill, 0.0);
         gtk_widget_remove_css_class(m_widgets.swipe_back_pill, "armed");
         gtk_widget_set_opacity(m_widgets.swipe_back_pill, 0.0);
         gtk_widget_set_visible(m_widgets.swipe_back_pill, FALSE);
     }
     if (m_widgets.swipe_forward_pill) {
         set_pill_scale(m_widgets.swipe_forward_pill, 1.0);
+        set_pill_tx(m_widgets.swipe_forward_pill, 0.0);
         gtk_widget_remove_css_class(m_widgets.swipe_forward_pill, "armed");
         gtk_widget_set_opacity(m_widgets.swipe_forward_pill, 0.0);
         gtk_widget_set_visible(m_widgets.swipe_forward_pill, FALSE);
@@ -1712,17 +1759,31 @@ gboolean TrackpadGestures::on_pill_anim_tick(
     }
 
     set_pill_scale(pill, self->m_pill_scale);
+    set_pill_tx(pill, compute_swipe_pill_tx(self->m_pill_is_back, std::abs(self->m_swipe_page_offset_x)));
     gtk_widget_set_opacity(pill, self->m_pill_opacity);
     self->apply_overscroll_offsets();
-    gtk_widget_queue_allocate(widget);
     if (self->m_widgets.liquid_glass_view) {
         gtk_widget_queue_draw(GTK_WIDGET(self->m_widgets.liquid_glass_view));
     }
 
     if (progress >= 1.0) {
+        const int nav_dir = self->m_pending_nav_dir;
+        self->m_pending_nav_dir = 0;
         self->m_pill_tick_id = 0;
         self->m_pill_anim_mode = PillAnimMode::None;
         self->hide_swipe_pills();
+
+        // Execute navigation AFTER the GPU slide-back animation completes so WebKit never
+        // stalls or jitters mid-animation.
+        if (nav_dir != 0 && self->can_handle_page_gesture()) {
+            if (OrionWebviewTabView* tab_view = main_window_get_webview_tab_view(self->m_widgets.window)) {
+                if (nav_dir < 0 && orion_webview_tab_view_can_go_back(tab_view)) {
+                    orion_webview_tab_view_go_back(tab_view);
+                } else if (nav_dir > 0 && orion_webview_tab_view_can_go_forward(tab_view)) {
+                    orion_webview_tab_view_go_forward(tab_view);
+                }
+            }
+        }
         return G_SOURCE_REMOVE;
     }
     return G_SOURCE_CONTINUE;
@@ -1802,20 +1863,122 @@ gboolean TrackpadGestures::on_pinch_event(
     }
 }
 
+AdwTabPage* TrackpadGestures::pick_overview_page_at_cursor() const
+{
+    if (!m_widgets.tab_overview || !m_has_overview_cursor_pos) return nullptr;
+    GtkWidget* picked = gtk_widget_pick(
+        GTK_WIDGET(m_widgets.tab_overview),
+        m_overview_cursor_x,
+        m_overview_cursor_y,
+        GTK_PICK_DEFAULT);
+    for (GtkWidget* w = picked; w != nullptr; w = gtk_widget_get_parent(w)) {
+        if (g_strcmp0(gtk_widget_get_css_name(w), "tabthumbnail") == 0) {
+            if (g_object_class_find_property(G_OBJECT_GET_CLASS(w), "page")) {
+                AdwTabPage* page = nullptr;
+                g_object_get(w, "page", &page, nullptr);
+                if (page) {
+                    return page; // caller must unref
+                }
+            }
+            break;
+        }
+    }
+    return nullptr;
+}
+
+void TrackpadGestures::select_overview_pinch_target_and_close()
+{
+    if (!m_widgets.tab_overview || !m_widgets.window) return;
+    AdwTabPage* target_page = ADW_TAB_PAGE(g_weak_ref_get(&m_pinch_target_page_ref));
+    if (!target_page) {
+        target_page = pick_overview_page_at_cursor();
+    }
+    if (target_page) {
+        if (AdwTabView* tv = adw_tab_overview_get_view(m_widgets.tab_overview)) {
+            if (adw_tab_view_get_selected_page(tv) != target_page) {
+                adw_tab_view_set_selected_page(tv, target_page);
+            }
+        }
+        g_object_unref(target_page);
+    }
+    g_weak_ref_set(&m_pinch_target_page_ref, nullptr);
+    main_window_hide_tab_overview(m_widgets.window);
+}
+
+void TrackpadGestures::stop_pinch_reset_animation()
+{
+    if (m_pinch_anim_tick_id && m_widgets.liquid_glass_view) {
+        gtk_widget_remove_tick_callback(GTK_WIDGET(m_widgets.liquid_glass_view), m_pinch_anim_tick_id);
+    }
+    m_pinch_anim_tick_id = 0;
+}
+
+void TrackpadGestures::start_pinch_reset_animation()
+{
+    stop_pinch_reset_animation();
+    if (m_disposed || !m_widgets.liquid_glass_view) return;
+    if (m_pinch_visual_scale >= 0.999) {
+        m_pinch_visual_scale = 1.0;
+        orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, 1.0);
+        return;
+    }
+    m_pinch_anim_start_us = 0;
+    m_pinch_anim_start_scale = m_pinch_visual_scale;
+    m_pinch_anim_tick_id = gtk_widget_add_tick_callback(
+        GTK_WIDGET(m_widgets.liquid_glass_view),
+        on_pinch_reset_tick,
+        this,
+        nullptr);
+}
+
+gboolean TrackpadGestures::on_pinch_reset_tick(
+    GtkWidget* /*widget*/, GdkFrameClock* frame_clock, gpointer user_data)
+{
+    auto* self = static_cast<TrackpadGestures*>(user_data);
+    if (self->m_disposed || !self->m_widgets.liquid_glass_view) {
+        self->m_pinch_anim_tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    const gint64 now = frame_clock ? gdk_frame_clock_get_frame_time(frame_clock) : g_get_monotonic_time();
+    if (self->m_pinch_anim_start_us == 0) {
+        self->m_pinch_anim_start_us = now;
+    }
+    const double t = std::clamp(
+        static_cast<double>(now - self->m_pinch_anim_start_us) / static_cast<double>(kPinchResetDurationUs),
+        0.0, 1.0);
+    const double eased = ease_out_cubic(t);
+    self->m_pinch_visual_scale = self->m_pinch_anim_start_scale + (1.0 - self->m_pinch_anim_start_scale) * eased;
+    orion_liquid_glass_view_set_pinch_scale(self->m_widgets.liquid_glass_view, self->m_pinch_visual_scale);
+    if (t >= 1.0) {
+        self->m_pinch_visual_scale = 1.0;
+        self->m_pinch_anim_tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 gboolean TrackpadGestures::handle_pinch_begin()
 {
     bool overview_open = m_widgets.tab_overview && adw_tab_overview_get_open(m_widgets.tab_overview);
 
+    stop_pinch_reset_animation();
     m_pinch_active = true;
     m_pinch_started_in_overview = overview_open;
     m_pinch_native_mag_seen = false;
     m_pinch_fallback_active = false;
+    m_pinch_overview_tracking = false;
     m_pinch_overview_triggered = false;
     m_pinch_event_count = 0;
     m_pinch_max_scale = 1.0;
     m_pinch_start_mag = 1.0;
+    m_pinch_visual_scale = 1.0;
+    g_weak_ref_set(&m_pinch_target_page_ref, nullptr);
 
     if (overview_open) {
+        if (AdwTabPage* hovered = pick_overview_page_at_cursor()) {
+            g_weak_ref_set(&m_pinch_target_page_ref, hovered);
+            g_object_unref(hovered);
+        }
         return FALSE;
     }
 
@@ -1844,14 +2007,23 @@ gboolean TrackpadGestures::handle_pinch_update(double scale)
     if (!m_pinch_active || scale <= 0.0) return FALSE;
 
     if (m_pinch_started_in_overview) {
+        m_pinch_max_scale = std::max(m_pinch_max_scale, scale);
         if (!m_pinch_overview_triggered &&
             m_widgets.tab_overview &&
-            adw_tab_overview_get_open(m_widgets.tab_overview) &&
-            scale >= kPinchOverviewCloseScale)
+            adw_tab_overview_get_open(m_widgets.tab_overview))
         {
-            m_pinch_overview_triggered = true;
-            main_window_hide_tab_overview(m_widgets.window);
-            return TRUE;
+            if (AdwTabPage* existing = ADW_TAB_PAGE(g_weak_ref_get(&m_pinch_target_page_ref))) {
+                g_object_unref(existing);
+            } else if (AdwTabPage* hovered = pick_overview_page_at_cursor()) {
+                g_weak_ref_set(&m_pinch_target_page_ref, hovered);
+                g_object_unref(hovered);
+            }
+
+            if (scale >= kPinchOverviewCloseScale) {
+                m_pinch_overview_triggered = true;
+                select_overview_pinch_target_and_close();
+                return TRUE;
+            }
         }
         return m_pinch_overview_triggered ? TRUE : FALSE;
     }
@@ -1868,7 +2040,7 @@ gboolean TrackpadGestures::handle_pinch_update(double scale)
         ? orion_webview_tab_content_get_displayed_webview(content)
         : nullptr;
 
-    if (wv && !m_pinch_fallback_active) {
+    if (wv && !m_pinch_fallback_active && !m_pinch_overview_tracking) {
         double cur_mag = get_webview_magnification(wv);
         if (std::abs(cur_mag - m_pinch_start_mag) > 0.015) {
             m_pinch_native_mag_seen = true;
@@ -1878,15 +2050,27 @@ gboolean TrackpadGestures::handle_pinch_update(double scale)
     void* wv = nullptr;
 #endif
 
-    // Tasteful Safari-style pinch-in at 1.0x opens Tab Overview without conflicting with page zoom:
-    // only fires if the gesture started unmagnified (<= 1.02x), never zoomed in, and pinches cleanly inward.
+    // Smooth finger-tracked Safari-style pinch-in at 1.0x shrinks the live webpage card over
+    // pure OLED black and hands off seamlessly to Tab Overview (without conflicting with page zoom).
     if (!m_pinch_fallback_active &&
         m_pinch_start_mag <= kMagnificationActiveThreshold &&
         m_pinch_max_scale < kPinchOverviewMaxOutScale &&
-        scale <= kPinchOverviewOpenScale)
+        (m_pinch_overview_tracking || scale <= kPinchOverviewTrackStartScale))
     {
-        m_pinch_overview_triggered = true;
-        main_window_show_tab_overview(m_widgets.window);
+        m_pinch_overview_tracking = true;
+        m_pinch_visual_scale = std::clamp(0.64 + (scale - 0.64) * 0.90, 0.64, 1.0);
+        if (m_widgets.liquid_glass_view) {
+            orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, m_pinch_visual_scale);
+        }
+        if (scale <= kPinchOverviewOpenScale) {
+            m_pinch_overview_triggered = true;
+            m_pinch_overview_tracking = false;
+            m_pinch_visual_scale = 1.0;
+            if (m_widgets.liquid_glass_view) {
+                orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, 1.0);
+            }
+            main_window_show_tab_overview(m_widgets.window);
+        }
         return TRUE;
     }
 
@@ -1921,10 +2105,30 @@ gboolean TrackpadGestures::handle_pinch_update(double scale)
 
 gboolean TrackpadGestures::handle_pinch_end()
 {
-    bool consume = m_pinch_overview_triggered || m_pinch_fallback_active;
+    bool consume = m_pinch_overview_triggered || m_pinch_overview_tracking || m_pinch_fallback_active;
+
+    if (m_pinch_active && m_pinch_started_in_overview && !m_pinch_overview_triggered &&
+        m_pinch_max_scale >= kPinchOverviewReleaseCloseScale &&
+        m_widgets.tab_overview && adw_tab_overview_get_open(m_widgets.tab_overview))
+    {
+        select_overview_pinch_target_and_close();
+        consume = true;
+    } else if (m_pinch_overview_tracking && !m_pinch_overview_triggered) {
+        if (m_pinch_visual_scale <= kPinchOverviewReleaseOpenScale) {
+            m_pinch_visual_scale = 1.0;
+            if (m_widgets.liquid_glass_view) {
+                orion_liquid_glass_view_set_pinch_scale(m_widgets.liquid_glass_view, 1.0);
+            }
+            main_window_show_tab_overview(m_widgets.window);
+        } else {
+            start_pinch_reset_animation();
+        }
+    }
 
 #if defined(ENABLE_WEBKIT) && ENABLE_WEBKIT
-    if (m_pinch_active && !m_pinch_started_in_overview && !m_pinch_overview_triggered && m_widgets.window) {
+    if (m_pinch_active && !m_pinch_started_in_overview && !m_pinch_overview_triggered &&
+        !m_pinch_overview_tracking && m_widgets.window)
+    {
         OrionWebviewTabContent* content = main_window_get_current_tab_content(m_widgets.window);
         if (content && !orion_webview_tab_content_is_on_custom_widget(content)) {
             WebKitWebView* wv = orion_webview_tab_content_get_displayed_webview(content);
@@ -1945,9 +2149,11 @@ gboolean TrackpadGestures::handle_pinch_end()
     }
 #endif
 
+    g_weak_ref_set(&m_pinch_target_page_ref, nullptr);
     m_pinch_active = false;
     m_pinch_started_in_overview = false;
     m_pinch_fallback_active = false;
+    m_pinch_overview_tracking = false;
     m_pinch_overview_triggered = false;
     return consume ? TRUE : FALSE;
 }

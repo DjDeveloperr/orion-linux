@@ -77,6 +77,7 @@ private:
 
     // Event callbacks
     static void on_motion(GtkEventControllerMotion* ctrl, gdouble x, gdouble y, gpointer user_data);
+    static void on_overview_motion(GtkEventControllerMotion* ctrl, gdouble x, gdouble y, gpointer user_data);
     static void on_scroll_begin(GtkEventControllerScroll* ctrl, gpointer user_data);
     static gboolean on_scroll(GtkEventControllerScroll* ctrl, gdouble dx, gdouble dy, gpointer user_data);
     static void on_scroll_end(GtkEventControllerScroll* ctrl, gpointer user_data);
@@ -84,6 +85,7 @@ private:
     static gboolean on_pinch_event(GtkEventControllerLegacy* ctrl, GdkEvent* event, gpointer user_data);
 
     static gboolean on_pill_anim_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer user_data);
+    static gboolean on_pinch_reset_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer user_data);
     static gboolean on_rubber_spring_tick(GtkWidget* widget, GdkFrameClock* frame_clock, gpointer user_data);
     static gboolean on_swipe_inactivity_timeout(gpointer user_data);
     static gboolean on_zoom_hud_hide_timeout(gpointer user_data);
@@ -128,15 +130,22 @@ private:
     gboolean handle_pinch_begin();
     gboolean handle_pinch_update(double scale);
     gboolean handle_pinch_end();
+    AdwTabPage* pick_overview_page_at_cursor() const;
+    void select_overview_pinch_target_and_close();
+    void start_pinch_reset_animation();
+    void stop_pinch_reset_animation();
 
     TrackpadGestureWidgets m_widgets;
     std::shared_ptr<bool> m_alive;
     bool m_disposed = false;
 
-    // Last known pointer position in page_tabview_box coordinates
+    // Last known pointer position in page_tabview_box & tab_overview coordinates
     double m_cursor_x = 0.0;
     double m_cursor_y = 0.0;
     bool m_has_cursor_pos = false;
+    double m_overview_cursor_x = 0.0;
+    double m_overview_cursor_y = 0.0;
+    bool m_has_overview_cursor_pos = false;
 
     // Horizontal swipe state
     SwipeState m_swipe_state = SwipeState::Idle;
@@ -179,6 +188,7 @@ private:
 
     // Swipe pill visual & animation state
     bool m_pill_is_back = true;
+    int m_pending_nav_dir = 0; // -1 = back, +1 = forward (executed cleanly after release slide finishes)
     double m_pill_travel = 0.0;
     double m_pill_opacity = 0.0;
     double m_pill_scale = 1.0;
@@ -197,11 +207,17 @@ private:
     bool m_pinch_started_in_overview = false;
     bool m_pinch_native_mag_seen = false;
     bool m_pinch_fallback_active = false;
+    bool m_pinch_overview_tracking = false;
     bool m_pinch_overview_triggered = false;
     bool m_applying_fallback_mag = false;
     int m_pinch_event_count = 0;
     double m_pinch_start_mag = 1.0;
     double m_pinch_max_scale = 1.0;
+    double m_pinch_visual_scale = 1.0;
+    guint m_pinch_anim_tick_id = 0;
+    gint64 m_pinch_anim_start_us = 0;
+    double m_pinch_anim_start_scale = 1.0;
+    GWeakRef m_pinch_target_page_ref;
 
     // Zoom HUD timer
     guint m_zoom_hud_timer_id = 0;

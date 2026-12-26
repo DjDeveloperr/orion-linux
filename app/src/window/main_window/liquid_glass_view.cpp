@@ -24,6 +24,7 @@ struct _OrionLiquidGlassView {
     gboolean extend_content_to_top_edge;
     double overscroll_x;
     double overscroll_y;
+    double pinch_scale;
     GdkRGBA overscroll_bg;
     gboolean has_overscroll_bg;
 
@@ -158,6 +159,16 @@ get_pill_scale(GtkWidget* widget)
     if (!raw) return 1.0f;
     int milli = GPOINTER_TO_INT(raw);
     return std::clamp(static_cast<float>(milli) / 1000.0f, 0.25f, 1.40f);
+}
+
+float
+get_pill_tx(GtkWidget* widget)
+{
+    if (!widget) return 0.0f;
+    gpointer raw = g_object_get_data(G_OBJECT(widget), "orion-pill-tx");
+    if (!raw) return 0.0f;
+    int milli = GPOINTER_TO_INT(raw);
+    return std::clamp(static_cast<float>(milli) / 1000.0f, -300.0f, 300.0f);
 }
 
 // Clean matte macOS Tahoe Safari capsule renderer for toolbar controls (zero glossy plastic sheen).
@@ -491,6 +502,33 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     }
 
     const bool dark = is_dark_theme_active(widget);
+    const bool is_pinching = (self->pinch_scale < 0.999);
+    const float pinch_s = static_cast<float>(std::clamp(self->pinch_scale, 0.55, 1.0));
+    GskRoundedRect pinch_rrect{};
+    if (is_pinching) {
+        const GdkRGBA overview_bg = dark
+            ? GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f}
+            : GdkRGBA{0.96f, 0.96f, 0.97f, 1.0f};
+        const graphene_rect_t full_rect = GRAPHENE_RECT_INIT(0.0f, 0.0f, w, h);
+        gtk_snapshot_append_color(snapshot, &overview_bg, &full_rect);
+
+        const float card_w = w * pinch_s;
+        const float card_h = h * pinch_s;
+        const float card_x = (w - card_w) * 0.5f;
+        const float card_y = (h - card_h) * 0.5f;
+        const float radius = std::clamp((1.0f - pinch_s) * 72.0f, 0.0f, 20.0f);
+        const graphene_rect_t card_rect = GRAPHENE_RECT_INIT(card_x, card_y, card_w, card_h);
+        gsk_rounded_rect_init_from_rect(&pinch_rrect, &card_rect, radius);
+
+        gtk_snapshot_push_rounded_clip(snapshot, &pinch_rrect);
+        const graphene_point_t center = GRAPHENE_POINT_INIT(w * 0.5f, h * 0.5f);
+        const graphene_point_t neg_center = GRAPHENE_POINT_INIT(-w * 0.5f, -h * 0.5f);
+        gtk_snapshot_save(snapshot);
+        gtk_snapshot_translate(snapshot, &center);
+        gtk_snapshot_scale(snapshot, pinch_s, pinch_s);
+        gtk_snapshot_translate(snapshot, &neg_center);
+    }
+
     const bool has_overscroll = (std::abs(self->overscroll_x) > 0.05 || std::abs(self->overscroll_y) > 0.05);
     const float bar_h = compute_visible_top_bar_height(self);
     const float content_top = self->extend_content_to_top_edge ? 0.0f : bar_h;
@@ -639,17 +677,25 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
                 bool have_bounds = is_glass_pill &&
                                    gtk_widget_compute_bounds(card_w, widget, &pill_rect) &&
                                    pill_rect.size.width > 2.0f && pill_rect.size.height > 2.0f;
-
+                const float pill_tx = is_glass_pill ? get_pill_tx(card_w) : 0.0f;
+                const bool apply_tx = have_bounds && std::abs(pill_tx) > 0.05f;
                 const bool apply_scale = have_bounds && std::abs(card_scale - 1.0f) > 0.003f;
-                if (apply_scale) {
-                    const graphene_point_t center = GRAPHENE_POINT_INIT(
-                        pill_rect.origin.x + pill_rect.size.width * 0.5f,
-                        pill_rect.origin.y + pill_rect.size.height * 0.5f);
-                    const graphene_point_t neg_center = GRAPHENE_POINT_INIT(-center.x, -center.y);
+
+                if (apply_tx || apply_scale) {
                     gtk_snapshot_save(snapshot);
-                    gtk_snapshot_translate(snapshot, &center);
-                    gtk_snapshot_scale(snapshot, card_scale, card_scale);
-                    gtk_snapshot_translate(snapshot, &neg_center);
+                    if (apply_tx) {
+                        const graphene_point_t tx_pt = GRAPHENE_POINT_INIT(pill_tx, 0.0f);
+                        gtk_snapshot_translate(snapshot, &tx_pt);
+                    }
+                    if (apply_scale) {
+                        const graphene_point_t center = GRAPHENE_POINT_INIT(
+                            pill_rect.origin.x + pill_rect.size.width * 0.5f,
+                            pill_rect.origin.y + pill_rect.size.height * 0.5f);
+                        const graphene_point_t neg_center = GRAPHENE_POINT_INIT(-center.x, -center.y);
+                        gtk_snapshot_translate(snapshot, &center);
+                        gtk_snapshot_scale(snapshot, card_scale, card_scale);
+                        gtk_snapshot_translate(snapshot, &neg_center);
+                    }
                 }
 
                 if (!high_contrast && backdrop_node && have_bounds) {
@@ -663,7 +709,7 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
                 gtk_widget_snapshot_child(GTK_WIDGET(content_overlay), ch, snapshot);
                 gtk_snapshot_restore(snapshot);
 
-                if (apply_scale) {
+                if (apply_tx || apply_scale) {
                     gtk_snapshot_restore(snapshot);
                 }
             }
@@ -696,6 +742,17 @@ orion_liquid_glass_view_snapshot(GtkWidget* widget, GtkSnapshot* snapshot)
     // 3. Snapshot floating titlebar control icons & URL entry text cleanly on top of their capsules
     if (self->top_bar && gtk_widget_get_visible(self->top_bar)) {
         gtk_widget_snapshot_child(widget, self->top_bar, snapshot);
+    }
+
+    if (is_pinching) {
+        gtk_snapshot_restore(snapshot);
+        gtk_snapshot_pop(snapshot);
+        const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        const GdkRGBA rim = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.14f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.12f};
+        const GdkRGBA colors[4] = {rim, rim, rim, rim};
+        gtk_snapshot_append_border(snapshot, &pinch_rrect, widths, colors);
     }
 }
 
@@ -795,6 +852,7 @@ orion_liquid_glass_view_init(OrionLiquidGlassView* self)
     self->extend_content_to_top_edge = FALSE;
     self->overscroll_x = 0.0;
     self->overscroll_y = 0.0;
+    self->pinch_scale = 1.0;
     self->overscroll_bg = GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f};
     self->has_overscroll_bg = FALSE;
     self->bar_bg = GdkRGBA{0.0f, 0.0f, 0.0f, 1.0f};
@@ -908,6 +966,25 @@ orion_liquid_glass_view_get_overscroll_offset_y(OrionLiquidGlassView* self)
 {
     g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), 0.0);
     return self->overscroll_y;
+}
+
+void
+orion_liquid_glass_view_set_pinch_scale(OrionLiquidGlassView* self, double scale)
+{
+    g_return_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self));
+    double clamped = std::clamp(scale, 0.55, 1.0);
+    if (std::abs(self->pinch_scale - clamped) < 0.0005) {
+        return;
+    }
+    self->pinch_scale = clamped;
+    gtk_widget_queue_draw(GTK_WIDGET(self));
+}
+
+double
+orion_liquid_glass_view_get_pinch_scale(OrionLiquidGlassView* self)
+{
+    g_return_val_if_fail(ORION_IS_LIQUID_GLASS_VIEW(self), 1.0);
+    return self->pinch_scale;
 }
 
 void
@@ -1045,71 +1122,22 @@ orion_liquid_glass_append_card(
         gtk_snapshot_pop(snapshot); // blur
         gtk_snapshot_pop(snapshot); // color matrix
 
-        // 2b. Pure optical smoked-crystal absorption gradient (RGB=0,0,0 in dark mode)
-        {
-            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
-            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + rect->size.height);
-            const GskColorStop dark_stops[3] = {
-                {0.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.54f}},
-                {0.50f, GdkRGBA{0.0f, 0.0f, 0.0f, 0.48f}},
-                {1.0f,  GdkRGBA{0.0f, 0.0f, 0.0f, 0.58f}},
-            };
-            const GskColorStop light_stops[3] = {
-                {0.0f,  GdkRGBA{0.99f, 0.99f, 1.00f, 0.76f}},
-                {0.50f, GdkRGBA{0.97f, 0.98f, 1.00f, 0.68f}},
-                {1.0f,  GdkRGBA{0.95f, 0.96f, 0.99f, 0.74f}},
-            };
-            gtk_snapshot_append_linear_gradient(
-                snapshot, rect, &p0, &p1, dark ? dark_stops : light_stops, 3);
-        }
-
-        // 2c. Refractive top specular catchlight sheen
-        {
-            const float sheen_h = std::min(36.0f, rect->size.height);
-            const graphene_rect_t sheen_rect = GRAPHENE_RECT_INIT(
-                rect->origin.x, rect->origin.y, rect->size.width, sheen_h);
-            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y);
-            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, rect->origin.y + sheen_h);
-            const GskColorStop stops[2] = {
-                {0.0f, dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.09f} : GdkRGBA{1.0f, 1.0f, 1.0f, 0.46f}},
-                {1.0f, GdkRGBA{1.0f, 1.0f, 1.0f, 0.0f}},
-            };
-            gtk_snapshot_append_linear_gradient(snapshot, &sheen_rect, &p0, &p1, stops, 2);
-        }
-
-        // 2d. Subtle bottom specular bounce
-        if (rect->size.height > 24.0f) {
-            const float bounce_h = 16.0f;
-            const float y0 = rect->origin.y + rect->size.height - bounce_h;
-            const graphene_rect_t bounce_rect = GRAPHENE_RECT_INIT(
-                rect->origin.x, y0, rect->size.width, bounce_h);
-            const graphene_point_t p0 = GRAPHENE_POINT_INIT(rect->origin.x, y0);
-            const graphene_point_t p1 = GRAPHENE_POINT_INIT(rect->origin.x, y0 + bounce_h);
-            const GskColorStop stops[2] = {
-                {0.0f, GdkRGBA{1.0f, 1.0f, 1.0f, 0.0f}},
-                {1.0f, dark ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.035f} : GdkRGBA{1.0f, 1.0f, 1.0f, 0.22f}},
-            };
-            gtk_snapshot_append_linear_gradient(snapshot, &bounce_rect, &p0, &p1, stops, 2);
-        }
+        // 2b. Clean matte smoked tint (zero glossy plastic top sheen or bottom bounce)
+        const GdkRGBA tint = dark
+            ? GdkRGBA{0.07f, 0.07f, 0.085f, 0.86f}
+            : GdkRGBA{0.98f, 0.98f, 0.99f, 0.90f};
+        gtk_snapshot_append_color(snapshot, &tint, rect);
     }
     gtk_snapshot_pop(snapshot);
 
-    // 3. Crisp 360° 1px Liquid Glass hairline rim
+    // 3. Subtle uniform 1px matte hairline rim
     {
         const float widths[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-        const GdkRGBA dark_colors[4] = {
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.22f}, // top
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}, // right
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.09f}, // bottom
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}, // left
-        };
-        const GdkRGBA light_colors[4] = {
-            GdkRGBA{1.0f, 1.0f, 1.0f, 0.90f}, // top
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f}, // right
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.13f}, // bottom
-            GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f}, // left
-        };
-        gtk_snapshot_append_border(snapshot, &rrect, widths, dark ? dark_colors : light_colors);
+        const GdkRGBA border = dark
+            ? GdkRGBA{1.0f, 1.0f, 1.0f, 0.12f}
+            : GdkRGBA{0.0f, 0.0f, 0.0f, 0.10f};
+        const GdkRGBA colors[4] = {border, border, border, border};
+        gtk_snapshot_append_border(snapshot, &rrect, widths, colors);
     }
 
     if (push_op) {

@@ -2868,143 +2868,6 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
   filter: none;
 }
 
-/* Adaptive titlebar contrast when matching light vs dark webpage top-edge headers (like macOS Safari) */
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button > button,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-chrome-icon-button {
-  color: rgba(20, 20, 24, 0.86);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button > button:hover,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-chrome-icon-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #show-sidebar:hover {
-  background-color: rgba(0, 0, 0, 0.08);
-  color: #0b0b0e;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button:active,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button > button:active,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-chrome-icon-button:active {
-  background-color: rgba(0, 0, 0, 0.14);
-  color: #0b0b0e;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button:disabled *,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button > button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .toolbar-button > button:disabled *,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-chrome-icon-button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-chrome-icon-button:disabled * {
-  color: rgba(0, 0, 0, 0.36);
-  opacity: 1.0;
-  filter: none;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry {
-  color: rgba(20, 20, 24, 0.92);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry:hover,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry:hover {
-  background-color: rgba(0, 0, 0, 0.04);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry:focus-within,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
-  background-color: rgba(0, 0, 0, 0.055);
-  box-shadow: inset 0 0 0 1.25px rgba(0, 0, 0, 0.22);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry text placeholder {
-  color: rgba(0, 0, 0, 0.42);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box #address-entry text selection {
-  background-color: rgba(0, 0, 0, 0.14);
-  color: #000000;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-url-inline-button,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-url-start-overlay button {
-  color: rgba(20, 20, 24, 0.68);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-url-inline-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-light #header-bar-box .orion-url-start-overlay button:hover {
-  background-color: rgba(0, 0, 0, 0.07);
-  color: #0b0b0e;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button > button,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-chrome-icon-button {
-  color: rgba(244, 244, 246, 0.88);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button > button:hover,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-chrome-icon-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #show-sidebar:hover {
-  background-color: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button:active,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button > button:active,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-chrome-icon-button:active {
-  background-color: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button:disabled *,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button > button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .toolbar-button > button:disabled *,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-chrome-icon-button:disabled,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-chrome-icon-button:disabled * {
-  color: rgba(255, 255, 255, 0.42);
-  opacity: 1.0;
-  filter: none;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry {
-  color: rgba(248, 248, 250, 0.94);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry:hover,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry:hover {
-  background-color: rgba(255, 255, 255, 0.055);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry:focus-within,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
-  background-color: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1.25px rgba(255, 255, 255, 0.28);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry text placeholder {
-  color: rgba(255, 255, 255, 0.44);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box #address-entry text selection {
-  background-color: rgba(255, 255, 255, 0.20);
-  color: #ffffff;
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-url-inline-button,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-url-start-overlay button {
-  color: rgba(244, 244, 246, 0.72);
-}
-
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-url-inline-button:hover,
-#main-window.orion-sidebar-layout .orion-bar-dark #header-bar-box .orion-url-start-overlay button:hover {
-  background-color: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
 #main-window.orion-sidebar-layout #header-bar-box .address-entry-container {
   margin-left: 14px;
   margin-right: 14px;
@@ -3130,6 +2993,151 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-dark #header-bar-box #address-entry text selection,
 #main-window.orion-dark .orion-address-host #address-entry text selection {
   background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+
+/* Adaptive titlebar contrast when matching light vs dark webpage top-edge headers (placed after .orion-dark so cascade always wins!) */
+#main-window .orion-bar-light #header-bar-box .toolbar-button,
+#main-window .orion-bar-light #header-bar-box .toolbar-button > button,
+#main-window .orion-bar-light #header-bar-box .orion-chrome-icon-button {
+  color: rgba(20, 20, 24, 0.86);
+}
+
+#main-window .orion-bar-light #header-bar-box .toolbar-button:hover,
+#main-window .orion-bar-light #header-bar-box .toolbar-button > button:hover,
+#main-window .orion-bar-light #header-bar-box .orion-chrome-icon-button:hover,
+#main-window .orion-bar-light #header-bar-box #show-sidebar:hover {
+  background-color: rgba(0, 0, 0, 0.08);
+  color: #0b0b0e;
+}
+
+#main-window .orion-bar-light #header-bar-box .toolbar-button:active,
+#main-window .orion-bar-light #header-bar-box .toolbar-button > button:active,
+#main-window .orion-bar-light #header-bar-box .orion-chrome-icon-button:active {
+  background-color: rgba(0, 0, 0, 0.14);
+  color: #0b0b0e;
+}
+
+#main-window .orion-bar-light #header-bar-box .toolbar-button:disabled,
+#main-window .orion-bar-light #header-bar-box .toolbar-button:disabled *,
+#main-window .orion-bar-light #header-bar-box .toolbar-button > button:disabled,
+#main-window .orion-bar-light #header-bar-box .toolbar-button > button:disabled *,
+#main-window .orion-bar-light #header-bar-box .orion-chrome-icon-button:disabled,
+#main-window .orion-bar-light #header-bar-box .orion-chrome-icon-button:disabled * {
+  color: rgba(0, 0, 0, 0.36);
+  opacity: 1.0;
+  filter: none;
+}
+
+#main-window .orion-bar-light #header-bar-box #address-entry,
+#main-window .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry,
+#main-window .orion-bar-light #header-bar-box #address-entry text,
+#main-window .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry text,
+#main-window .orion-bar-light #header-bar-box #address-entry:backdrop,
+#main-window .orion-bar-light #header-bar-box #address-entry:backdrop text {
+  color: rgba(20, 20, 24, 0.92);
+}
+
+#main-window .orion-bar-light #header-bar-box #address-entry:hover,
+#main-window .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry:hover {
+  background-color: rgba(0, 0, 0, 0.04);
+}
+
+#main-window .orion-bar-light #header-bar-box #address-entry:focus-within,
+#main-window .orion-bar-light #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
+  background-color: rgba(0, 0, 0, 0.055);
+  box-shadow: inset 0 0 0 1.25px rgba(0, 0, 0, 0.22);
+}
+
+#main-window .orion-bar-light #header-bar-box #address-entry text placeholder {
+  color: rgba(0, 0, 0, 0.44);
+}
+
+#main-window .orion-bar-light #header-bar-box #address-entry text selection {
+  background-color: rgba(0, 0, 0, 0.14);
+  color: #000000;
+}
+
+#main-window .orion-bar-light #header-bar-box .orion-url-inline-button,
+#main-window .orion-bar-light #header-bar-box .orion-url-start-overlay button {
+  color: rgba(20, 20, 24, 0.68);
+}
+
+#main-window .orion-bar-light #header-bar-box .orion-url-inline-button:hover,
+#main-window .orion-bar-light #header-bar-box .orion-url-start-overlay button:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+  color: #0b0b0e;
+}
+
+#main-window .orion-bar-dark #header-bar-box .toolbar-button,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button > button,
+#main-window .orion-bar-dark #header-bar-box .orion-chrome-icon-button {
+  color: rgba(244, 244, 246, 0.88);
+}
+
+#main-window .orion-bar-dark #header-bar-box .toolbar-button:hover,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button > button:hover,
+#main-window .orion-bar-dark #header-bar-box .orion-chrome-icon-button:hover,
+#main-window .orion-bar-dark #header-bar-box #show-sidebar:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+#main-window .orion-bar-dark #header-bar-box .toolbar-button:active,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button > button:active,
+#main-window .orion-bar-dark #header-bar-box .orion-chrome-icon-button:active {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+#main-window .orion-bar-dark #header-bar-box .toolbar-button:disabled,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button:disabled *,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button > button:disabled,
+#main-window .orion-bar-dark #header-bar-box .toolbar-button > button:disabled *,
+#main-window .orion-bar-dark #header-bar-box .orion-chrome-icon-button:disabled,
+#main-window .orion-bar-dark #header-bar-box .orion-chrome-icon-button:disabled * {
+  color: rgba(255, 255, 255, 0.42);
+  opacity: 1.0;
+  filter: none;
+}
+
+#main-window .orion-bar-dark #header-bar-box #address-entry,
+#main-window .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry,
+#main-window .orion-bar-dark #header-bar-box #address-entry text,
+#main-window .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry text,
+#main-window .orion-bar-dark #header-bar-box #address-entry:backdrop,
+#main-window .orion-bar-dark #header-bar-box #address-entry:backdrop text {
+  color: rgba(248, 248, 250, 0.94);
+}
+
+#main-window .orion-bar-dark #header-bar-box #address-entry:hover,
+#main-window .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry:hover {
+  background-color: rgba(255, 255, 255, 0.055);
+}
+
+#main-window .orion-bar-dark #header-bar-box #address-entry:focus-within,
+#main-window .orion-bar-dark #header-bar-box #address-entry.mini-toolbar-entry:focus-within {
+  background-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1.25px rgba(255, 255, 255, 0.28);
+}
+
+#main-window .orion-bar-dark #header-bar-box #address-entry text placeholder {
+  color: rgba(255, 255, 255, 0.44);
+}
+
+#main-window .orion-bar-dark #header-bar-box #address-entry text selection {
+  background-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
+}
+
+#main-window .orion-bar-dark #header-bar-box .orion-url-inline-button,
+#main-window .orion-bar-dark #header-bar-box .orion-url-start-overlay button {
+  color: rgba(244, 244, 246, 0.72);
+}
+
+#main-window .orion-bar-dark #header-bar-box .orion-url-inline-button:hover,
+#main-window .orion-bar-dark #header-bar-box .orion-url-start-overlay button:hover {
+  background-color: rgba(255, 255, 255, 0.12);
   color: #ffffff;
 }
 
@@ -3649,13 +3657,183 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 #main-window.orion-compositor-glass popover.menu > contents,
 #main-window.orion-compositor-glass popover.orion-omnibox-popover > contents,
 #main-window.orion-compositor-glass popover.orion-autofill-popover > contents,
+#main-window.orion-compositor-glass popover.orion-downloads-popover > contents,
 #main-window.orion-compositor-glass #start-page-settings-popover > contents {
-  background-color: transparent;
+  background-color: rgba(248, 248, 250, 0.94);
   background-image: none;
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  border-radius: 12px;
+  margin: 0;
+}
+
+#main-window.orion-dark.orion-compositor-glass popover > contents,
+#main-window.orion-dark.orion-compositor-glass popover.background > contents,
+#main-window.orion-dark.orion-compositor-glass popover.menu > contents,
+#main-window.orion-dark.orion-compositor-glass popover.orion-omnibox-popover > contents,
+#main-window.orion-dark.orion-compositor-glass popover.orion-autofill-popover > contents,
+#main-window.orion-dark.orion-compositor-glass popover.orion-downloads-popover > contents,
+#main-window.orion-dark.orion-compositor-glass #start-page-settings-popover > contents {
+  background-color: rgba(20, 20, 23, 0.92);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  border-radius: 12px;
+  margin: 0;
+}
+
+/* Compact macOS Safari Main Menu Popover (never stretches to widest submenu) */
+#main-window popover.orion-main-menu-popover > contents {
+  min-width: 210px;
+  padding: 5px;
+}
+
+#main-window popover.orion-main-menu-popover modelbutton {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+/* Modern macOS Safari Anchored Downloads Popover */
+#main-window popover.orion-downloads-popover > contents {
+  padding: 0;
+}
+
+#main-window .orion-downloads-header {
+  padding: 10px 12px 9px 14px;
+}
+
+#main-window .orion-downloads-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--orion-text-primary);
+}
+
+#main-window .orion-downloads-clear-btn {
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  background-color: rgba(0, 0, 0, 0.06);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: none;
+  color: rgba(20, 20, 24, 0.86);
+}
+
+#main-window.orion-dark .orion-downloads-clear-btn {
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(244, 244, 246, 0.90);
+}
+
+#main-window .orion-downloads-clear-btn:hover {
+  background-color: rgba(0, 0, 0, 0.11);
+}
+
+#main-window.orion-dark .orion-downloads-clear-btn:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+#main-window .orion-downloads-clear-btn:disabled {
+  opacity: 0.38;
+}
+
+#main-window .orion-downloads-icon-btn,
+#main-window .orion-downloads-reveal-btn {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 9999px;
+  background-color: transparent;
   border: none;
   box-shadow: none;
-  border-radius: 14px;
-  margin: 0;
+  color: rgba(20, 20, 24, 0.68);
+}
+
+#main-window.orion-dark .orion-downloads-icon-btn,
+#main-window.orion-dark .orion-downloads-reveal-btn {
+  color: rgba(244, 244, 246, 0.68);
+}
+
+#main-window .orion-downloads-icon-btn:hover,
+#main-window .orion-downloads-reveal-btn:hover {
+  background-color: rgba(0, 0, 0, 0.08);
+  color: #0b0b0e;
+}
+
+#main-window.orion-dark .orion-downloads-icon-btn:hover,
+#main-window.orion-dark .orion-downloads-reveal-btn:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+#main-window .orion-downloads-divider {
+  min-height: 1px;
+  background-color: rgba(0, 0, 0, 0.08);
+}
+
+#main-window.orion-dark .orion-downloads-divider {
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+#main-window .orion-downloads-list {
+  background-color: transparent;
+  padding: 6px;
+}
+
+#main-window .orion-downloads-list > row {
+  border-radius: 9px;
+  padding: 7px 8px;
+  background-color: transparent;
+  transition: background-color 85ms ease-out;
+}
+
+#main-window .orion-downloads-list > row:hover {
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+#main-window.orion-dark .orion-downloads-list > row:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+#main-window .orion-downloads-filename {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--orion-text-primary);
+}
+
+#main-window .orion-downloads-meta {
+  font-size: 11.5px;
+  color: var(--orion-text-secondary);
+}
+
+#main-window .orion-downloads-progress {
+  margin-top: 3px;
+  margin-bottom: 2px;
+}
+
+#main-window .orion-downloads-progress trough {
+  min-height: 3px;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+#main-window .orion-downloads-progress progress {
+  min-height: 3px;
+  border-radius: 9999px;
+  background-color: var(--orion-text-primary);
+}
+
+#main-window .orion-downloads-empty {
+  padding: 28px 16px;
+}
+
+#main-window .orion-downloads-empty-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--orion-text-secondary);
 }
 
 /* Graceful frosted fallback when compositor glass plugin is not loaded */
@@ -3936,6 +4114,113 @@ list.orion-omnibox-list > row.orion-omnibox-row:selected .orion-omnibox-badge {
 
 #main-window.orion-hc .orion-zoom-hud-label {
   color: var(--window-fg-color);
+}
+
+/* =========================================================================
+   macOS Tahoe Safari Tab Overview — Pure OLED Black Grid & Crisp Live Cards
+   ========================================================================= */
+
+#main-window tab-overview {
+  --view-bg-color: #f5f5f7;
+  --headerbar-bg-color: #f5f5f7;
+  --thumbnail-bg-color: #ffffff;
+  --thumbnail-fg-color: #141418;
+}
+
+#main-window.orion-dark tab-overview {
+  --view-bg-color: #000000;
+  --headerbar-bg-color: #000000;
+  --thumbnail-bg-color: #101013;
+  --thumbnail-fg-color: #f5f5f7;
+}
+
+#main-window tab-overview .overview,
+#main-window tab-overview headerbar,
+#main-window tab-overview tabgrid,
+#main-window tab-overview scrolledwindow,
+#main-window tab-overview viewport {
+  background-color: #f5f5f7;
+  background-image: none;
+  box-shadow: none;
+  border: none;
+}
+
+#main-window.orion-dark tab-overview .overview,
+#main-window.orion-dark tab-overview headerbar,
+#main-window.orion-dark tab-overview tabgrid,
+#main-window.orion-dark tab-overview scrolledwindow,
+#main-window.orion-dark tab-overview viewport {
+  background-color: #000000;
+  background-image: none;
+  box-shadow: none;
+  border: none;
+}
+
+#main-window tab-overview headerbar {
+  padding: 6px 12px;
+  min-height: 44px;
+}
+
+#main-window.orion-dark tab-overview headerbar .title {
+  color: rgba(245, 245, 247, 0.90);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+#main-window tab-overview tabthumbnail {
+  border-radius: 14px;
+}
+
+#main-window tab-overview tabthumbnail .card {
+  border-radius: 12px;
+  background-color: #ffffff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  transition: box-shadow 140ms ease-out;
+}
+
+#main-window.orion-dark tab-overview tabthumbnail .card {
+  border-radius: 12px;
+  background-color: #101013;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+}
+
+#main-window tab-overview tabthumbnail .card picture {
+  border-radius: 12px;
+  outline: 1px solid rgba(0, 0, 0, 0.10);
+  outline-offset: -1px;
+}
+
+#main-window.orion-dark tab-overview tabthumbnail .card picture {
+  border-radius: 12px;
+  outline: 1px solid rgba(255, 255, 255, 0.12);
+  outline-offset: -1px;
+}
+
+#main-window.orion-dark tab-overview tabthumbnail:hover .card picture,
+#main-window.orion-dark tab-overview tabgridchild:focus-visible .card picture {
+  outline: 1.5px solid rgba(255, 255, 255, 0.34);
+  outline-offset: -1px;
+}
+
+#main-window tab-overview tabthumbnail .icon-title-box {
+  margin-top: 6px;
+}
+
+#main-window.orion-dark tab-overview tabthumbnail .icon-title-box label {
+  color: rgba(245, 245, 247, 0.86);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+#main-window.orion-dark tab-overview tabthumbnail button > image {
+  background-color: rgba(22, 22, 26, 0.88);
+  color: rgba(245, 245, 247, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#main-window.orion-dark tab-overview tabthumbnail button:hover > image {
+  background-color: rgba(44, 44, 50, 0.96);
+  color: #ffffff;
 }
 
 /* Transitions above are skipped automatically when GTK animations are disabled. */
